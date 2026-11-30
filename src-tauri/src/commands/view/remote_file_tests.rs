@@ -15,7 +15,7 @@ use tauri::async_runtime::block_on;
 use super::private_temp_tests::folders_holding;
 use super::remote_file::{local_name, open_capped, server_file_error};
 use super::*;
-use crate::commands::remote::fixtures::{BAD_FOLDERS, Fixture, SEEN, bad_names, said, served, without_pool};
+use crate::commands::remote::fixtures::{BAD_FOLDERS, Fixture, SEEN, bad_names, not_files, said, served, without_pool};
 
 fn open_file(viewer: &Viewer, fixture: &Fixture, site: SiteId, dir: &str, name: &str) -> CommandResult<ViewOpened> {
     block_on(viewer.open_server_file(&fixture.remotes, site, dir.to_owned(), name.to_owned()))
@@ -159,24 +159,7 @@ fn what_is_not_a_regular_file_is_refused_with_nothing_copied_and_nothing_said_of
     let site = fixture.site();
     let viewer = Viewer::default();
 
-    let mut cases = vec![
-        (
-            "folder",
-            IpcErrorCode::InvalidInput,
-            "this is a folder on the server: only regular files are opened",
-        ),
-        (
-            "missing.txt",
-            IpcErrorCode::NotFound,
-            "This file or its folder no longer exists on the server.",
-        ),
-    ];
-    #[cfg(unix)]
-    cases.push((
-        "pairpane-view-test-remote-link.txt",
-        IpcErrorCode::InvalidInput,
-        "this is a link on the server: only regular files are opened",
-    ));
+    let cases = not_files("pairpane-view-test-remote-link.txt");
     for (name, code, text) in cases {
         let error = open_file(&viewer, &fixture, site, "/data", name).expect_err(name);
 

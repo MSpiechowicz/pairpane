@@ -2,7 +2,7 @@
 //! nothing else, and a copy leaves the reserve.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pairpane_core::archive::MIN_FREE_RESERVE;
 
@@ -32,7 +32,7 @@ fn the_scratch_folder_is_private_and_goes_away_with_its_file() {
     {
         use std::os::unix::fs::PermissionsExt;
 
-        let mode = |path: &Path| fs::metadata(path).expect("exists").permissions().mode() & 0o777;
+        let mode = |path: &std::path::Path| fs::metadata(path).expect("exists").permissions().mode() & 0o777;
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&folder.join("note.txt")), 0o600);
     }

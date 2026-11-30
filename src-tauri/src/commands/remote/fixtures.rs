@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pairpane_core::model::{ConnectOutcome, ConnectTarget, SecretKind, SiteId};
+use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId};
 use pairpane_core::ops::MAX_NAME_UNITS;
 use pairpane_remote::test_server::{Settings, TestServer, USER};
 use pairpane_remote::{AgentSource, HostKeyPrompt, Pool, PoolConfig, Timeouts, UnknownHost};
@@ -184,3 +184,29 @@ pub(in crate::commands) fn bad_names() -> Vec<String> {
 }
 
 pub(in crate::commands) const BAD_FOLDERS: [&str; 6] = ["", "relative", "/a/../b", "/a//b", "/a/", "/nul\0"];
+
+/// What opening something that is not a regular file of the server says (folder `folder`, nothing at `missing.txt`), and,
+/// on Unix where a test can make one, what a link at `link` says: the name, the code and words in the text.
+pub(in crate::commands) fn not_files(link: &'static str) -> Vec<(&'static str, IpcErrorCode, &'static str)> {
+    let link = (
+        link,
+        IpcErrorCode::InvalidInput,
+        "this is a link on the server: only regular files are opened",
+    );
+
+    [
+        (
+            "folder",
+            IpcErrorCode::InvalidInput,
+            "this is a folder on the server: only regular files are opened",
+        ),
+        (
+            "missing.txt",
+            IpcErrorCode::NotFound,
+            "This file or its folder no longer exists on the server.",
+        ),
+    ]
+    .into_iter()
+    .chain(cfg!(unix).then_some(link))
+    .collect()
+}

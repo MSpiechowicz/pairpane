@@ -13,7 +13,7 @@ use tauri::async_runtime::block_on;
 use super::remote::ServerEditor;
 use super::tests::{code, options};
 use crate::commands::remote::Remotes;
-use crate::commands::remote::fixtures::{BAD_FOLDERS, Fixture, bad_names, said, served, without_pool};
+use crate::commands::remote::fixtures::{BAD_FOLDERS, Fixture, bad_names, not_files, said, served, without_pool};
 use crate::commands::testing::wait_until;
 use crate::error::CommandResult;
 
@@ -332,24 +332,7 @@ fn what_the_page_is_told_of_a_file_that_cannot_be_opened_holds_no_path_or_server
     let site = fixture.site();
     let editor = ServerEditor::default();
 
-    let mut cases = vec![
-        (
-            "folder",
-            IpcErrorCode::InvalidInput,
-            "this is a folder on the server: only regular files are opened",
-        ),
-        (
-            "missing.txt",
-            IpcErrorCode::NotFound,
-            "This file or its folder no longer exists on the server.",
-        ),
-    ];
-    #[cfg(unix)]
-    cases.push((
-        "link.txt",
-        IpcErrorCode::InvalidInput,
-        "this is a link on the server: only regular files are opened",
-    ));
+    let cases = not_files("link.txt");
     for (name, kind, text) in cases {
         let error = open(&editor, &fixture, site, name).expect_err(name);
 
