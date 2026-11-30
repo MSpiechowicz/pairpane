@@ -1,5 +1,5 @@
 //! The calls of [`SftpFs`] that change a server and that an upload makes: a new file, a rename that does not replace, a
-//! folder, a folder's mode and time, the mode of a file, and the removal of a file nobody waits for. Each runs once on the
+//! folder, a folder's mode and time, and the removal of a file nobody waits for. Each runs once on the
 //! site's connection ([`SftpFs::run_once`]): after a lost connection nobody can tell whether it took effect, so none is
 //! repeated.
 //!

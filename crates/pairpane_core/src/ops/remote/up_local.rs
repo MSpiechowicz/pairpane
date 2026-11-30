@@ -28,8 +28,10 @@ pub(super) fn server_name(name: &OsStr) -> io::Result<&str> {
 /// Whether `name`, the name of an item of this computer, may be sent to a server as one name; the rule of every client of
 /// an upload, for a name at the top and below alike, whatever this computer's own system calls it. A server on Windows
 /// takes `\` for a separator, so `a\..\..\x` would lead out of the folder it is put in; it drops trailing dots and spaces,
-/// so a name of only those is the folder itself; it takes `D:` for a drive, and `a::$DATA` and `a:$DATA` for the data of
-/// `a` (a name that reads as something else than the item). A `:` elsewhere in a name (`12:30.log`) is a name like any other.
+/// so a name of only those is the folder itself; it takes `D:` and `D:x` for a drive (at the server's root it drops the
+/// leading `/` of `/D:x`), `a:$DATA` and `a::$INDEX_ALLOCATION` for a part of `a`, and `LONGNA~1.TXT` for the short name
+/// of another item (which a check of the names this job placed cannot see). A `:` elsewhere in a name (`12:30.log`) is a
+/// name like any other.
 pub fn check_server_name(name: &str) -> io::Result<()> {
     if name.contains('\\') {
         return Err(refusal(
@@ -39,9 +41,11 @@ pub fn check_server_name(name: &str) -> io::Result<()> {
     }
 
     let only_dots = name.chars().all(|letter| matches!(letter, '.' | ' '));
-    let drive = matches!(name.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
-    let stream = name.contains("::$") || name.to_ascii_lowercase().ends_with(":$data");
-    if only_dots || drive || stream {
+    let mut letters = name.chars();
+    let drive = matches!((letters.next(), letters.next()), (Some(first), Some(':')) if first.is_alphabetic());
+    let stream = name.trim_end_matches(['.', ' ']).contains(":$");
+    let short = is_short_alias(name);
+    if only_dots || drive || stream || short {
         return Err(refusal(
             io::ErrorKind::InvalidInput,
             "This name cannot be used on a server: a server on Windows reads it as another place",
@@ -49,6 +53,27 @@ pub fn check_server_name(name: &str) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// Whether `name` has the form of a short (8.3) name Windows gives a long one, such as `LONGNA~1.TXT`: up to six
+/// characters, `~` and digits, then at most a three-character extension, all ASCII without spaces.
+fn is_short_alias(name: &str) -> bool {
+    let (base, extension) = name.split_once('.').unwrap_or((name, ""));
+    let Some((stem, number)) = base.rsplit_once('~') else {
+        return false;
+    };
+    let plain = |part: &str| {
+        part.bytes()
+            .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'.' | b'~'))
+    };
+
+    !stem.is_empty()
+        && stem.len() + 1 + number.len() <= 8
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && extension.len() <= 3
+        && plain(stem)
+        && plain(extension)
 }
 
 /// The error of an original that is not what was copied any more.
@@ -136,6 +161,18 @@ mod tests {
             "a:$DATA",
             "a:$data",
             "::$DATA",
+            "D:x",
+            "C:..",
+            "\u{e9}:x",
+            "a:$DATA.",
+            "a:$DATA ",
+            "x:$I30:$INDEX_ALLOCATION",
+            "cost:$5",
+            "LONGNA~1.TXT",
+            "a~12",
+            "progra~1",
+            "a:b",
+            "a:$dat",
         ] {
             assert!(server_name(OsStr::new(bad)).is_err(), "{bad:?}");
             assert!(check_server_name(bad).is_err(), "{bad:?}");
@@ -145,15 +182,17 @@ mod tests {
             "a",
             ".config",
             "a.",
-            "D:x",
             "1:",
+            "ab:c",
             "a b",
             "..x",
             "12:30.log",
-            "a:b",
             "a$DATA",
-            "a:$dat",
-            "cost:$5",
+            "cost: $5",
+            "notes~",
+            "a~b.txt",
+            "verylongname~1.txt",
+            "a~1.html5",
         ] {
             assert_eq!(server_name(OsStr::new(good)).expect(good), good);
             check_server_name(good).expect(good);
