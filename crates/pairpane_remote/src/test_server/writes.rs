@@ -185,6 +185,7 @@ impl Files {
 
     /// MKDIR, with the mode of the request.
     pub(super) fn make_dir(&self, id: u32, path: &str, attrs: &FileAttributes) -> Result<Status, StatusCode> {
+        #[cfg_attr(not(unix), allow(unused_mut, reason = "the mode is set on Unix only"))]
         let mut builder = fs::DirBuilder::new();
 
         #[cfg(unix)]

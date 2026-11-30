@@ -27,6 +27,7 @@ pub(super) fn open_new(path: &Path, _mode: u32) -> io::Result<File> {
 
 /// Makes the folder `path`, which must not exist, with `mode`.
 pub(super) fn make_folder(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg_attr(not(unix), allow(unused_mut, reason = "the mode is set on Unix only"))]
     let mut builder = fs::DirBuilder::new();
 
     #[cfg(unix)]
