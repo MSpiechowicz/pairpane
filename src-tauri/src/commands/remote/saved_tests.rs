@@ -334,24 +334,27 @@ fn an_edit_that_cannot_remove_the_password_is_refused_and_changes_nothing() {
 }
 
 #[test]
-fn an_edit_that_fails_after_the_password_went_leaves_a_record_that_says_so() {
+fn an_edit_the_book_would_refuse_is_refused_before_the_password_goes_and_changes_nothing() {
     let kept = Kept::new();
 
     kept.add(plain("Other"));
 
     let site = kept.add_remembered(plain("Work"), "secret one");
+    let before = fs::read(kept.file()).expect("file");
     let mut input = editing(&site);
 
     input.name = "other".to_owned();
     input.host = "other.example".to_owned();
 
-    // The name is refused after the password went: the record then says so.
+    // The name is taken: the edit is refused before the keychain is asked, so record and password stay.
     assert_eq!(
         refusal(block_on(kept.saved.save(input)), &kept).0,
         IpcErrorCode::InvalidInput
     );
-    assert!(!kept.book().get(&site.id).expect("record").has_password);
-    assert_eq!(kept.passwords.stored(&site), None);
+    assert!(kept.book().get(&site.id).expect("record").has_password);
+    assert_eq!(kept.passwords.stored(&site).as_deref(), Some("secret one"));
+    assert!(kept.passwords.calls().is_empty());
+    assert_eq!(fs::read(kept.file()).expect("file"), before);
 }
 
 #[test]

@@ -80,6 +80,17 @@ impl SiteBook {
     ///
     /// [`site_from`]: crate::site_from
     pub fn put(&self, site: SavedSite) -> io::Result<()> {
+        self.write_bytes(&self.bytes_with(site)?)
+    }
+
+    /// Whether [`SiteBook::put`] of `site` would be taken, writing nothing: every refusal of it but a failed write. A
+    /// caller that must do something it cannot undo before the put (remove a saved password) asks this first.
+    pub fn check_put(&self, site: &SavedSite) -> io::Result<()> {
+        self.bytes_with(site.clone()).map(|_| ())
+    }
+
+    /// The bytes of the file with `site` put in, or why it may not be.
+    fn bytes_with(&self, site: SavedSite) -> io::Result<Vec<u8>> {
         check_normal(&site)?;
 
         let mut sites = self.list()?;
@@ -96,7 +107,7 @@ impl SiteBook {
             None => sites.push(site),
         }
 
-        self.write(sorted(sites))
+        file_bytes(&sorted(sites))
     }
 
     /// Forgets the connection with `id`: `InvalidInput` for an id that is not one, `NotFound` for one that is not saved;
@@ -147,21 +158,31 @@ impl SiteBook {
     }
 
     fn write(&self, sites: Vec<SavedSite>) -> io::Result<()> {
-        let bytes = sites_file_bytes(&sites).map_err(|_| save_failed())?;
+        self.write_bytes(&file_bytes(&sites)?)
+    }
 
-        if bytes.len() as u64 > MAX_SAVED_FILE_BYTES {
-            return Err(invalid(
-                "The saved connections would not fit in their file; forget some first.",
-            ));
-        }
-
-        write_atomic(&self.file, &bytes).map_err(|error| {
+    /// Writes `bytes` over the file, all or nothing.
+    fn write_bytes(&self, bytes: &[u8]) -> io::Result<()> {
+        write_atomic(&self.file, bytes).map_err(|error| {
             // The kind only: the error may name the folder.
             tracing::warn!(kind = ?error.kind(), "the saved connections could not be written");
 
             save_failed()
         })
     }
+}
+
+/// The bytes of a file holding `sites`, or why it would be too large.
+fn file_bytes(sites: &[SavedSite]) -> io::Result<Vec<u8>> {
+    let bytes = sites_file_bytes(sites).map_err(|_| save_failed())?;
+
+    if bytes.len() as u64 > MAX_SAVED_FILE_BYTES {
+        return Err(invalid(
+            "The saved connections would not fit in their file; forget some first.",
+        ));
+    }
+
+    Ok(bytes)
 }
 
 /// Every record is as the app makes it, the ids and the names (ignoring case) are all different, and there are not too

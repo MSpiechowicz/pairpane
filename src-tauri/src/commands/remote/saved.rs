@@ -226,6 +226,12 @@ fn edit(book: &SiteBook, passwords: &dyn PasswordStore, id: String, input: Saved
     let drop_password = old.has_password && !(input.keep_password && same_server(&old, &site));
 
     if drop_password {
+        // The record must be one the book takes (its name free, room for it) before the password goes, which cannot be
+        // undone: a refused edit then leaves both as they were.
+        let mut kept_out = site.clone();
+        kept_out.has_password = false;
+        book.check_put(&kept_out).map_err(|error| failed(&error))?;
+
         // Under the binding of the server the password was kept for: the record as it was, not as it is to become.
         passwords
             .delete(&old)
