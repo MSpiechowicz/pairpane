@@ -3,14 +3,14 @@ import type { Entry } from '$lib/ipc/bindings/Entry';
 import type { TransferPlace } from '$lib/ipc/bindings/TransferPlace';
 import { type ArchiveSpot, archiveFile, archiveName, isWritableArchive } from '$lib/panes/archive';
 import type { PaneView } from '$lib/panes/view.svelte';
-import { remoteRequest } from '$lib/remote/transfer';
+import { remoteRequest, uploadRequest } from '$lib/remote/transfer';
 
 import type { FileAction } from './dialogs';
 
 /**
  * What a dialog is opened for: items to copy or move into a folder, one item to rename or link to, a new item, or
  * the first part of a split file to join in a folder, archives (or items of one) to extract, items to add to the
- * folder of an archive, or items to copy or move between a folder on a server and one on this computer.
+ * folder of an archive, or items to copy or move between a folder on a server and one on this computer, in either direction.
  */
 export type OpRequest =
   /** `results`: the names are paths below `from` (the folder searched), as the rows of a search-results pane have them. */
@@ -58,7 +58,7 @@ export function chosen(view: PaneView): Entry[] {
 }
 
 /** What the card says when an action is asked of a pane that shows a folder on a server, or would write into one. */
-export const REMOTE_NOTICE = 'Files on a server can only be browsed and copied or moved to this computer for now.';
+export const REMOTE_NOTICE = 'Files on a server can only be browsed and copied or moved to and from this computer for now.';
 
 /** What the card says when an action would change an archive's contents. */
 export const READ_ONLY_NOTICE = 'Archives are read-only here — extract first (F5).';
@@ -89,9 +89,9 @@ const WRITES_TO_OTHER: ReadonlySet<FileAction> = new Set(['copy', 'move', 'symli
 
 /**
  * Why `action` cannot run between these panes, or `undefined` when it can: nothing is done on a server but copying or
- * moving out of it into a folder on this computer (asked first: a folder there is read-only, which would make copying
- * out of it an extraction), nothing changes an archive (copying
- * out of one is extracting), and only copying from a folder is written into one, when it is of a kind that can be.
+ * moving between it and a listed folder on this computer, either way (a server pane is asked first: a folder there is
+ * read-only, which would make copying out of it an extraction), nothing changes an archive (copying out of one is
+ * extracting), and only copying from a folder is written into one, when it is of a kind that can be.
  * Search results are only copied, removed and packed, and nothing is written into them.
  */
 export function refusal(action: FileAction, source: PaneView, other: PaneView): string | undefined {
@@ -100,7 +100,7 @@ export function refusal(action: FileAction, source: PaneView, other: PaneView): 
   }
 
   if (other.listing.remote !== undefined && WRITES_TO_OTHER.has(action)) {
-    return REMOTE_NOTICE;
+    return (action === 'copy' || action === 'move') && source.listing.path !== undefined ? undefined : REMOTE_NOTICE;
   }
 
   if (source.listing.results !== undefined && !FROM_RESULTS.has(action)) {
@@ -152,6 +152,13 @@ export function requestFor(kind: DialogKind, source: PaneView, other: PaneView):
     const names = targets(source);
     const to = other.listing.path;
     return (kind === 'copy' || kind === 'move') && to !== undefined && names.length > 0 ? remoteRequest(kind, server, names, to) : undefined;
+  }
+
+  const into = other.listing.remote;
+  if (into !== undefined && (kind === 'copy' || kind === 'move')) {
+    const from = source.listing.path;
+    const names = targets(source);
+    return from !== undefined && names.length > 0 ? uploadRequest(kind, from, names, into) : undefined;
   }
 
   if (kind === 'copy' && source.listing.results !== undefined) {

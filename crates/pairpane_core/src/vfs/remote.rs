@@ -3,13 +3,15 @@
 //!
 //! The core knows no protocol: the crate that speaks to a server implements [`RemoteFs`], and the folder that lists
 //! one (`RemoteFolder`) works through the trait alone. Paths are the server's, in POSIX form, and never
-//! touch the local file system.
+//! touch the local file system. What a copy to a server writes is a [`RemoteWriter`] (see `remote_write`).
 
 use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::model::SiteId;
+
+use super::remote_write::RemoteWriter;
 
 /// The longest path accepted, in bytes (what Linux allows).
 pub const MAX_REMOTE_PATH: usize = 4096;
@@ -158,17 +160,21 @@ pub struct RemoteEntry {
     pub meta: RemoteMeta,
 }
 
-/// A connected server, as far as browsing and downloading go. The implementation is blocking and may be called from
-/// several threads at once; every call ends (with `TimedOut` at the latest) even when the server stops answering.
+/// A connected server, as far as browsing, downloading and uploading go. The implementation is blocking and may be
+/// called from several threads at once; every call ends (with `TimedOut` at the latest) even when the server stops
+/// answering.
 ///
 /// Errors are `io::Error`s with a fixed message and no path, host, user or secret in it, whatever the cause: the
-/// caller shows them as they are, and they are logged. The kind says what happened (`NotFound`, `PermissionDenied`,
-/// `TimedOut`, `ConnectionAborted` for a lost connection, `Unsupported`, `Other`).
+/// caller shows them as they are, and they are logged. The kind says what happened (`NotFound`, `AlreadyExists`,
+/// `PermissionDenied`, `TimedOut`, `ConnectionAborted` for a lost connection, `Unsupported`, `Other`).
 ///
 /// A call that reads (`read_dir`, `stat`, `lstat`, `read_link`, `open_read`) may be repeated on a new connection when
-/// the old one was lost. A call that changes the server (`remove_file`, `remove_dir`) never is: after a lost
-/// connection the caller cannot tell whether it took effect, and says so. Only `read_dir` and [`RemoteReader::read`]
-/// react to a cancel; a remove runs to its own limit.
+/// the old one was lost. A call that changes the server (`remove_file`, `remove_dir`, `create_new`, `rename`,
+/// `make_dir`, `set_folder_meta`, `discard_file`) never is: after a lost connection the caller cannot
+/// tell whether it took effect, and says so. The file a [`RemoteWriter`] is writing lives on one connection: when it is
+/// lost, the writer fails and the file is not continued. `read_dir`, [`RemoteReader::read`], [`RemoteWriter::write`] and
+/// [`RemoteWriter::finish`] react to a cancel (`Interrupted`); every other call runs to its own limit, and a caller
+/// does not set a cancel to hurry a rename or a remove.
 ///
 /// A download that moves a file tells a change of it by its size and its time (a whole second on SFTP): a file that is
 /// rewritten to the same size within the same second goes unseen, and the move then removes a newer original. SFTP has no
@@ -176,10 +182,25 @@ pub struct RemoteEntry {
 ///
 /// A server cannot be made to remove an item only if it is still where it was looked at: the calls that change it name
 /// a path, and a folder on that path may be swapped for a link between a check and the call. [`RemoteFs::realpath`]
-/// narrows that window (a caller checks the folder right before it removes), it does not close it.
+/// narrows that window (a caller checks the folder right before it removes or renames), it does not close it.
+/// An upload has the same window, and two more that SFTP leaves open:
 ///
-/// `lstat`, `realpath`, `open_read`, `remove_file` and `remove_dir` have a default that fails with `Unsupported`, so a
-/// server that only browses implements the first five methods. A caller that removes things also asks `read_link` of each
+/// - `rename` is meant never to replace its target (what a new file is put in place with, so that a file that
+///   appeared meanwhile is not overwritten). A server that replaces on a plain rename (an old one, or one that maps
+///   it to a replacing call) does overwrite it; the caller's lookup right before is all there is.
+/// - Another user who may write to the folder the upload writes into can swap the temporary file for another file or a
+///   link before the rename; the rename then puts that in place. A folder shared with writers is not safe to upload to.
+/// - A writer in the folder can swap the finished temporary file for another file of the same size (the upload checks
+///   a file by its size) in a folder where the sticky bit does not keep others from replacing a file: a move then
+///   removes the original from this computer although what the server holds is not it. Only a folder of one's own, or one
+///   whose sticky bit holds, is safe to move into. The upload gives its folders `mode & 0o777`, which drops the sticky
+///   bit (SFTP carries the nine permission bits only).
+/// - Where there is no `lsetstat@openssh.com` ([`RemoteFs::set_folder_meta`]), setting a folder's mode and time follows
+///   a link put in its place, and changes what the link leads to.
+///
+/// `lstat`, `realpath`, `open_read`, `remove_file`, `remove_dir`, `create_new`, `rename`, `make_dir`
+/// and `set_folder_meta` have a default that fails with `Unsupported`, so a server that only browses implements the first
+/// five methods. A caller that removes or renames things also asks `read_link` of each
 /// link on the way to its folder (a server that does not resolve links in `realpath` shows a link repointed only by
 /// where it leads), and refuses to move through a link where the server says `Unsupported`. A server whose `realpath`
 /// does not resolve links at all is refused a move through a link: the folders its target leads through cannot be told.
@@ -250,6 +271,49 @@ pub trait RemoteFs: Send + Sync {
     fn remove_dir(&self, _path: &RemotePath) -> io::Result<()> {
         Err(unsupported())
     }
+
+    /// Makes the file `path`, new and empty, for writing: it must not exist (the check and the creation are one call on
+    /// the server, so a file or a link that is there is never opened or followed): `AlreadyExists` when something is
+    /// there, even a link that points nowhere. `mode` is the permission bits the file is made with (`0o600` for a file
+    /// that is not yet whole). Never repeated on a new connection, and a caller that gets `AlreadyExists` for a name
+    /// it chose at random tries another.
+    ///
+    /// The writer holds the server's handle for the file until it is finished or dropped; dropping it unfinished closes
+    /// the file and removes it, in the background (see [`RemoteWriter`]).
+    fn create_new(&self, _path: &RemotePath, _mode: u32) -> io::Result<Box<dyn RemoteWriter>> {
+        Err(unsupported())
+    }
+
+    /// Moves `from` to `to` without replacing: `AlreadyExists` when `to` exists (a file, a folder or a link), and
+    /// `NotFound` when `from` does not. Never repeated on a new connection. A server that replaces on a rename is the
+    /// residual above.
+    fn rename(&self, _from: &RemotePath, _to: &RemotePath) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    /// Makes the folder `path` with the permission bits `mode`: `AlreadyExists` when anything is there already. Never
+    /// repeated on a new connection. The server's own mask may take bits from `mode`; a caller that needs more sets
+    /// them with [`RemoteFs::set_folder_meta`].
+    fn make_dir(&self, _path: &RemotePath, _mode: u32) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    /// Gives the folder `path` the permission bits `mode` (the lowest nine) and, with `modified_s`, the time of last
+    /// modification in whole seconds since the Unix epoch. It is applied to the folder itself, not to what a link in its
+    /// place leads to, where the server can say so (on SFTP, `lsetstat@openssh.com`); otherwise it follows a link (the
+    /// residual above). Best effort for the caller; `Unsupported` where the server cannot set attributes at all. Never
+    /// repeated on a new connection.
+    fn set_folder_meta(&self, _path: &RemotePath, _mode: u32, _modified_s: Option<u32>) -> io::Result<()> {
+        Err(unsupported())
+    }
+
+    /// Removes the file `path`, which the caller made (a temporary file, a probe), when its job is over without it:
+    /// best effort, and for a caller that cannot wait or does not report a failure of it. An implementation may do
+    /// it in the background (it then keeps the connection until it is done). The default is [`RemoteFs::remove_file`].
+    /// Never repeated on a new connection.
+    fn discard_file(&self, path: &RemotePath) -> io::Result<()> {
+        self.remove_file(path)
+    }
 }
 
 /// A file of a server opened for reading (see [`RemoteFs::open_read`]). Dropping it releases the server's handle.
@@ -266,163 +330,4 @@ pub trait RemoteReader: Send {
 /// The answer of a server that does not do what was asked; a fixed message without a path.
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, "this server does not support this")
-}
-
-#[cfg(test)]
-mod tests {
-    use pretty_assertions::assert_eq;
-
-    use super::*;
-
-    fn path(text: &str) -> RemotePath {
-        RemotePath::new(text).expect("valid path")
-    }
-
-    #[test]
-    fn valid_paths_are_kept_as_written() {
-        for text in ["/", "/home", "/home/me/.config", "/a b/ü/-x"] {
-            assert_eq!(path(text).as_str(), text);
-        }
-    }
-
-    #[test]
-    fn invalid_paths_are_refused_without_naming_them() {
-        let long = format!("/{}", "a".repeat(MAX_REMOTE_PATH));
-        let refused = [
-            "", "home", "./a", "/a/", "//", "/a//b", "/a/./b", "/a/..", "/..", "/a\0b", &long,
-        ];
-
-        for text in refused {
-            let error = RemotePath::new(text).expect_err("refused");
-            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{text:?}");
-            assert!(!error.to_string().contains("home"), "the message names no path");
-        }
-    }
-
-    #[test]
-    fn the_longest_path_is_accepted() {
-        let longest = format!("/{}", "a".repeat(MAX_REMOTE_PATH - 1));
-
-        assert_eq!(path(&longest).as_str().len(), MAX_REMOTE_PATH);
-    }
-
-    #[test]
-    fn join_adds_one_plain_name() {
-        assert_eq!(path("/").join("etc").expect("joined").as_str(), "/etc");
-        assert_eq!(path("/etc").join("hosts").expect("joined").as_str(), "/etc/hosts");
-        assert_eq!(path("/a").join("b c").expect("joined").as_str(), "/a/b c");
-    }
-
-    #[test]
-    fn join_refuses_what_is_not_a_plain_name() {
-        for name in ["", ".", "..", "a/b", "/a", "a\0"] {
-            let error = path("/etc").join(name).expect_err("refused");
-            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{name:?}");
-        }
-    }
-
-    #[test]
-    fn join_refuses_to_pass_the_length_cap() {
-        let full = path(&format!("/{}", "a".repeat(MAX_REMOTE_PATH - 3)));
-        let one_short = path(&format!("/{}", "a".repeat(MAX_REMOTE_PATH - 4)));
-
-        assert_eq!(full.join("b").expect("at the cap").as_str().len(), MAX_REMOTE_PATH);
-        assert!(
-            path(&format!("/{}", "a".repeat(MAX_REMOTE_PATH - 2)))
-                .join("b")
-                .is_err()
-        );
-        assert!(one_short.join("b").is_ok());
-    }
-
-    #[test]
-    fn parent_goes_up_to_the_root_and_stops() {
-        assert_eq!(path("/a/b").parent(), Some(path("/a")));
-        assert_eq!(path("/a").parent(), Some(RemotePath::root()));
-        assert_eq!(RemotePath::root().parent(), None);
-    }
-
-    #[test]
-    fn components_run_from_the_root_down() {
-        assert_eq!(path("/a/b c/d").components().collect::<Vec<_>>(), ["a", "b c", "d"]);
-        assert_eq!(RemotePath::root().components().count(), 0);
-    }
-
-    #[test]
-    fn remote_names_are_plain_names() {
-        for name in ["a", "a b", ".hidden", "...", "ü"] {
-            assert!(is_remote_name(name), "{name:?}");
-        }
-
-        for name in ["", ".", "..", "a/b", "/", "a\0"] {
-            assert!(!is_remote_name(name), "{name:?}");
-        }
-    }
-
-    /// A server that only browses.
-    struct Browsing;
-
-    impl RemoteFs for Browsing {
-        fn site(&self) -> SiteId {
-            SiteId(1)
-        }
-
-        fn label(&self) -> &str {
-            "me@host"
-        }
-
-        fn read_dir(&self, _: &RemotePath, _: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
-            Ok(Vec::new())
-        }
-
-        fn stat(&self, _: &RemotePath) -> io::Result<Option<RemoteMeta>> {
-            Ok(None)
-        }
-
-        fn read_link(&self, _: &RemotePath) -> io::Result<String> {
-            Err(io::ErrorKind::NotFound.into())
-        }
-    }
-
-    #[test]
-    fn a_server_that_only_browses_refuses_the_rest_without_naming_a_path() {
-        let server = Browsing;
-        let secret = path("/secret/name");
-        let refused = [
-            server.lstat(&secret).map(|_| ()),
-            server
-                .lstat_many(std::slice::from_ref(&secret), &AtomicBool::new(false))
-                .remove(0)
-                .map(|_| ()),
-            server.realpath(&secret).map(|_| ()),
-            server.open_read(&secret).map(|_| ()),
-            server.remove_file(&secret),
-            server.remove_dir(&secret),
-        ];
-
-        for result in refused {
-            let error = result.expect_err("refused");
-            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-            assert!(!error.to_string().contains("secret"), "the message names no path");
-        }
-    }
-
-    #[test]
-    fn many_looks_default_to_one_answer_for_each_path_and_stop_with_an_interrupt_once_cancelled() {
-        let paths = [path("/a"), path("/a/b"), path("/a/b/c")];
-
-        for (cancelled, kind) in [(false, io::ErrorKind::Unsupported), (true, io::ErrorKind::Interrupted)] {
-            let answers = Browsing.lstat_many(&paths, &AtomicBool::new(cancelled));
-
-            assert_eq!(answers.len(), 3, "one answer for each path");
-            for answer in answers {
-                assert_eq!(answer.expect_err("refused").kind(), kind, "cancelled: {cancelled}");
-            }
-        }
-    }
-
-    #[test]
-    fn display_shows_the_path() {
-        assert_eq!(path("/a/b").to_string(), "/a/b");
-    }
 }

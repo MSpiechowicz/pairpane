@@ -4,10 +4,14 @@
 
 mod files;
 mod open;
+mod pump;
+mod real;
+mod settings;
+mod writes;
 
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +25,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 
 use self::files::Files;
+pub use self::settings::{Counts, Settings};
 
 /// The user name the server accepts, and any other that begins with it (`me2`): a test that needs several sites on one
 /// server connects as different users.
@@ -54,87 +59,6 @@ pub fn write_key(key: &PrivateKey, passphrase: Option<&str>, path: &Path) {
     };
 
     std::fs::write(path, key.to_openssh(LineEnding::LF).expect("encoded").as_bytes()).expect("key written");
-}
-
-/// What the server is like.
-#[derive(Clone)]
-pub struct Settings {
-    /// The password it accepts; `None` turns password sign-in off.
-    pub password: Option<String>,
-    /// Whether the same password is also taken as the answer to one hidden keyboard-interactive prompt.
-    pub keyboard_interactive: bool,
-    /// A two-step sign-in: the keyboard-interactive password is followed by a second hidden prompt (`Verification
-    /// code:`), and the password method is off. The answers to the second prompt are in `counts.verification`.
-    pub two_step: bool,
-    /// The public key it accepts; `None` turns key sign-in off.
-    pub authorized_key: Option<PublicKey>,
-    /// How many entries a READDIR answer holds.
-    pub page_size: usize,
-    /// How long each READDIR answer is held back.
-    pub page_delay: Duration,
-    /// Paths (`/a/b`) whose OPENDIR, REMOVE and RMDIR are never answered.
-    pub stalled: Vec<String>,
-    /// The most bytes a READ answers with (the server sends less than was asked for); `None` for no limit.
-    pub short_reads: Option<usize>,
-    /// Whether READ is never answered.
-    pub stall_reads: bool,
-    /// A READ at or after this offset fails (the server could not read the file there); `None` for no failure.
-    pub fail_reads_from: Option<u64>,
-    /// After this many READ requests on a connection, READ waits (see [`Counts::release_reads`]); `None` for no limit.
-    pub stall_reads_after: Option<usize>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            password: Some("correct horse".to_owned()),
-            keyboard_interactive: false,
-            two_step: false,
-            authorized_key: None,
-            page_size: 100,
-            page_delay: Duration::ZERO,
-            stalled: Vec::new(),
-            short_reads: None,
-            stall_reads: false,
-            fail_reads_from: None,
-            stall_reads_after: None,
-        }
-    }
-}
-
-/// What the server counts, for the tests to look at.
-#[derive(Default)]
-pub struct Counts {
-    /// Connections accepted.
-    pub connections: AtomicUsize,
-    /// READDIR answers sent.
-    pub pages: AtomicUsize,
-    /// Files open for reading now, over all connections; a connection that ends lets go of its files.
-    pub open_handles: AtomicUsize,
-    /// READ requests received (before they are answered, or stalled).
-    pub reads: AtomicUsize,
-    /// Whether the READ requests that wait because of `stall_reads_after` are answered.
-    pub reads_released: AtomicBool,
-    /// REMOVE and RMDIR requests received (before they are answered, or stalled).
-    pub removes: AtomicUsize,
-    /// Connections that were hung up on at once, because the server was told to stop taking them.
-    pub refused: AtomicUsize,
-    /// Every password the server was offered (as a password or as the answer to a prompt), in order.
-    pub passwords: Mutex<Vec<String>>,
-    /// Every answer to the second prompt of a two-step sign-in, in order.
-    pub verification: Mutex<Vec<String>>,
-}
-
-impl Counts {
-    /// Lets the READ requests that wait because of `stall_reads_after` (and those to come) be answered.
-    pub fn release_reads(&self) {
-        self.reads_released.store(true, Ordering::Release);
-    }
-
-    /// The passwords offered so far.
-    pub fn offered(&self) -> Vec<String> {
-        self.passwords.lock().expect("passwords").clone()
-    }
 }
 
 /// Hangs up on connections that are still being set up (before the client signed in), which
@@ -364,6 +288,7 @@ impl russh::server::Server for Accept {
         Connection {
             settings: Arc::clone(&self.settings),
             files: Files::new(self.root.clone(), &self.settings, Arc::clone(&self.counts)),
+            root: self.root.clone(),
             counts: Arc::clone(&self.counts),
             channels: Vec::new(),
             round: 0,
@@ -375,6 +300,8 @@ impl russh::server::Server for Accept {
 struct Connection {
     settings: Arc<Settings>,
     files: Files,
+    /// The served folder, where the subsystem of a real `sftp-server` starts.
+    root: std::path::PathBuf,
     counts: Arc<Counts>,
     channels: Vec<Channel<Msg>>,
     /// How many questions of a keyboard-interactive exchange were answered.
@@ -488,7 +415,20 @@ impl russh::server::Handler for Connection {
                 let channel = self.channels.remove(position);
 
                 session.channel_success(id)?;
-                russh_sftp::server::run(channel.into_stream(), self.files.clone()).await;
+
+                match &self.settings.sftp_server {
+                    Some(program) => {
+                        // Not awaited: the session goes on taking the client's data while the program runs.
+                        tokio::spawn(real::serve(program.clone(), self.root.clone(), channel.into_stream()));
+                    }
+                    None => {
+                        russh_sftp::server::run(
+                            pump::ahead(channel.into_stream(), Arc::clone(&self.counts)),
+                            self.files.clone(),
+                        )
+                        .await;
+                    }
+                }
             }
             _ => session.channel_failure(id)?,
         }

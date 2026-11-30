@@ -1,4 +1,5 @@
-//! The request of a download: what `submit` accepts and refuses, how the queue shows it and what it is equal to.
+//! The request of a download or an upload: what `submit` accepts and refuses, how the queue shows it, what it is equal to
+//! and which volume it queues on.
 
 use std::io;
 use std::path::PathBuf;
@@ -10,9 +11,11 @@ use pretty_assertions::assert_eq;
 use crate::model::{JobId, JobRemote, OpKind, SiteId};
 use crate::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath};
 
+use super::hooks::Hooks;
 use super::job::Job;
 use super::validate::validate;
-use super::{Direction, MAX_NAME_UNITS, Refused, RemoteJob, Request, Task};
+use super::volume::VolumeKey;
+use super::{Direction, MAX_NAME_UNITS, Refused, Request, Task};
 
 /// A server that answers nothing: these tests look at the request, not at what a download does.
 struct Server;
@@ -58,15 +61,15 @@ fn download(kind: OpKind, items: &[&str]) -> Request {
     )
 }
 
-fn upload(kind: OpKind) -> Request {
-    Request {
-        task: Task::Remote(RemoteJob {
-            direction: Direction::Upload,
-            fs: server(),
-            dir: RemotePath::new("/srv/data").expect("path"),
-        }),
-        ..download(kind, &["a"])
-    }
+fn upload(kind: OpKind, items: &[&str]) -> Request {
+    Request::upload(
+        kind,
+        PathBuf::from("/home/me"),
+        names(items),
+        server(),
+        RemotePath::new("/srv/data").expect("path"),
+        false,
+    )
 }
 
 #[test]
@@ -94,9 +97,46 @@ fn submit_refuses_a_download_of_any_other_kind() {
 }
 
 #[test]
-fn submit_refuses_an_upload_for_now() {
-    assert_eq!(validate(&upload(OpKind::Copy)), Err(Refused::InvalidTask));
-    assert_eq!(validate(&upload(OpKind::Move)), Err(Refused::InvalidTask));
+fn an_upload_is_a_copy_or_a_move_with_no_local_target_folder() {
+    let request = upload(OpKind::Move, &["a", "b"]);
+
+    assert_eq!(request.kind, OpKind::Move);
+    assert_eq!(request.from, PathBuf::from("/home/me"));
+    assert_eq!(request.to, PathBuf::new());
+    assert_eq!(request.task.kind(), None);
+    assert!(
+        matches!(&request.task, Task::Remote(job) if job.direction == Direction::Upload && job.dir.as_str() == "/srv/data")
+    );
+}
+
+#[test]
+fn submit_accepts_an_upload_that_copies_or_moves() {
+    assert_eq!(validate(&upload(OpKind::Copy, &["a", "b c", ".hidden"])), Ok(()));
+    assert_eq!(validate(&upload(OpKind::Move, &["a"])), Ok(()));
+}
+
+#[test]
+fn submit_refuses_an_upload_of_any_other_kind() {
+    for kind in [OpKind::Checksum, OpKind::Extract, OpKind::Sync, OpKind::Rename] {
+        assert_eq!(validate(&upload(kind, &["a"])), Err(Refused::InvalidTask), "{kind:?}");
+    }
+}
+
+#[test]
+fn the_names_of_an_upload_are_plain_names_of_this_computer_that_fit() {
+    assert_eq!(validate(&upload(OpKind::Copy, &[])), Err(Refused::InvalidNames));
+    assert_eq!(validate(&upload(OpKind::Copy, &["a", "a"])), Err(Refused::InvalidNames));
+
+    for name in ["", ".", "..", "a/b", "a\0b"] {
+        assert_eq!(
+            validate(&upload(OpKind::Copy, &[name])),
+            Err(Refused::InvalidNames),
+            "{name:?}"
+        );
+    }
+
+    let long = "a".repeat(MAX_NAME_UNITS + 1);
+    assert_eq!(validate(&upload(OpKind::Copy, &[&long])), Err(Refused::NamesTooLarge));
 }
 
 #[test]
@@ -159,8 +199,7 @@ fn a_job_between_local_folders_has_no_remote_side() {
 
 #[test]
 fn requests_are_equal_for_the_same_server_and_folder() {
-    let fs = server();
-    let make = |fs: &Arc<dyn RemoteFs>, dir: &str| {
+    equal_for_the_same_server_and_folder(|fs, dir| {
         Request::download(
             OpKind::Copy,
             fs.clone(),
@@ -169,7 +208,13 @@ fn requests_are_equal_for_the_same_server_and_folder() {
             PathBuf::from("/home/me"),
             false,
         )
-    };
+    });
+}
+
+/// `make` makes a request for the server `fs` and its folder `dir`: two for the same server and folder are equal, and a
+/// request for another folder, or for another connection, is not.
+fn equal_for_the_same_server_and_folder(make: impl Fn(&Arc<dyn RemoteFs>, &str) -> Request) {
+    let fs = server();
 
     assert_eq!(make(&fs, "/srv"), make(&fs, "/srv"));
     assert_ne!(make(&fs, "/srv"), make(&fs, "/srv/x"));
@@ -183,5 +228,62 @@ fn a_remote_job_is_debugged_by_its_site_folder_and_direction() {
     assert_eq!(
         format!("{:?}", request.task),
         r#"Remote(RemoteJob { direction: Download, site: SiteId(7), dir: RemotePath("/srv/data") })"#
+    );
+}
+
+#[test]
+fn the_queue_shows_the_server_folder_as_the_target() {
+    let view = Job::new(JobId(1), upload(OpKind::Copy, &["a", "b"])).view().clone();
+
+    assert_eq!(view.from, "/home/me");
+    assert_eq!(view.to, "me@files: /srv/data");
+    assert_eq!(view.label, "2 items");
+    assert_eq!(
+        view.remote,
+        Some(JobRemote {
+            site: SiteId(7),
+            dir: "/srv/data".to_owned()
+        })
+    );
+}
+
+#[test]
+fn an_upload_is_equal_to_another_for_the_same_server_and_folder_and_differs_from_a_download_of_them() {
+    equal_for_the_same_server_and_folder(|fs, dir| {
+        Request::upload(
+            OpKind::Copy,
+            PathBuf::from("/home/me"),
+            names(&["a"]),
+            fs.clone(),
+            RemotePath::new(dir).expect("path"),
+            false,
+        )
+    });
+    assert_eq!(
+        format!("{:?}", upload(OpKind::Copy, &["a"]).task),
+        r#"Remote(RemoteJob { direction: Upload, site: SiteId(7), dir: RemotePath("/srv/data") })"#
+    );
+}
+
+#[test]
+fn uploads_queue_on_their_site_and_every_other_job_on_the_volume_of_its_target() {
+    let hooks = Hooks {
+        keyer: Some(Arc::new(|target| {
+            VolumeKey::Named(target.to_string_lossy().into_owned())
+        })),
+        ..Hooks::default()
+    };
+    let uploaded = hooks.key_of_request(&upload(OpKind::Copy, &["a"]));
+    let elsewhere = Request {
+        from: PathBuf::from("/elsewhere"),
+        ..upload(OpKind::Move, &["b"])
+    };
+
+    assert_eq!(uploaded, VolumeKey::Remote(SiteId(7)));
+    assert_eq!(hooks.key_of_request(&elsewhere), uploaded, "whatever the folder here");
+    assert_eq!(
+        hooks.key_of_request(&download(OpKind::Copy, &["a"])),
+        VolumeKey::Named("/home/me".to_owned()),
+        "a download keys on its target folder"
     );
 }

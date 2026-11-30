@@ -1,4 +1,5 @@
-//! Tests of `ops_remote`: what is refused before any job exists, and a download from a server in this process.
+//! Tests of `ops_remote`: what is refused before any job exists, and a download from a server in this process. The
+//! upload has its own tests.
 
 use pairpane_core::model::{IpcErrorCode, OpKind, Outcome, SiteId, TransferPlace};
 use tauri::async_runtime::block_on;
@@ -9,11 +10,11 @@ use crate::commands::remote::Remotes;
 use crate::commands::remote::fixtures::{Fixture, without_pool};
 use crate::commands::testing::{elsewhere, names, root};
 
-fn folder(path: &str) -> TransferPlace {
+pub(super) fn folder(path: &str) -> TransferPlace {
     TransferPlace::Folder { path: path.to_owned() }
 }
 
-fn server(site: SiteId, dir: &str) -> TransferPlace {
+pub(super) fn server(site: SiteId, dir: &str) -> TransferPlace {
     TransferPlace::Remote {
         site,
         dir: dir.to_owned(),
@@ -21,7 +22,7 @@ fn server(site: SiteId, dir: &str) -> TransferPlace {
 }
 
 /// `ops_remote` as the page calls it, on the fixture's remote state.
-fn send(
+pub(super) fn send(
     ops: &Ops,
     remotes: &Remotes,
     kind: OpKind,
@@ -32,25 +33,31 @@ fn send(
     block_on(ops.remote(remotes, kind, from, to, names(list), false))
 }
 
-fn refused(result: CommandResult<JobId>) -> IpcErrorCode {
+pub(super) fn refused(result: CommandResult<JobId>) -> IpcErrorCode {
     result.expect_err("refused").code()
 }
 
 #[test]
 fn only_a_copy_or_a_move_goes_between_a_server_and_this_computer() {
+    refuses_other_kinds(|site| (server(site, "/"), folder(&root())));
+}
+
+/// Every kind of job but a copy or a move is invalid input between the `places` a site gives.
+pub(super) fn refuses_other_kinds(places: impl Fn(SiteId) -> (TransferPlace, TransferPlace)) {
     let (ops, _target, _events) = running();
     let fixture = Fixture::new();
     let site = fixture.site();
 
     for kind in [OpKind::Rename, OpKind::Pack, OpKind::Sync, OpKind::Extract] {
-        let result = send(&ops, &fixture.remotes, kind, server(site, "/"), folder(&root()), &["a"]);
+        let (from, to) = places(site);
+        let result = send(&ops, &fixture.remotes, kind, from, to, &["a"]);
 
         assert_eq!(refused(result), IpcErrorCode::InvalidInput, "{kind:?}");
     }
 }
 
 #[test]
-fn the_places_decide_the_direction_and_only_a_download_is_accepted() {
+fn the_places_decide_the_direction_and_two_servers_or_two_folders_are_refused() {
     let (ops, _target, _events) = running();
     let fixture = Fixture::new();
     let site = fixture.site();
@@ -59,10 +66,6 @@ fn the_places_decide_the_direction_and_only_a_download_is_accepted() {
     assert_eq!(
         refused(go(folder(&root()), folder(&elsewhere()))),
         IpcErrorCode::InvalidInput
-    );
-    assert_eq!(
-        refused(go(folder(&root()), server(site, "/"))),
-        IpcErrorCode::Unsupported
     );
     assert_eq!(
         refused(go(server(site, "/"), server(site, "/x"))),
@@ -101,35 +104,28 @@ fn a_bad_folder_or_name_is_invalid_input() {
 
 #[test]
 fn without_a_pool_or_a_connected_site_the_command_refuses_with_a_fixed_error() {
-    let (ops, _target, _events) = running();
-    let place = server(SiteId(9), "/");
+    refuses_without_a_connected_site(|site| (server(site, "/"), folder(&root())));
+}
 
-    let none = send(
-        &ops,
-        &without_pool(),
-        OpKind::Copy,
-        place.clone(),
-        folder(&root()),
-        &["a"],
-    );
-    assert_eq!(refused(none), IpcErrorCode::Unsupported);
+/// Without a pool the command is unsupported, and a site that is unknown or closed is a fixed error that does not
+/// name the server, between the `places` a site gives.
+pub(super) fn refuses_without_a_connected_site(places: impl Fn(SiteId) -> (TransferPlace, TransferPlace)) {
+    let (ops, _target, _events) = running();
+    let go = |remotes: &Remotes, site| {
+        let (from, to) = places(site);
+        send(&ops, remotes, OpKind::Copy, from, to, &["a"])
+    };
+
+    assert_eq!(refused(go(&without_pool(), SiteId(9))), IpcErrorCode::Unsupported);
 
     let fixture = Fixture::new();
-    let gone = send(&ops, &fixture.remotes, OpKind::Copy, place, folder(&root()), &["a"]).expect_err("refused");
+    let gone = go(&fixture.remotes, SiteId(9)).expect_err("refused");
     assert_eq!(gone.code(), IpcErrorCode::Io);
     assert!(!format!("{gone:?}").contains("127.0.0.1"), "{gone:?}");
 
     let site = fixture.site();
     block_on(fixture.remotes.disconnect(site)).expect("closed");
-    let closed = send(
-        &ops,
-        &fixture.remotes,
-        OpKind::Copy,
-        server(site, "/"),
-        folder(&root()),
-        &["a"],
-    );
-    assert_eq!(refused(closed), IpcErrorCode::Io);
+    assert_eq!(refused(go(&fixture.remotes, site)), IpcErrorCode::Io);
 }
 
 #[test]

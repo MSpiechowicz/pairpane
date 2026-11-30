@@ -9,6 +9,7 @@ mod archive;
 mod local;
 mod remote;
 mod remote_folder;
+mod remote_write;
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +20,7 @@ pub use remote::{
     MAX_REMOTE_PATH, RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader, is_remote_name,
 };
 pub use remote_folder::{MAX_LINK_STATS, RemoteFolder};
+pub use remote_write::{Finished, RemoteWriter, WriteEnd};
 
 use crate::listing::{BATCH, FIRST_BATCH, FolderWatch, Outcome, count, platform};
 use crate::model::{Entry, EntryKind, ListEvent, PaneCapabilities, PaneLocation};
@@ -100,5 +102,7 @@ pub fn sorted(entries: Vec<Entry>) -> Vec<Entry> {
     keyed.into_iter().map(|(_, entry)| entry).collect()
 }
 
+#[cfg(test)]
+mod remote_tests;
 #[cfg(test)]
 mod tests;

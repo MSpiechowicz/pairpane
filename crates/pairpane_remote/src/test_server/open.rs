@@ -1,8 +1,8 @@
-//! The files the test server has open for reading: one handle each, counted in `counts.open_handles` while it lives.
+//! The files the test server has open (for reading, or new and being written): one handle each, counted in `counts.open_handles` while it lives.
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -65,6 +65,25 @@ impl OpenFiles {
             .and_then(|_| (&open.file).take(len as u64).read_to_end(&mut data));
 
         Some(read.map(|_| data))
+    }
+
+    /// Writes `data` to the file at `offset`.
+    pub(super) fn write(&self, handle: &str, offset: u64, data: &[u8]) -> Option<std::io::Result<()>> {
+        self.with(handle, |file| {
+            file.seek(SeekFrom::Start(offset))?;
+            file.write_all(data)
+        })
+    }
+
+    /// Runs `with` on the open file; `None` for a handle that is not open.
+    pub(super) fn with<T>(
+        &self,
+        handle: &str,
+        with: impl FnOnce(&mut File) -> std::io::Result<T>,
+    ) -> Option<std::io::Result<T>> {
+        let mut table = self.table.lock().expect("open files");
+
+        Some(with(&mut table.files.get_mut(handle)?.file))
     }
 
     pub(super) fn metadata(&self, handle: &str) -> Option<std::io::Result<std::fs::Metadata>> {

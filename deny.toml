@@ -15,6 +15,10 @@ ignore = [
   # chrono is unmaintained; informational, no patched version, no vulnerability. Netwatch (iroh's interface watcher) depends
   # on it directly for Windows and wmi needs it by default, so no feature switch removes it.
   { id = "RUSTSEC-2026-0543", reason = "chrono, transitive via iroh -> netwatch -> wmi (Windows interface watching); unmaintained, no vulnerability" },
+  # curve25519-dalek: wrong results only on its AVX-512 backend, which needs nightly (4.x) or the avx512 cfg or
+  # avx512ifma/avx512vl target features (5.0). We build on stable without either; no fixed version yet (spake2 needs ^4).
+  # Drop this once a fixed curve25519-dalek is in the lock file.
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek via spake2 and russh/ed25519-dalek; AVX-512 backend only, never enabled in our stable builds" },
 ]
 
 [licenses]

@@ -10,6 +10,7 @@ use crate::archive::{ArchiveIndex, EntrySource};
 use crate::listing::size::PROGRESS_INTERVAL;
 
 use super::volume::{self, VolumeKey};
+use super::{Direction, Request, Task};
 
 /// Decides the volume of a target folder.
 pub(super) type Keyer = Arc<dyn Fn(&Path) -> VolumeKey + Send + Sync>;
@@ -88,6 +89,9 @@ pub(super) struct Hooks {
     /// A download names what it writes in lower case, as a disk that does not tell `A` from `a` does: two items on a
     /// server that differ only by case then meet at one name.
     pub(super) fold_names: bool,
+    /// Every file of an upload is taken to have these permission bits, as one that is read by a user who is not its owner
+    /// (a file whose owner cannot read it is not read by a test): the mode the file is given on the server.
+    pub(super) upload_mode: Option<u32>,
 }
 
 impl Hooks {
@@ -95,6 +99,15 @@ impl Hooks {
         self.keyer
             .as_ref()
             .map_or_else(|| volume::key_of(target), |keyer| keyer(target))
+    }
+
+    /// The volume a job queues on: an upload, the site it writes to; every other job, the volume of its target folder
+    /// (see [`Hooks::key_of`]), a download included.
+    pub(super) fn key_of_request(&self, request: &Request) -> VolumeKey {
+        match &request.task {
+            Task::Remote(job) if job.direction == Direction::Upload => VolumeKey::Remote(job.fs.site()),
+            _ => self.key_of(&request.to),
+        }
     }
 
     pub(super) fn progress_interval(&self) -> Duration {

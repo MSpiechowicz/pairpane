@@ -23,13 +23,11 @@ use super::super::open;
 use super::super::partial::Partial;
 use super::super::report::refusal;
 use super::super::transfer::{MAX_DEPTH, Run, Stop};
-use super::home::{CANCEL_GRACE, Home};
+use super::home::{CANCEL_GRACE, DOWNLOAD, Home};
 use super::own::{Own, same_name};
-use super::usable_here;
+use super::strikes::Strikes;
 use super::walk::{Budget, Listed, refuse_inside};
-
-/// Items in a row that fail because the server does not answer, after which the job gives up on it.
-const MAX_STRIKES: u32 = 3;
+use super::{random_name, usable_here};
 
 /// The permission bits of a folder whose server states none.
 const DEFAULT_FOLDER_MODE: u32 = 0o755;
@@ -40,7 +38,7 @@ pub(super) struct Down<'j> {
     /// The name of the file laid in the target folder (see [`Alias`]).
     pub(super) probe: &'j str,
     /// Items in a row that failed for want of an answer.
-    strikes: u32,
+    strikes: Strikes,
     /// Where the items are, and where that is for the server.
     pub(super) home: Home,
     /// What the walk holds.
@@ -67,9 +65,14 @@ impl Run<'_> {
         let mut down = Down {
             fs: &*job.fs,
             probe: &alias.name,
-            strikes: 0,
-            home: Home::of(&*job.fs, &job.dir, self.moving(), self.job.control.abort_flag())
-                .map_err(|error| self.interrupted(error))?,
+            strikes: Strikes::default(),
+            home: Home::of(
+                &*job.fs,
+                &job.dir,
+                self.moving().then_some(&DOWNLOAD),
+                self.job.control.abort_flag(),
+            )
+            .map_err(|error| self.interrupted(error))?,
             budget: Budget::new(self.inner.hooks.walk_limits),
             own: Own::default(),
         };
@@ -91,7 +94,7 @@ impl Run<'_> {
             let path = job.dir.join(&item.name)?;
 
             let done = self.download_node(&mut down, (&path, &to), item, &item.name, 0);
-            self.download_done(&mut down, &item.name, done)?;
+            self.settle_item(&mut down.strikes, &item.name, done)?;
         }
 
         Ok(())
@@ -100,10 +103,7 @@ impl Run<'_> {
     /// Lays the file that tells an alias in the target folder `to`. Its name is random and says nothing of this computer:
     /// the server sees it when the target is its own folder.
     fn lay_alias(&self, to: &Path) -> Result<Alias, Stop> {
-        let mut token = [0_u8; 8];
-        getrandom::fill(&mut token).map_err(|_| io::Error::other("no random name could be made"))?;
-
-        let name = format!(".pairpane-{:016x}-probe", u64::from_le_bytes(token));
+        let name = random_name("-probe")?;
         let path = to.join(&name);
 
         drop(open::create_new(&path)?);
@@ -138,14 +138,14 @@ impl Run<'_> {
 
             match seen {
                 Ok(meta) if matches!(meta.kind, RemoteKind::Dir | RemoteKind::File) => {
-                    down.strikes = 0;
+                    down.strikes.answered();
                     items.push(RemoteEntry {
                         name: name.clone(),
                         meta,
                     });
                 }
                 Ok(_) => self.skipped += 1,
-                Err(error) => self.download_failed(down, name, error)?,
+                Err(error) => self.item_failed(&mut down.strikes, name, error)?,
             }
         }
 
@@ -170,40 +170,6 @@ impl Run<'_> {
         } else {
             Stop::Failed(error)
         }
-    }
-
-    /// Settles the item at `rel`, which came to `done`. A failure is reported and the job goes on, unless the server is
-    /// gone or has stopped answering for several items in a row.
-    fn download_done<T>(&mut self, down: &mut Down<'_>, rel: &str, done: Result<T, Stop>) -> Result<(), Stop> {
-        match done {
-            Ok(_) => {
-                down.strikes = 0;
-
-                Ok(())
-            }
-            Err(Stop::Cancelled) => Err(Stop::Cancelled),
-            Err(Stop::Failed(error)) => self.download_failed(down, rel, error),
-        }
-    }
-
-    /// [`Run::download_done`] for an item that failed with `error`.
-    fn download_failed(&mut self, down: &mut Down<'_>, rel: &str, error: io::Error) -> Result<(), Stop> {
-        match error.kind() {
-            // A server that is gone, and a walk that would hold more than it may, end the job: the next item fares no better.
-            io::ErrorKind::NotConnected | io::ErrorKind::OutOfMemory => return Err(Stop::Failed(error)),
-            io::ErrorKind::TimedOut | io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionRefused => {
-                down.strikes += 1;
-            }
-            _ => down.strikes = 0,
-        }
-
-        self.fail(rel, &error);
-
-        if down.strikes >= MAX_STRIKES {
-            return Err(refusal(io::ErrorKind::TimedOut, "the server stopped answering").into());
-        }
-
-        Ok(())
     }
 
     /// Downloads `item` (the entry of the server folder whose path is `remote`) into the folder `to`.
@@ -274,7 +240,7 @@ impl Run<'_> {
             let child_rel = format!("{rel}/{}", child.name);
 
             let done = self.download_node(down, (&path, target), child, &child_rel, depth + 1);
-            self.download_done(down, &child_rel, done)?;
+            self.settle_item(&mut down.strikes, &child_rel, done)?;
         }
 
         // Last, as adding the contents changes the folder's time (a folder that was there already is left as it is).

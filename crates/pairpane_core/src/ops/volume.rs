@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::listing::platform;
+use crate::model::SiteId;
 
 /// Identifies a volume for scheduling.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -19,6 +20,8 @@ pub(super) enum VolumeKey {
     /// A Windows drive or mounted volume, such as `C:` or `VOLUME{GUID}`.
     #[cfg_attr(not(windows), allow(dead_code, reason = "made on Windows only"))]
     Named(String),
+    /// The server of a site: uploads to one server queue behind each other, whatever the folder on this computer.
+    Remote(SiteId),
     /// The target could not be looked at; the job runs and fails with its own error.
     Unknown,
 }

@@ -146,17 +146,43 @@ describe('a pane on a server', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('refuses F5 from the folder on this computer into the pane on the server, with the card and no job', async () => {
+  it('F5 from the folder on this computer asks to copy to the folder on the server, which it cannot change; Enter queues the upload', async () => {
     const backend = await connected();
     await key(document.body, 'Tab');
     await key(listbox('Right'), 'ArrowDown');
 
     await key(listbox('Right'), 'F5');
 
-    expect(await screen.findByText(REMOTE_NOTICE)).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(backend.sent('ops_remote')).toEqual([]);
+    const field = screen.getByRole('textbox', { name: 'Target folder' });
+    expect(screen.getByRole('dialog', { name: 'Copy “c.md” to' })).toBeInTheDocument();
+    expect(field).toHaveValue('ann@work: /home/ann');
+    await key(field, 'Enter');
+
+    await vi.waitFor(() => expect(backend.sent('ops_remote')).toHaveLength(1));
+    expect(backend.sent('ops_remote')[0]).toEqual({
+      kind: 'copy',
+      from: { kind: 'folder', path: '/right' },
+      to: { kind: 'remote', site: 3, dir: '/home/ann' },
+      names: ['c.md'],
+      verify: false,
+    });
     expect(backend.sent('ops_start')).toEqual([]);
+    expect(screen.queryByText(REMOTE_NOTICE)).not.toBeInTheDocument();
+  });
+
+  it('F6 from the folder on this computer moves, and starting the job clears the selection', async () => {
+    const backend = await connected();
+    await key(document.body, 'Tab');
+    await key(listbox('Right'), 'Insert');
+    await key(listbox('Right'), 'Insert');
+
+    await key(listbox('Right'), 'F6');
+    expect(screen.getByRole('dialog', { name: /^Move/ })).toBeInTheDocument();
+    await key(screen.getByRole('textbox', { name: 'Target folder' }), 'Enter');
+
+    await vi.waitFor(() => expect(backend.sent('ops_remote')).toHaveLength(1));
+    expect(backend.sent('ops_remote')[0]).toMatchObject({ kind: 'move', from: { kind: 'folder', path: '/right' }, names: ['c.md'] });
+    await vi.waitFor(() => expect(within(pane('Right pane')).queryByText(/^Selected:/)).not.toBeInTheDocument());
   });
 
   it('refuses F3 with the same card and opens no viewer', async () => {

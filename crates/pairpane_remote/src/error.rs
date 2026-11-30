@@ -34,6 +34,14 @@ pub(crate) fn closed() -> io::Error {
     fail(io::ErrorKind::NotConnected, "the connection is closed")
 }
 
+/// Something is there already: a file, a folder or a link, under the name that was to be made or moved to.
+pub(crate) fn already_exists() -> io::Error {
+    fail(
+        io::ErrorKind::AlreadyExists,
+        "something with this name is already there",
+    )
+}
+
 /// What an SFTP request that failed says, as a plain error. `UnexpectedEof` is the end of a listing, not a failure.
 pub(crate) fn from_sftp(error: SftpError) -> io::Error {
     match error {

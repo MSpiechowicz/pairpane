@@ -70,9 +70,29 @@ pub(super) trait Visitor {
     /// A regular file.
     fn file(&mut self, run: &mut Run<'_>, at: &Spot<'_>) -> Result<(), Stop>;
 
-    /// A folder the walk is about to go into, which was opened and listed. Failing here leaves the folder out, with all
-    /// that is below it.
+    /// A folder the walk is about to go into, which was opened and listed: `nodes` is what it holds, in the system's order.
+    /// Failing here leaves the folder out, with all that is below it (and `folder` and `left` are not called for it).
+    fn listed(&mut self, _run: &mut Run<'_>, _at: &Spot<'_>, _nodes: &[Node]) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    /// A folder the walk is about to go into, right after [`Visitor::listed`] accepted it. Failing here leaves the folder
+    /// out, with all that is below it.
     fn folder(&mut self, _run: &mut Run<'_>, _at: &Spot<'_>) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    /// A folder the walk has been through, all that is below it done (whether each item of it failed or not). Not called
+    /// for a folder that was left out, nor once the walk ends for a cancel or a fatal failure.
+    fn left(&mut self, _run: &mut Run<'_>, _at: &Spot<'_>) -> Result<(), Stop> {
+        Ok(())
+    }
+
+    /// The item at `rel` failed with `error`: by default it is reported and the walk goes on. A visitor that keeps its
+    /// own count of failures ends the walk by returning an error.
+    fn failed(&mut self, run: &mut Run<'_>, rel: &str, error: io::Error) -> Result<(), Stop> {
+        run.fail(rel, &error);
+
         Ok(())
     }
 
@@ -191,6 +211,7 @@ impl Run<'_> {
         }
 
         let (held, mut children) = self.open_and_list(at.parent, at.node, at.rel)?;
+        visitor.listed(self, at, &children)?;
         visitor.folder(self, at)?;
 
         // The order of a folder is the system's own; the walk goes by name, the same way every time.
@@ -205,13 +226,15 @@ impl Run<'_> {
             self.settle_walked(&child_rel, done, visitor)?;
         }
 
-        Ok(())
+        visitor.left(self, at)
     }
 
-    /// [`Run::settle`] for a walk: a failure the visitor calls fatal ends the walk too.
-    fn settle_walked(&mut self, rel: &str, done: Result<(), Stop>, visitor: &impl Visitor) -> Result<(), Stop> {
+    /// [`Run::settle`] for a walk: a failure the visitor calls fatal ends the walk too, and any other is the visitor's to
+    /// report.
+    fn settle_walked(&mut self, rel: &str, done: Result<(), Stop>, visitor: &mut impl Visitor) -> Result<(), Stop> {
         match done {
             Err(failed @ Stop::Failed(_)) if visitor.fatal() => Err(failed),
+            Err(Stop::Failed(error)) => visitor.failed(self, rel, error),
             done => self.settle(rel, done),
         }
     }

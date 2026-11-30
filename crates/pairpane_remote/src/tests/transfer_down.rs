@@ -192,24 +192,9 @@ fn a_paused_job_longer_than_the_idle_time_goes_on_over_the_same_connection() {
     rig.control(job, ControlAction::Pause);
     rig.h.server.counts.release_reads();
 
-    // Several times the idle time, with nothing moving.
-    std::thread::sleep(Duration::from_millis(1_200));
+    rig.resumed_after_a_long_pause(job);
 
-    assert!(!rig.has_ended(job), "the job is paused");
-    assert_eq!(rig.h.server.counts.open_handles.load(Ordering::Relaxed), 1);
-
-    rig.control(job, ControlAction::Resume);
-
-    let ended = rig.ended(job);
-
-    assert_eq!(ended.outcome, Outcome::Done);
-    assert_eq!(ended.errors.len(), 0, "{:?}", ended.errors);
     assert!(fs::read(rig.local.path().join("big.bin")).expect("file") == pattern(3_000_000));
-    assert_eq!(
-        rig.h.server.counts.connections.load(Ordering::Relaxed),
-        1,
-        "the open file kept the connection"
-    );
     rig.no_handles_left();
 }
 

@@ -92,12 +92,13 @@ pub enum Task {
 pub enum Direction {
     /// From the server's folder to the request's `to` on this computer.
     Download,
-    /// From the request's `from` on this computer to the server's folder. `submit` refuses it for now.
+    /// From the request's `from` on this computer to the server's folder.
     Upload,
 }
 
-/// The server side of a copy or a move between a server and this computer. The request's `from` (a download) holds no
-/// path: the folder the items are in is `dir`, on the server `fs` talks to, and `names` are plain names inside it.
+/// The server side of a copy or a move between a server and this computer. The request's own folder on the server's side
+/// (`from` for a download, `to` for an upload) holds no path: that folder is `dir`, on the server `fs` talks to, and
+/// `names` are plain names inside the source folder.
 ///
 /// Equal when the direction and the folder are, and the server is the same one (by identity). `Debug` says the site, the
 /// folder and the direction.
@@ -291,6 +292,32 @@ impl Request {
                 direction: Direction::Download,
                 fs,
                 dir: from,
+            }),
+        }
+    }
+
+    /// An upload of the `names` of the folder `from` of this computer into the folder `to` of the server `fs` talks to:
+    /// a copy, or a move (`kind`: [`OpKind::Copy`] or [`OpKind::Move`], which `submit` checks) that removes each item
+    /// from this computer once it is in place on the server. The request's own `to` is empty.
+    #[must_use]
+    pub fn upload(
+        kind: OpKind,
+        from: PathBuf,
+        names: Vec<String>,
+        fs: Arc<dyn RemoteFs>,
+        to: RemotePath,
+        verify: bool,
+    ) -> Self {
+        Self {
+            kind,
+            from,
+            names,
+            to: PathBuf::new(),
+            verify,
+            task: Task::Remote(RemoteJob {
+                direction: Direction::Upload,
+                fs,
+                dir: to,
             }),
         }
     }

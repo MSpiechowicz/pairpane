@@ -3,25 +3,25 @@
 //! that grows or loses its time, a call that fails.
 
 use std::collections::VecDeque;
-use std::fs::{self, File, Metadata};
+use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread;
 use std::time::UNIX_EPOCH;
 
 use tempfile::TempDir;
+use unicode_normalization::UnicodeNormalization;
 
-use crate::model::{Answer, ConflictInfo, OpKind, Outcome, SiteId};
-use crate::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader};
-
-use self::reader::Reader;
+use crate::model::{Answer, ConflictInfo, OpKind, Outcome};
+use crate::vfs::{RemoteKind, RemoteMeta, RemotePath};
 
 use super::super::Request;
-use super::super::testing::{Ended, Rig};
+use super::super::testing::{Ended, Rig, put, temp};
 
 mod reader;
+mod serve;
+mod writer;
 
 /// What a move says of an item it kept because its folder is not where the walk went.
 #[cfg(unix)]
@@ -87,12 +87,58 @@ pub(super) struct Switches {
     pub(super) lexical_realpath: bool,
     /// Run once, right after the server said where the folder named here is.
     pub(super) after_realpath: Option<(String, Arc<dyn Fn() + Send + Sync>)>,
+    /// The failures of the next files made, one each (`None`: that one works).
+    pub(super) create_errors: VecDeque<Option<io::ErrorKind>>,
+    /// A writer fails (with `fail_kind`) once it took this many bytes.
+    pub(super) fail_writes_after: Option<u64>,
+    /// Every write waits for a cancel.
+    pub(super) hang_writes: bool,
+    pub(super) panic_writes: bool,
+    /// Run once, by the first write of a file.
+    pub(super) at_first_write: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The server keeps the first byte of each file changed.
+    pub(super) corrupt_writes: bool,
+    /// Finishing a file fails with this kind (the file is not whole); not the probe an upload lays first.
+    pub(super) fail_finish: Option<io::ErrorKind>,
+    /// The server takes neither the mode nor the time of a file.
+    pub(super) refuse_setstat: bool,
+    /// The server takes no mode or time of a folder.
+    pub(super) refuse_folder_meta: bool,
+    /// The server cannot flush a file to its disk.
+    pub(super) no_fsync: bool,
+    /// A rename replaces what is at its target (a server that does).
+    pub(super) replacing_rename: bool,
+    /// The failures of the next renames, one each (`None`: that one works).
+    pub(super) rename_errors: VecDeque<Option<io::ErrorKind>>,
+    /// Run once, right before the n-th rename takes effect (the first is number 1).
+    pub(super) at_rename: Option<(usize, Arc<dyn Fn() + Send + Sync>)>,
+    /// Run once, right after a rename took effect.
+    pub(super) after_rename: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Making a folder fails with this kind.
+    pub(super) fail_make_dir: Option<io::ErrorKind>,
+    /// The server does not tell `A.txt` from `a.txt` (it keeps every name in lower case), `\u{e9}` from `e` and an accent
+    /// (composed or not), or `a` from `a.` (it drops trailing dots and spaces).
+    pub(super) case_insensitive: bool,
+    /// The server takes `\` for a separator, as a server on Windows does, and cleans a path of `..` by its text alone,
+    /// out of its own folder if the path says so.
+    pub(super) backslash_separator: bool,
+    /// The file made next whose name ends so is made, and the call then fails with that kind, as when the connection is
+    /// lost before the answer is had (the file is left, with no writer for it).
+    pub(super) lose_creation: Option<(&'static str, io::ErrorKind)>,
+    /// A file that is discarded is removed a moment after the call returns (see `RemoteFs::discard_file`).
+    pub(super) slow_discard: bool,
+    /// Every look at one path (`lstat`) from the n-th on fails (the first is number 1).
+    pub(super) fail_lstats_from: Option<usize>,
 }
 
 #[derive(Default)]
 struct Shared {
     switches: Mutex<Switches>,
     handles: AtomicUsize,
+    writers: AtomicUsize,
+    renames: AtomicUsize,
+    syncs: AtomicUsize,
+    lstats: AtomicUsize,
     biggest_read: AtomicUsize,
     listings: AtomicUsize,
     looks: AtomicUsize,
@@ -154,6 +200,21 @@ impl Fake {
         self.shared.handles.load(Ordering::SeqCst)
     }
 
+    /// Files open for writing now.
+    pub(super) fn writers(&self) -> usize {
+        self.shared.writers.load(Ordering::SeqCst)
+    }
+
+    /// Renames asked of the server.
+    pub(super) fn renames(&self) -> usize {
+        self.shared.renames.load(Ordering::SeqCst)
+    }
+
+    /// Files the server flushed to its disk.
+    pub(super) fn syncs(&self) -> usize {
+        self.shared.syncs.load(Ordering::SeqCst)
+    }
+
     /// Calls a caller waited for, one after the other: a batch of looks at once counts as one.
     pub(super) fn round_trips(&self) -> usize {
         self.shared.looks.load(Ordering::SeqCst)
@@ -184,7 +245,20 @@ impl Fake {
 
     fn on_disk(&self, path: &RemotePath) -> PathBuf {
         // In one piece: a path of a thousand names is not built name by name for each of a million looks.
-        self.root.join(path.as_str().trim_start_matches('/'))
+        let below = path.as_str().trim_start_matches('/');
+        let (folding, backslashes) = {
+            let switches = self.shared.switches();
+
+            (switches.case_insensitive, switches.backslash_separator)
+        };
+
+        if backslashes {
+            lexical(&self.root, below)
+        } else if folding {
+            self.root.join(folded(below))
+        } else {
+            self.root.join(below)
+        }
     }
 
     fn describe(&self, meta: &Metadata) -> RemoteMeta {
@@ -199,6 +273,38 @@ impl Fake {
             Err(error) => Err(error),
         }
     }
+}
+
+/// `below` as a server that keeps names folded spells them on its disk (see `Switches::case_insensitive`).
+fn folded(below: &str) -> String {
+    let names: Vec<String> = below
+        .split('/')
+        .map(|name| {
+            name.trim_end_matches(['.', ' '])
+                .nfc()
+                .collect::<String>()
+                .to_lowercase()
+        })
+        .collect();
+
+    names.join("/")
+}
+
+/// Where `below` leads from `root` for a server that takes `\` for a separator and cleans `..` without looking at the disk.
+fn lexical(root: &Path, below: &str) -> PathBuf {
+    let mut path = root.to_owned();
+
+    for name in below.split(['/', '\\']) {
+        match name {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+            }
+            other => path.push(other),
+        }
+    }
+
+    path
 }
 
 fn describe(meta: &Metadata, switches: &Switches) -> RemoteMeta {
@@ -243,204 +349,6 @@ fn mode_of(_: &Metadata) -> Option<u32> {
     None
 }
 
-impl RemoteFs for Fake {
-    fn site(&self) -> SiteId {
-        SiteId(41)
-    }
-
-    fn label(&self) -> &str {
-        "tester@fake"
-    }
-
-    fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
-        self.shared.looks.fetch_add(1, Ordering::SeqCst);
-        let listing = self.shared.listings.fetch_add(1, Ordering::SeqCst) + 1;
-        let hook = {
-            let mut switches = self.shared.switches();
-
-            match &switches.at_listing {
-                Some((number, _)) if *number == listing => switches.at_listing.take(),
-                _ => None,
-            }
-        };
-
-        if let Some((_, hook)) = hook {
-            hook();
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        if self
-            .shared
-            .switches()
-            .fail_listings_from
-            .is_some_and(|from| listing >= from)
-        {
-            return Err(io::Error::other("the server could not list the folder"));
-        }
-
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(self.on_disk(dir))? {
-            let entry = entry?;
-
-            let mut meta = self.describe(&fs::symlink_metadata(entry.path())?);
-
-            if meta.kind == RemoteKind::File && self.shared.switches().files_as_other {
-                meta.kind = RemoteKind::Other;
-            }
-
-            entries.push(RemoteEntry {
-                name: entry.file_name().to_string_lossy().into_owned(),
-                meta,
-            });
-        }
-
-        for (name, kind) in &self.shared.switches().extra_entries {
-            let meta = RemoteMeta {
-                kind: *kind,
-                size: 1,
-                modified_ms: Some(0),
-                mode: Some(0o644),
-            };
-
-            entries.push(RemoteEntry {
-                name: name.clone(),
-                meta,
-            });
-        }
-
-        Ok(entries)
-    }
-
-    fn stat(&self, path: &RemotePath) -> io::Result<Option<RemoteMeta>> {
-        self.seen(fs::metadata(self.on_disk(path)))
-    }
-
-    fn read_link(&self, path: &RemotePath) -> io::Result<String> {
-        self.shared.looks.fetch_add(1, Ordering::SeqCst);
-
-        if self.shared.switches().no_read_link {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-
-        Ok(fs::read_link(self.on_disk(path))?.to_string_lossy().into_owned())
-    }
-
-    fn lstat(&self, path: &RemotePath) -> io::Result<Option<RemoteMeta>> {
-        self.shared.looks.fetch_add(1, Ordering::SeqCst);
-
-        self.look(path)
-    }
-
-    /// Asked in parts at once, as a server that has several requests in flight answers a way of folders.
-    fn lstat_many(&self, paths: &[RemotePath], cancel: &AtomicBool) -> Vec<io::Result<Option<RemoteMeta>>> {
-        self.shared.looks.fetch_add(1, Ordering::SeqCst);
-
-        let parts = thread::available_parallelism().map_or(1, usize::from).min(8);
-        let each = paths.len().div_ceil(parts).max(32);
-
-        thread::scope(|scope| {
-            let asked: Vec<_> = paths
-                .chunks(each)
-                .map(|part| {
-                    scope.spawn(|| {
-                        part.iter()
-                            .map(|path| {
-                                if cancel.load(Ordering::Relaxed) {
-                                    return Err(io::ErrorKind::Interrupted.into());
-                                }
-
-                                self.look(path)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-
-            asked
-                .into_iter()
-                .flat_map(|part| part.join().expect("a thread of the server"))
-                .collect()
-        })
-    }
-
-    fn realpath(&self, path: &RemotePath) -> io::Result<RemotePath> {
-        self.shared.looks.fetch_add(1, Ordering::SeqCst);
-
-        let (unsupported, lexical) = {
-            let switches = self.shared.switches();
-
-            (switches.no_realpath, switches.lexical_realpath)
-        };
-
-        if unsupported {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-
-        let resolved = if lexical { Ok(path.clone()) } else { self.resolved(path) };
-        let hook = {
-            let mut switches = self.shared.switches();
-
-            match &switches.after_realpath {
-                Some((folder, _)) if folder == path.as_str() => switches.after_realpath.take(),
-                _ => None,
-            }
-        };
-
-        if let Some((_, hook)) = hook {
-            hook();
-        }
-
-        resolved
-    }
-
-    fn open_read(&self, path: &RemotePath) -> io::Result<Box<dyn RemoteReader>> {
-        if let Some(Some(kind)) = self.shared.switches().open_errors.pop_front() {
-            return Err(kind.into());
-        }
-
-        let disk = self.on_disk(path);
-        let file = File::open(&disk)?;
-        self.shared.handles.fetch_add(1, Ordering::SeqCst);
-
-        Ok(Box::new(Reader::new(file, disk, Arc::clone(&self.shared))))
-    }
-
-    fn remove_file(&self, path: &RemotePath) -> io::Result<()> {
-        self.refuse_removal()?;
-
-        let removed = fs::remove_file(self.on_disk(path));
-        let hook = self.shared.switches().after_remove.take();
-
-        if let Some(hook) = hook {
-            hook();
-        }
-
-        removed
-    }
-
-    fn remove_dir(&self, path: &RemotePath) -> io::Result<()> {
-        self.refuse_removal()?;
-
-        fs::remove_dir(self.on_disk(path))
-    }
-}
-
-impl Fake {
-    /// Where `path` is, with every link followed.
-    fn resolved(&self, path: &RemotePath) -> io::Result<RemotePath> {
-        let top = fs::canonicalize(&self.root)?;
-        let found = fs::canonicalize(self.on_disk(path))?;
-        let inside = found
-            .strip_prefix(&top)
-            .map_err(|_| io::Error::other("the path leads out of the server"))?;
-
-        inside.components().try_fold(RemotePath::root(), |resolved, name| {
-            resolved.join(&name.as_os_str().to_string_lossy())
-        })
-    }
-}
-
 /// A download of `names` from the server folder `dir` into `to`.
 pub(super) fn download(kind: OpKind, server: &Arc<Fake>, dir: &str, names: &[&str], to: &Path) -> Request {
     Request::download(
@@ -456,6 +364,33 @@ pub(super) fn download(kind: OpKind, server: &Arc<Fake>, dir: &str, names: &[&st
 /// Downloads `names` from the root of the server into `to` and waits for the end of the job.
 pub(super) fn fetch(rig: &mut Rig, kind: OpKind, server: &Arc<Fake>, names: &[&str], to: &Path) -> Ended {
     rig.run(download(kind, server, "/", names, to))
+}
+
+/// An upload of `names` of the folder `from` into the folder `dir` of the server.
+pub(super) fn upload(kind: OpKind, server: &Arc<Fake>, dir: &str, from: &Path, names: &[&str]) -> Request {
+    Request::upload(
+        kind,
+        from.to_owned(),
+        names.iter().map(|name| (*name).to_owned()).collect(),
+        Arc::<Fake>::clone(server),
+        RemotePath::new(dir).expect("path"),
+        false,
+    )
+}
+
+/// Uploads `names` of the folder `from` to the root of the server and waits for the end of the job.
+pub(super) fn send(rig: &mut Rig, kind: OpKind, server: &Arc<Fake>, from: &Path, names: &[&str]) -> Ended {
+    rig.run(upload(kind, server, "/", from, names))
+}
+
+/// A server and a folder of this computer that both hold `a.txt`: "old" on the server, "new" here.
+pub(super) fn both_have_a() -> (Arc<Fake>, TempDir) {
+    let server = Fake::new();
+    server.put("a.txt", b"old");
+    let local = temp();
+    put(local.path(), "a.txt", b"new");
+
+    (server, local)
 }
 
 /// What the items of a job that failed say, in order.

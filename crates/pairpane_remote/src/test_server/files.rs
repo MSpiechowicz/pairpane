@@ -8,11 +8,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh_sftp::protocol::{
-    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode,
+    Attrs, Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode, Version,
 };
 
 use super::open::OpenFiles;
 use super::{Counts, HOME, Settings};
+
+use russh_sftp::protocol::Packet;
 
 /// The entries of an open folder, and how many were sent.
 struct Listing {
@@ -32,13 +34,14 @@ pub(super) struct Files {
     stall_reads_after: Option<usize>,
     /// How many READ requests this connection received.
     reads: Arc<AtomicUsize>,
-    counts: Arc<Counts>,
+    pub(super) counts: Arc<Counts>,
+    pub(super) settings: Arc<Settings>,
     open: Arc<Mutex<HashMap<String, Listing>>>,
-    files: OpenFiles,
+    pub(super) files: OpenFiles,
 }
 
 impl Files {
-    pub(super) fn new(root: PathBuf, settings: &Settings, counts: Arc<Counts>) -> Self {
+    pub(super) fn new(root: PathBuf, settings: &Arc<Settings>, counts: Arc<Counts>) -> Self {
         Self {
             root,
             page_size: settings.page_size.max(1),
@@ -50,6 +53,7 @@ impl Files {
             stall_reads_after: settings.stall_reads_after,
             reads: Arc::new(AtomicUsize::new(0)),
             counts,
+            settings: Arc::clone(settings),
             open: Arc::new(Mutex::new(HashMap::new())),
             files: OpenFiles::default(),
         }
@@ -61,7 +65,7 @@ impl Files {
         self.files.close_all();
     }
 
-    fn on_disk(&self, path: &str) -> PathBuf {
+    pub(super) fn on_disk(&self, path: &str) -> PathBuf {
         self.root.join(path.trim_start_matches('/'))
     }
 
@@ -78,17 +82,21 @@ impl Files {
         Some(format!("/{}", names.join("/")))
     }
 
-    /// Counts a change, and never answers one for a stalled path.
-    async fn change(&self, path: &str) {
-        self.counts.removes.fetch_add(1, Ordering::Relaxed);
-
+    /// Never answers a request for a stalled path.
+    pub(super) async fn hold(&self, path: &str) {
         if self.stalled.iter().any(|stalled| stalled == path) {
             std::future::pending::<()>().await;
         }
     }
+
+    /// Counts a change, and never answers one for a stalled path.
+    async fn change(&self, path: &str) {
+        self.counts.removes.fetch_add(1, Ordering::Relaxed);
+        self.hold(path).await;
+    }
 }
 
-fn done(id: u32) -> Status {
+pub(super) fn done(id: u32) -> Status {
     Status {
         id,
         status_code: StatusCode::Ok,
@@ -98,7 +106,7 @@ fn done(id: u32) -> Status {
 }
 
 /// The status a failed change on disk is answered with.
-fn refused(error: &std::io::Error) -> StatusCode {
+pub(super) fn refused(error: &std::io::Error) -> StatusCode {
     match error.kind() {
         std::io::ErrorKind::NotFound => StatusCode::NoSuchFile,
         std::io::ErrorKind::PermissionDenied => StatusCode::PermissionDenied,
@@ -115,6 +123,10 @@ impl russh_sftp::server::Handler for Files {
 
     fn unimplemented(&self) -> Self::Error {
         StatusCode::OpUnsupported
+    }
+
+    async fn init(&mut self, _version: u32, _extensions: HashMap<String, String>) -> Result<Version, Self::Error> {
+        Ok(self.version())
     }
 
     async fn realpath(&mut self, id: u32, path: String) -> Result<Name, Self::Error> {
@@ -194,8 +206,14 @@ impl russh_sftp::server::Handler for Files {
         id: u32,
         filename: SftpString,
         pflags: OpenFlags,
-        _attrs: FileAttributes,
+        attrs: FileAttributes,
     ) -> Result<Handle, Self::Error> {
+        if pflags.bits() == (OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE).bits() {
+            self.hold(&filename).await;
+
+            return self.create(id, &filename, &attrs);
+        }
+
         if pflags.bits() != OpenFlags::READ.bits() {
             return Err(StatusCode::OpUnsupported);
         }
@@ -248,6 +266,34 @@ impl russh_sftp::server::Handler for Files {
         }
 
         Ok(Data { id, data })
+    }
+
+    async fn write(&mut self, id: u32, handle: SftpHandle, offset: u64, data: Vec<u8>) -> Result<Status, Self::Error> {
+        self.write_at(id, handle, offset, data).await
+    }
+
+    async fn fsetstat(&mut self, id: u32, handle: SftpHandle, attrs: FileAttributes) -> Result<Status, Self::Error> {
+        self.set_open(id, &handle, &attrs)
+    }
+
+    async fn setstat(&mut self, id: u32, path: String, attrs: FileAttributes) -> Result<Status, Self::Error> {
+        self.set_path(id, &path, &attrs)
+    }
+
+    async fn mkdir(&mut self, id: u32, path: String, attrs: FileAttributes) -> Result<Status, Self::Error> {
+        self.hold(&path).await;
+
+        self.make_dir(id, &path, &attrs)
+    }
+
+    async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, Self::Error> {
+        self.hold(&oldpath).await;
+
+        Files::rename(self, id, &oldpath, &newpath)
+    }
+
+    async fn extended(&mut self, id: u32, request: String, data: Vec<u8>) -> Result<Packet, Self::Error> {
+        self.extension(id, &request, data)
     }
 
     async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
