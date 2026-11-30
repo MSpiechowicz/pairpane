@@ -1,7 +1,9 @@
 import { withoutNested } from '$lib/find/results';
 import type { Entry } from '$lib/ipc/bindings/Entry';
+import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import type { TransferPlace } from '$lib/ipc/bindings/TransferPlace';
 import { type ArchiveSpot, archiveFile, archiveName, isWritableArchive } from '$lib/panes/archive';
+import type { RemotePlace } from '$lib/panes/remote';
 import type { PaneView } from '$lib/panes/view.svelte';
 import { remoteRequest, uploadRequest } from '$lib/remote/transfer';
 
@@ -11,14 +13,16 @@ import type { FileAction } from './dialogs';
  * What a dialog is opened for: items to copy or move into a folder, one item to rename or link to, a new item, or
  * the first part of a split file to join in a folder, archives (or items of one) to extract, items to add to the
  * folder of an archive, or items to copy or move between a folder on a server and one on this computer, in either direction.
+ * A rename or a new folder with a `site` is in the folder `path` of that server.
  */
 export type OpRequest =
   /** `results`: the names are paths below `from` (the folder searched), as the rows of a search-results pane have them. */
   | { kind: 'copy' | 'move'; from: string; names: string[]; to: string; results?: true }
   /** The parts that go with `name` (its `.001`) are joined into a file in the folder `to`. */
   | { kind: 'combine'; from: string; name: string; to: string }
-  | { kind: 'rename'; path: string; name: string; dir: boolean }
-  | { kind: 'mkdir' | 'mkfile'; path: string }
+  | { kind: 'rename'; path: string; name: string; dir: boolean; site?: SiteId }
+  | { kind: 'mkdir'; path: string; site?: SiteId }
+  | { kind: 'mkfile'; path: string }
   /** A link to `name` in `path`, made in the folder `to`. */
   | { kind: 'symlink' | 'hardlink'; path: string; name: string; dir: boolean; to: string }
   /**
@@ -58,7 +62,7 @@ export function chosen(view: PaneView): Entry[] {
 }
 
 /** What the card says when an action is asked of a pane that shows a folder on a server, or would write into one. */
-export const REMOTE_NOTICE = 'Files on a server can only be browsed and copied or moved to and from this computer for now.';
+export const REMOTE_NOTICE = 'On a server, files can only be copied, moved, renamed and deleted, and folders made, for now.';
 
 /** What the card says when an action would change an archive's contents. */
 export const READ_ONLY_NOTICE = 'Archives are read-only here — extract first (F5).';
@@ -84,18 +88,26 @@ export const RESULTS_TO_ARCHIVE_NOTICE = 'Search results can’t be copied into 
 /** The actions that work on search results: they take the names below the folder searched, one folder at a time. */
 const FROM_RESULTS: ReadonlySet<FileAction> = new Set(['copy', 'trash', 'deletePermanently', 'pack']);
 
+/** The actions that change the folder a server pane shows: they work on the server, not on this computer. */
+const ON_SERVER: ReadonlySet<FileAction> = new Set(['rename', 'renameInline', 'newFolder', 'trash', 'deletePermanently']);
+
 /** The actions that write into the other pane's folder. */
 const WRITES_TO_OTHER: ReadonlySet<FileAction> = new Set(['copy', 'move', 'symlink', 'hardlink', 'split', 'combine', 'extract']);
 
 /**
- * Why `action` cannot run between these panes, or `undefined` when it can: nothing is done on a server but copying or
- * moving between it and a listed folder on this computer, either way (a server pane is asked first: a folder there is
+ * Why `action` cannot run between these panes, or `undefined` when it can: on a server only renaming, deleting (there
+ * is no Trash: both keys delete for good) and making folders are done in its own folder, and items are copied or moved
+ * between it and a listed folder on this computer, either way (a server pane is asked first: a folder there is
  * read-only, which would make copying out of it an extraction), nothing changes an archive (copying out of one is
  * extracting), and only copying from a folder is written into one, when it is of a kind that can be.
  * Search results are only copied, removed and packed, and nothing is written into them.
  */
 export function refusal(action: FileAction, source: PaneView, other: PaneView): string | undefined {
   if (source.listing.remote !== undefined) {
+    if (ON_SERVER.has(action)) {
+      return undefined;
+    }
+
     return (action === 'copy' || action === 'move') && other.listing.path !== undefined ? undefined : REMOTE_NOTICE;
   }
 
@@ -149,9 +161,7 @@ export function requestFor(kind: DialogKind, source: PaneView, other: PaneView):
   // Before the archive and results branches: a listing on a server is read-only, which is no sign of an archive.
   const server = source.listing.remote;
   if (server !== undefined) {
-    const names = targets(source);
-    const to = other.listing.path;
-    return (kind === 'copy' || kind === 'move') && to !== undefined && names.length > 0 ? remoteRequest(kind, server, names, to) : undefined;
+    return requestOnServer(kind, server, source, other);
   }
 
   const into = other.listing.remote;
@@ -206,6 +216,24 @@ export function requestFor(kind: DialogKind, source: PaneView, other: PaneView):
   }
 
   return { kind, from: path, names, to: other.listing.path ?? '' };
+}
+
+/** The dialog for a key in a pane that shows the folder `server`: copying or moving to a folder here, a rename of the item under the cursor, a new folder. */
+function requestOnServer(kind: DialogKind, server: RemotePlace, source: PaneView, other: PaneView): OpRequest | undefined {
+  const { site, dir: path } = server;
+
+  if (kind === 'mkdir') {
+    return { kind, path, site };
+  }
+
+  if (kind === 'rename') {
+    const under = source.entryAt(source.cursor);
+    return under === undefined ? undefined : { kind, path, name: under.name, dir: under.kind === 'dir', site };
+  }
+
+  const names = targets(source);
+  const to = other.listing.path;
+  return (kind === 'copy' || kind === 'move') && to !== undefined && names.length > 0 ? remoteRequest(kind, server, names, to) : undefined;
 }
 
 /** The names of the chosen results, as paths below the folder searched; those inside another chosen one are left out. */

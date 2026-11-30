@@ -62,6 +62,40 @@ pub(super) fn refusal(kind: ErrorKind, text: &'static str) -> io::Error {
     io::Error::new(kind, text)
 }
 
+/// What an error made by [`marked`] says of itself beyond its kind and text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Why {
+    /// A folder on a server is not where a job went (see `remote::home`).
+    Moved,
+    /// The job ends with this error: an item above the one that failed does not report it again.
+    Ends,
+}
+
+/// The text of an error made by [`marked`], which is shown as it is.
+#[derive(Debug)]
+struct Marked(Why, &'static str);
+
+impl std::fmt::Display for Marked {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.1)
+    }
+}
+
+impl std::error::Error for Marked {}
+
+/// [`refusal`] that [`is_marked`] tells from others by `why`: the text and the kind are those of any other refusal.
+pub(super) fn marked(kind: ErrorKind, why: Why, text: &'static str) -> io::Error {
+    io::Error::new(kind, Marked(why, text))
+}
+
+/// Whether `error` was made by [`marked`] for `why`.
+pub(super) fn is_marked(error: &io::Error, why: Why) -> bool {
+    error
+        .get_ref()
+        .and_then(|own| own.downcast_ref::<Marked>())
+        .is_some_and(|marked| marked.0 == why)
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;

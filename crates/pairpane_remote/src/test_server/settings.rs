@@ -93,6 +93,10 @@ pub struct Counts {
     pub reads_released: AtomicBool,
     /// REMOVE and RMDIR requests received (before they are answered, or stalled).
     pub removes: AtomicUsize,
+    /// RMDIR requests received (they are in `removes` as well).
+    pub rmdirs: AtomicUsize,
+    /// MKDIR requests received (before they are answered, or stalled).
+    pub mkdirs: AtomicUsize,
     /// WRITE requests that arrived at the server (before they are answered, or stalled).
     pub writes: AtomicUsize,
     /// Whether the WRITE requests that wait because of `stall_writes` are answered.
@@ -103,7 +107,7 @@ pub struct Counts {
     pub max_writes_in_flight: AtomicUsize,
     /// `fsync@openssh.com` requests received.
     pub fsyncs: AtomicUsize,
-    /// RENAME requests received.
+    /// RENAME requests received (before they are answered, or stalled).
     pub renames: AtomicUsize,
     /// Connections that were hung up on at once, because the server was told to stop taking them.
     pub refused: AtomicUsize,

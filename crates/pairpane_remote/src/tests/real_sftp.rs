@@ -36,7 +36,7 @@ const PROGRAMS: [&str; 4] = [
 
 /// The real `sftp-server` of this machine; `None`, with a note, when there is none. Where `PAIRPANE_REQUIRE_SFTP_SERVER`
 /// is set (CI) a missing program fails the test instead.
-fn sftp_server() -> Option<PathBuf> {
+pub(super) fn sftp_server() -> Option<PathBuf> {
     let found = PROGRAMS.iter().map(PathBuf::from).find(|program| program.is_file());
 
     if found.is_none() {
@@ -51,7 +51,7 @@ fn sftp_server() -> Option<PathBuf> {
 }
 
 /// A rig whose server is the real `sftp-server`, and where the files are; `None` when there is none.
-fn real() -> Option<Rig> {
+pub(super) fn real() -> Option<Rig> {
     let program = sftp_server()?;
 
     Some(Rig::new(Settings {
@@ -61,7 +61,7 @@ fn real() -> Option<Rig> {
 }
 
 /// `name` below the server's root, as the real server takes it: a whole path, with no link in it.
-fn abs(rig: &Rig, name: &str) -> String {
+pub(super) fn abs(rig: &Rig, name: &str) -> String {
     let root = fs::canonicalize(rig.h.server.root.path()).expect("the root");
 
     root.join(name).to_string_lossy().into_owned()

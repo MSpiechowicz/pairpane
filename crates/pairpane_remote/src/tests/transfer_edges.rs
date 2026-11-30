@@ -156,7 +156,7 @@ mod swap {
     use std::os::unix::fs::symlink;
     use std::sync::atomic::Ordering;
 
-    use pairpane_core::model::{OpKind, Outcome};
+    use pairpane_core::model::OpKind;
     use pretty_assertions::assert_eq;
 
     use super::super::down_rig::{Ended, Rig, set_times};
@@ -196,7 +196,11 @@ mod swap {
 
         let ended = moved_during_swap(&mut rig, &["big.bin", "sub"]);
 
-        assert_eq!(ended.outcome, Outcome::Done);
+        // The job ends at the swap it saw, in the listing of the folder.
+        assert_eq!(
+            ended.failure(),
+            "Stopped: the folder on the server changed during the move; nothing more was removed from the server"
+        );
         assert_eq!(ended.failed(), ["sub"]);
         assert_eq!(
             fs::read(rig.on_server("data/victim/v.txt")).expect("file"),
@@ -223,16 +227,13 @@ mod swap {
 
         let ended = moved_during_swap(&mut rig, &["sub"]);
 
-        assert_eq!(ended.outcome, Outcome::Done);
-        // The file, and then the folder, which is a link by then and is not looked into for what is left of it.
-        assert_eq!(ended.failed(), ["sub/s.bin", "sub"]);
-        assert_eq!(ended.errors[0].error.message, CHANGED);
-        assert!(
-            ended.errors[1]
-                .error
-                .message
-                .starts_with("The folder was copied, but what is left in it could not")
+        // The job ends at the swap it saw: nothing more is removed from the server.
+        assert_eq!(
+            ended.failure(),
+            "Stopped: the folder on the server changed during the move; nothing more was removed from the server"
         );
+        assert_eq!(ended.failed(), ["sub/s.bin"]);
+        assert_eq!(ended.errors[0].error.message, CHANGED);
         assert!(
             rig.on_server("data/victim/s.bin").exists(),
             "the file behind the link is not removed"

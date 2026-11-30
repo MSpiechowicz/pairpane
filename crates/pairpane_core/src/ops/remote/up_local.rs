@@ -26,13 +26,31 @@ pub(super) fn server_name(name: &OsStr) -> io::Result<&str> {
 }
 
 /// Whether `name`, the name of an item of this computer, may be sent to a server as one name; the rule of every client of
-/// an upload, for a name at the top and below alike, whatever this computer's own system calls it. A server on Windows
-/// takes `\` for a separator, so `a\..\..\x` would lead out of the folder it is put in; it drops trailing dots and spaces,
-/// so a name of only those is the folder itself; it takes `D:` and `D:x` for a drive (at the server's root it drops the
-/// leading `/` of `/D:x`), `a:$DATA` and `a::$INDEX_ALLOCATION` for a part of `a`, and `LONGNA~1.TXT` for the short name
-/// of another item (which a check of the names this job placed cannot see). A `:` elsewhere in a name (`12:30.log`) is a
-/// name like any other.
+/// an upload, for a name at the top and below alike, whatever this computer's own system calls it: [`check_server_target`]
+/// and, besides, `LONGNA~1.TXT` is refused, for it is the short name of another item (which a check of the names this job
+/// placed cannot see). A `:` elsewhere in a name (`12:30.log`) is a name like any other.
 pub fn check_server_name(name: &str) -> io::Result<()> {
+    check_server_target(name)?;
+
+    if is_short_alias(name) {
+        return Err(reads_as_another());
+    }
+
+    Ok(())
+}
+
+/// Whether `name`, the name of an item that is on a server or is to be, is what a server on Windows reads as that item and
+/// no other: the rule of a name that is only asked for (a deletion). A server on Windows takes `\` for a separator, so
+/// `a\..\..\x` would lead out of the folder it is put in; it drops trailing dots and spaces (`x.` is `x`), so a name of
+/// only those is the folder itself; it takes `D:` and `D:x` for a drive (at the server's root it drops the leading `/` of
+/// `/D:x`), and `a:$DATA` and `a::$INDEX_ALLOCATION` for a part of `a`. A short name such as `LONGNA~1.TXT` is not refused
+/// here, for an item that is listed is the real item (see [`check_server_name`] for a name that is made). A `:` elsewhere in
+/// a name (`12:30.log`) is a name like any other.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] when the name is one of those, with a fixed text that holds no part of it.
+pub fn check_server_target(name: &str) -> io::Result<()> {
     if name.contains('\\') {
         return Err(refusal(
             io::ErrorKind::InvalidInput,
@@ -40,19 +58,24 @@ pub fn check_server_name(name: &str) -> io::Result<()> {
         ));
     }
 
-    let only_dots = name.chars().all(|letter| matches!(letter, '.' | ' '));
     let mut letters = name.chars();
     let drive = matches!((letters.next(), letters.next()), (Some(first), Some(':')) if first.is_alphabetic());
-    let stream = name.trim_end_matches(['.', ' ']).contains(":$");
-    let short = is_short_alias(name);
-    if only_dots || drive || stream || short {
-        return Err(refusal(
-            io::ErrorKind::InvalidInput,
-            "This name cannot be used on a server: a server on Windows reads it as another place",
-        ));
+    // A name of only dots and spaces ends in one, and so does the empty name of nothing.
+    let dropped = name.is_empty() || name.ends_with(['.', ' ']);
+
+    if dropped || drive || name.contains(":$") {
+        return Err(reads_as_another());
     }
 
     Ok(())
+}
+
+/// The error of a name that a server on Windows reads as another place.
+fn reads_as_another() -> io::Error {
+    refusal(
+        io::ErrorKind::InvalidInput,
+        "This name cannot be used on a server: a server on Windows reads it as another place",
+    )
 }
 
 /// Whether `name` has the form of a short (8.3) name Windows gives a long one, such as `LONGNA~1.TXT`: up to six
@@ -144,7 +167,7 @@ pub(super) fn holds(held: &Held, name: &str) -> io::Result<bool> {
 mod tests {
     use std::ffi::OsStr;
 
-    use super::{check_server_name, server_name};
+    use super::{check_server_name, check_server_target, server_name};
 
     #[test]
     fn a_name_a_server_on_windows_reads_as_another_place_is_refused() {
@@ -173,6 +196,9 @@ mod tests {
             "progra~1",
             "a:b",
             "a:$dat",
+            "a.",
+            "a ",
+            "x. .",
         ] {
             assert!(server_name(OsStr::new(bad)).is_err(), "{bad:?}");
             assert!(check_server_name(bad).is_err(), "{bad:?}");
@@ -181,7 +207,6 @@ mod tests {
         for good in [
             "a",
             ".config",
-            "a.",
             "1:",
             "ab:c",
             "a b",
@@ -197,5 +222,44 @@ mod tests {
             assert_eq!(server_name(OsStr::new(good)).expect(good), good);
             check_server_name(good).expect(good);
         }
+    }
+
+    #[test]
+    fn a_name_that_is_only_asked_for_is_refused_when_a_server_on_windows_reads_it_as_another_item() {
+        for bad in [
+            "",
+            "x.",
+            "x ",
+            "x. .",
+            "...",
+            "..",
+            " ",
+            "a\\b",
+            "D:",
+            "D:x",
+            "a:$DATA",
+            "a::$INDEX_ALLOCATION",
+            "a:$DATA.",
+        ] {
+            assert!(check_server_target(bad).is_err(), "{bad:?}");
+        }
+
+        // A short name is the name of a real item when it is listed: only a name that is made is refused for it.
+        for good in [
+            "a",
+            "a.b",
+            ".config",
+            "..x",
+            "12:30.log",
+            "1:",
+            "a b",
+            "a~1",
+            "LONGNA~1.TXT",
+            "cost: $5",
+        ] {
+            check_server_target(good).expect(good);
+        }
+
+        assert!(check_server_name("a~1").is_err());
     }
 }

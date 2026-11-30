@@ -37,6 +37,7 @@
     {ipc}
     onClose={() => files.closeDialog()}
     onDone={(name) => files.dialogDone(name)}
+    onFailed={() => files.dialogFailed()}
     onNotice={(notice) => files.say(notice.text, notice.error)}
   />
 {/if}
@@ -54,6 +55,7 @@
 {#if files.removal}
   <DeleteDialog
     permanent={files.removal.permanent}
+    server={files.removal.server !== undefined}
     names={files.removal.names}
     onConfirm={() => files.confirmRemoval()}
     onClose={() => files.closeRemoval()}

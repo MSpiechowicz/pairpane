@@ -126,6 +126,22 @@ impl Rig {
         self.run(request)
     }
 
+    /// A deletion of `names` of the server folder `dir`.
+    pub(super) fn delete_request(&self, dir: &str, names: &[&str]) -> Request {
+        Request::remote_delete(
+            Arc::clone(&self.fs),
+            path(dir),
+            names.iter().map(|name| (*name).to_owned()).collect(),
+        )
+    }
+
+    /// Deletes `names` of the server folder `dir`, and waits for the end of the job.
+    pub(super) fn delete(&mut self, dir: &str, names: &[&str]) -> Ended {
+        let request = self.delete_request(dir, names);
+
+        self.run(request)
+    }
+
     pub(super) fn wait(&mut self, wanted: impl Fn(&OpsEvent) -> bool) -> OpsEvent {
         loop {
             if let Some(found) = self.seen.iter().position(&wanted) {

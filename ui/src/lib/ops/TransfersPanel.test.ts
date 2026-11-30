@@ -61,6 +61,17 @@ describe('TransfersPanel', () => {
     expect(screen.getByText('Extracting…')).toBeInTheDocument();
   });
 
+  it('names a delete on a server and has no target to show', async () => {
+    const { transfers, send } = await store();
+    send({ kind: 'added', job: job(1, { label: 'old.log', kind: 'delete', from: 'ann@work: /srv', to: '', phase: 'removing' }) });
+    render(TransfersPanel, { transfers, onClose: vi.fn() });
+
+    expect(screen.getByText('Delete')).toBeInTheDocument();
+    expect(screen.getByText('old.log')).toBeInTheDocument();
+    expect(screen.getByText('Removing…')).toBeInTheDocument();
+    expect(screen.queryByText(/→/)).not.toBeInTheDocument();
+  });
+
   it('writes out controls and invisible characters of a job’s name, target and errors', async () => {
     const { transfers, send } = await store();
     const error = (message: string) => ({ code: 'io' as const, message });

@@ -281,12 +281,14 @@ impl russh_sftp::server::Handler for Files {
     }
 
     async fn mkdir(&mut self, id: u32, path: String, attrs: FileAttributes) -> Result<Status, Self::Error> {
+        self.counts.mkdirs.fetch_add(1, Ordering::Relaxed);
         self.hold(&path).await;
 
         self.make_dir(id, &path, &attrs)
     }
 
     async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, Self::Error> {
+        self.counts.renames.fetch_add(1, Ordering::Relaxed);
         self.hold(&oldpath).await;
 
         Files::rename(self, id, &oldpath, &newpath)
@@ -328,6 +330,7 @@ impl russh_sftp::server::Handler for Files {
     }
 
     async fn rmdir(&mut self, id: u32, path: SftpString) -> Result<Status, Self::Error> {
+        self.counts.rmdirs.fetch_add(1, Ordering::Relaxed);
         self.change(&path).await;
         fs::remove_dir(self.on_disk(&path)).map_err(|error| refused(&error))?;
 

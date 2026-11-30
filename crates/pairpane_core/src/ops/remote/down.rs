@@ -6,6 +6,10 @@
 //! to `down_file`. What fails is reported against its item; a server that is gone, or does not answer three items in a row,
 //! fails the job. A move removes a folder from the server when it is empty. What the walk looks at on the server is in
 //! `walk`, and what the job has put here itself in `own`.
+//!
+//! A move that sees a folder of the server swapped, right before a removal or right after it (see `Home`), ends the job at
+//! once (see `Run::stopped_by_swap`): each further removal would be another chance for the swap to win the race between the
+//! check and the server's removal. The copies already made stay, as they are whole.
 
 use std::io;
 use std::path::Path;
@@ -21,13 +25,14 @@ use super::super::copy::in_context;
 use super::super::meta;
 use super::super::open;
 use super::super::partial::Partial;
-use super::super::report::refusal;
+use super::super::report::{Why, is_marked, refusal};
 use super::super::transfer::{MAX_DEPTH, Run, Stop};
-use super::home::{CANCEL_GRACE, DOWNLOAD, Home};
+use super::home::{CANCEL_GRACE, Home};
 use super::own::{Own, same_name};
+use super::random_name;
 use super::strikes::Strikes;
 use super::walk::{Budget, Listed, refuse_inside};
-use super::{random_name, usable_here};
+use super::words::{DOWNLOAD, DOWNLOAD_STOPPED};
 
 /// The permission bits of a folder whose server states none.
 const DEFAULT_FOLDER_MODE: u32 = 0o755;
@@ -84,7 +89,7 @@ impl Run<'_> {
         self.phase(JobPhase::Scanning);
         for item in &items {
             self.checkpoint()?;
-            self.scan_remote(&mut down, &job.dir, item, 0)?;
+            self.scan_remote(&mut down, &job.dir, (item, &item.name), 0)?;
         }
 
         down.budget.restart();
@@ -115,7 +120,7 @@ impl Run<'_> {
     }
 
     /// What the server says of each item of the job; one that is gone fails, and one that is not a file or a folder, or
-    /// has a name that cannot be used here, is skipped.
+    /// has a name that cannot be used here (or, in a move, one a server on Windows reads as another item), is skipped.
     fn look_up(&mut self, down: &mut Down<'_>, dir: &RemotePath) -> Result<Vec<RemoteEntry>, Stop> {
         let job = self.job;
         let mut items = Vec::new();
@@ -123,7 +128,7 @@ impl Run<'_> {
         for name in &job.request.names {
             self.checkpoint()?;
 
-            if !usable_here(name) {
+            if !self.usable_for_job(name) {
                 self.skipped += 1;
                 continue;
             }
@@ -204,8 +209,14 @@ impl Run<'_> {
             return Err(refusal(io::ErrorKind::InvalidInput, "the folders are nested too deeply").into());
         }
 
-        // Listed before the folder is made here: one that cannot be read leaves no empty folder behind.
-        let listed = self.list(down, remote)?;
+        // Listed before the folder is made here: one that cannot be read leaves no empty folder behind. A move that finds it
+        // swapped ends the job: the removals that would follow are more chances for the swap to win the race.
+        let listed = match self.list(down, remote) {
+            Err(Stop::Failed(error)) if self.moving() && is_marked(&error, Why::Moved) => {
+                return Err(self.stopped_by_swap(rel, &error, DOWNLOAD_STOPPED));
+            }
+            other => other?,
+        };
         let done = self.download_below(down, (remote, &self.local(to, &item.name)), &listed, (item, rel), depth);
 
         down.budget.release(&listed);
@@ -267,7 +278,7 @@ impl Run<'_> {
 
     /// Removes the folder `remote` from the server once a move emptied it: what was skipped or failed keeps it. Only when
     /// the folder it is in is still where the walk went (see [`Home::confirm`]). A folder that is kept for want of an
-    /// answer is reported, and a cancel ends the job.
+    /// answer is reported, a swap that is seen ends the job, and so does a cancel.
     fn remove_folder(&mut self, down: &Down<'_>, remote: &RemotePath, rel: &str) -> Result<(), Stop> {
         self.checkpoint()?;
 
@@ -277,7 +288,10 @@ impl Run<'_> {
         let abort = self.job.control.abort_flag();
 
         if let Err(error) = down.home.confirm(down.fs, &parent, abort) {
-            return self.report(rel, error);
+            return match self.stopped_if_moved(rel, &error, DOWNLOAD_STOPPED) {
+                Some(stop) => Err(stop),
+                None => self.report(rel, error),
+            };
         }
 
         let left = match down.entries_of(remote, abort) {
@@ -285,6 +299,10 @@ impl Run<'_> {
             Err(error) => {
                 let what =
                     "The folder was copied, but what is left in it could not be listed, so it stays on the server";
+
+                if is_marked(&error, Why::Moved) {
+                    return Err(self.stopped_by_swap(rel, &in_context(what, &error), DOWNLOAD_STOPPED));
+                }
 
                 return self.report(rel, in_context(what, &error));
             }
@@ -306,12 +324,18 @@ impl Run<'_> {
             return Ok(());
         }
 
-        match down.home.confirm_after(down.fs, &parent, self.after_check()) {
-            Ok(()) => Ok(()),
-            Err(error) => match self.removed_unchecked(rel, error) {
-                Stop::Failed(error) => self.report(rel, error),
-                stopped => Err(stopped),
-            },
+        let Err(error) = down.home.confirm_after(down.fs, &parent, self.after_check()) else {
+            return Ok(());
+        };
+
+        if let Some(stop) = self.stopped_if_moved(rel, &error, DOWNLOAD_STOPPED) {
+            return Err(stop);
+        }
+
+        // The removal could not be checked: that is for this folder alone.
+        match self.removed_unchecked(rel, error) {
+            Stop::Failed(error) => self.report(rel, error),
+            stopped => Err(stopped),
         }
     }
 }

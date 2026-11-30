@@ -67,8 +67,11 @@ async function inResults() {
   return view;
 }
 
-/** What a server pane and a folder pane have apart from copying and moving, which go to the folder on this computer. */
-const OTHERS = ACTIONS.filter((action) => action !== 'copy' && action !== 'move');
+/** What a server pane does in its own folder: renaming, deleting for good and making folders. */
+const ON_SERVER: FileAction[] = ['rename', 'renameInline', 'newFolder', 'trash', 'deletePermanently'];
+
+/** What a server pane has apart from copying and moving, which go to the folder on this computer, and what it does itself. */
+const OTHERS = ACTIONS.filter((action) => action !== 'copy' && action !== 'move' && !ON_SERVER.includes(action));
 
 describe('refusal with a pane on a server', () => {
   it.each(OTHERS)('refuses %s from the server with the notice about servers, not the archive one', async (action) => {
@@ -76,6 +79,15 @@ describe('refusal with a pane on a server', () => {
 
     expect(refusal(action, remote, disk)).toBe(REMOTE_NOTICE);
     expect(refusal(action, remote, remote)).toBe(REMOTE_NOTICE);
+  });
+
+  it.each(ON_SERVER)('lets %s through in the folder of the server, whatever the other pane shows', async (action) => {
+    const [remote, disk] = [await server(), await local()];
+
+    expect(refusal(action, remote, disk)).toBeUndefined();
+    expect(refusal(action, remote, remote)).toBeUndefined();
+    expect(refusal(action, remote, await inArchive())).toBeUndefined();
+    expect(refusal(action, remote, new PaneView(fakeBackend().ipc, 'right'))).toBeUndefined();
   });
 
   it.each(['copy', 'move'] as const)('lets %s from the server into a folder on this computer through', async (action) => {
@@ -93,8 +105,8 @@ describe('refusal with a pane on a server', () => {
     expect(refusal(action, remote, unlisted)).toBe(REMOTE_NOTICE);
   });
 
-  it('says that copying and moving to and from this computer work, in the notice', () => {
-    expect(REMOTE_NOTICE).toBe('Files on a server can only be browsed and copied or moved to and from this computer for now.');
+  it('says what works on a server, in the notice', () => {
+    expect(REMOTE_NOTICE).toBe('On a server, files can only be copied, moved, renamed and deleted, and folders made, for now.');
   });
 
   it('does not treat copying out of a server as extracting (a read-only listing would be)', async () => {
@@ -165,7 +177,8 @@ describe('the request for copying or moving out of a server', () => {
     remote.setCursor(1);
 
     expect(requestFor('extract', remote, disk)).toBeUndefined();
-    expect(requestFor('mkdir', remote, disk)).toBeUndefined();
+    expect(requestFor('mkfile', remote, disk)).toBeUndefined();
+    expect(requestFor('symlink', remote, disk)).toBeUndefined();
     expect(requestFor('copy', remote, await inArchive())).toBeUndefined();
 
     remote.setCursor(0); // the `..` row
@@ -205,5 +218,42 @@ describe('the request for copying or moving into a server', () => {
     disk.setCursor(1);
 
     expect(requestFor('mkdir', disk, remote)).toEqual({ kind: 'mkdir', path: '/work' });
+  });
+});
+
+describe('the request for renaming or making a folder on a server', () => {
+  it('a rename names the server, its folder and the item under the cursor, and whether it is a folder', async () => {
+    const backend = fakeBackend();
+    const remote = new PaneView(backend.ipc, 'left');
+    await deliverRemote(backend, remote.listing, '/srv', [entry('docs', 'dir'), entry('a.txt')], 4);
+    const disk = await local();
+
+    remote.setCursor(1);
+    expect(requestFor('rename', remote, disk)).toEqual({ kind: 'rename', path: '/srv', name: 'docs', dir: true, site: 4 });
+    remote.setCursor(2);
+    expect(requestFor('rename', remote, disk)).toEqual({ kind: 'rename', path: '/srv', name: 'a.txt', dir: false, site: 4 });
+  });
+
+  it('a rename is not made for the `..` row', async () => {
+    const [remote, disk] = [await server(), await local()];
+
+    remote.setCursor(0);
+
+    expect(requestFor('rename', remote, disk)).toBeUndefined();
+  });
+
+  it('a new folder is made in the folder of the server, whatever the other pane shows', async () => {
+    const [remote, disk] = [await server(), await local()];
+
+    expect(requestFor('mkdir', remote, disk)).toEqual({ kind: 'mkdir', path: '/srv', site: 1 });
+    expect(requestFor('mkdir', remote, remote)).toEqual({ kind: 'mkdir', path: '/srv', site: 1 });
+  });
+
+  it('a rename and a new folder on this computer have no server', async () => {
+    const disk = await local('/work');
+    disk.setCursor(1);
+
+    expect(requestFor('rename', disk, disk)).toEqual({ kind: 'rename', path: '/work', name: 'a.txt', dir: false });
+    expect(requestFor('mkdir', disk, disk)).toEqual({ kind: 'mkdir', path: '/work' });
   });
 });

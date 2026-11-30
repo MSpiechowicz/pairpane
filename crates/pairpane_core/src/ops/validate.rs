@@ -104,9 +104,9 @@ pub(super) fn validate(request: &Request) -> Result<(), Refused> {
         if has_nested_names(&request.names) || folded.len() != request.names.len() {
             return Err(Refused::InvalidNames);
         }
-    } else if matches!(&request.task, Task::Remote(job) if job.direction == Direction::Download) {
+    } else if matches!(&request.task, Task::Remote(job) if job.direction != Direction::Upload) {
         // The names are the server's: its idea of a plain name, not this computer's. A name this computer cannot
-        // use is skipped, and counted, when the job runs.
+        // use is skipped, and counted, when the job runs; a removal has no use for this computer's names at all.
         check_names_with(&request.names, is_remote_name)?;
     } else {
         check_names(&request.names)?;
@@ -232,7 +232,8 @@ fn validate_task(request: &Request) -> Result<(), Refused> {
         } => sync_acceptable(left, right, plans, removals, request.names.len()),
         // Only a synchronization that is over is undone, and the names are what its log looks at.
         Task::SyncUndo { log } => log.finished() && log.undoable() == request.names.len(),
-        // A download or an upload: the kind (a copy or a move) was checked above.
+        // A download or an upload: the kind (a copy or a move) was checked above. A removal is a delete and no other kind
+        // (`Task::kind`), with no folder of this computer.
         Task::Remote(_) => true,
     };
 

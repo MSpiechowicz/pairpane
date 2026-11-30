@@ -81,9 +81,10 @@
   /** The row of this pane that is being renamed in place. */
   const editing = $derived(rename?.current?.view === view ? rename.current : undefined);
 
-  // A rename is for the folder and tab it was started in.
+  // A rename is for the folder (on a server: of that server) and tab it was started in.
   $effect(() => {
-    if (editing !== undefined && (editing.path !== listing.path || editing.tab !== tabs.active)) {
+    const here = listing.remote?.dir ?? listing.path;
+    if (editing !== undefined && (editing.path !== here || editing.site !== listing.remote?.site || editing.tab !== tabs.active)) {
       rename?.cancel();
     }
   });

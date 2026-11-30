@@ -10,17 +10,22 @@ use std::sync::Arc;
 
 use pretty_assertions::assert_eq;
 
-use crate::model::{Answer, OpKind, Outcome};
+use crate::model::{Answer, OpKind};
 
 use super::super::testing::{Rig, long_ago, modified, put, read, set_times, temp, tree};
 use super::down_swap_tests::{swap_for_victim, with_victim};
-use super::testing::{Fake, answered, said, upload};
+use super::testing::{Fake, answered, failure, said, upload};
 
 /// What an upload says of a file that was not put in place because its folder is not where the walk went.
-const FOLDER_CHANGED: &str = "The folder on the server changed while it was copied to, so the file was not put there";
+pub(super) const FOLDER_CHANGED: &str =
+    "The folder on the server changed while it was copied to, so the file was not put there";
+
+/// What an upload says as a whole when it ends because a folder of the server was seen to be swapped.
+pub(super) const COPY_STOPPED: &str =
+    "Stopped: the folder on the server changed during the copy; nothing more was written to the server";
 
 /// What a move says of a file that was put in another folder.
-const WENT_ELSEWHERE: &str =
+pub(super) const WENT_ELSEWHERE: &str =
     "Kept the original: the folder on the server changed while a file was put in it; the file may be in another folder";
 
 /// A folder of this computer with the file `n.txt`.
@@ -214,7 +219,7 @@ fn a_folder_the_job_made_that_is_swapped_for_a_link_is_not_given_its_mode_and_ti
     server.switch(|switches| switches.after_rename = Some(swap_for_victim(&server, "d")));
     let ended = Rig::new().run(upload(OpKind::Copy, &server, "/", local.path(), &["d"]));
 
-    assert_eq!(ended.outcome, Outcome::Done);
+    assert_eq!(failure(&ended), COPY_STOPPED);
     assert_eq!(ended.errors.len(), 1, "{:?}", said(&ended));
     assert!(said(&ended)[0].starts_with("The folder was copied, but it was not given its permissions or time"));
     assert_eq!(tree(&server.at("victim")), ["s.txt"]);

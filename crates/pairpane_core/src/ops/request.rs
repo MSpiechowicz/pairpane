@@ -82,8 +82,8 @@ pub enum Task {
     /// Puts back what the synchronization `log` describes (see `sync_undo`). The names are the paths it looks at, as
     /// [`SyncLog::names`] gives them; `from` and `to` are a folder the synchronization wrote to.
     SyncUndo { log: SyncLog },
-    /// A copy or a move between a server and a folder on this computer, the kind [`Request::kind`] names (see
-    /// [`RemoteJob`]).
+    /// A copy or a move between a server and a folder on this computer, the kind [`Request::kind`] names, or a deletion on
+    /// a server ([`OpKind::Delete`]; see [`RemoteJob`]).
     Remote(RemoteJob),
 }
 
@@ -94,11 +94,15 @@ pub enum Direction {
     Download,
     /// From the request's `from` on this computer to the server's folder.
     Upload,
+    /// Nothing moves: the items of the server's folder are removed from it for good ([`OpKind::Delete`]). The request's
+    /// `from` and `to` are empty.
+    Remove,
 }
 
-/// The server side of a copy or a move between a server and this computer. The request's own folder on the server's side
-/// (`from` for a download, `to` for an upload) holds no path: that folder is `dir`, on the server `fs` talks to, and
-/// `names` are plain names inside the source folder.
+/// The server side of a copy or a move between a server and this computer, or of a deletion on a server. The request's own
+/// folder on the server's side (`from` for a download, `to` for an upload; both for a removal) holds no path: that folder is
+/// `dir`, on the server `fs` talks to, and `names` are plain names inside the source folder (the folder the items are
+/// removed from, for a removal).
 ///
 /// Equal when the direction and the folder are, and the server is the same one (by identity). `Debug` says the site, the
 /// folder and the direction.
@@ -215,7 +219,8 @@ impl Task {
         }
     }
 
-    /// The kind of job of this task; `None` for [`Task::Transfer`] and [`Task::Remote`], which are a copy or a move by [`Request::kind`].
+    /// The kind of job of this task; `None` for [`Task::Transfer`] and for [`Task::Remote`] but a removal (a download or an
+    /// upload), which are a copy or a move by [`Request::kind`].
     #[must_use]
     pub fn kind(&self) -> Option<OpKind> {
         match self {
@@ -231,6 +236,7 @@ impl Task {
             Self::Rename { .. } => Some(OpKind::Rename),
             Self::Sync { .. } => Some(OpKind::Sync),
             Self::SyncUndo { .. } => Some(OpKind::SyncUndo),
+            Self::Remote(job) if job.direction == Direction::Remove => Some(OpKind::Delete),
             Self::Remote(_) => None,
         }
     }
@@ -240,7 +246,8 @@ impl Task {
 /// (`check_folder` for the folders, `is_plain_name` for every name, `is_item_path` for those of a pack); the engine resolves them on its worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
-    /// Copy or move for a [`Task::Transfer`] or [`Task::Remote`]; the kind of the task otherwise (`submit` refuses a mismatch).
+    /// Copy or move for a [`Task::Transfer`] or a [`Task::Remote`] copy; the kind of the task otherwise (`submit` refuses a
+    /// mismatch): [`OpKind::Delete`] for a removal on a server.
     pub kind: OpKind,
     /// The folder the items are in.
     pub from: PathBuf,
@@ -318,6 +325,25 @@ impl Request {
                 direction: Direction::Upload,
                 fs,
                 dir: to,
+            }),
+        }
+    }
+
+    /// A deletion of the `names` of the folder `dir` of the server `fs` talks to, for good: files and links go as they
+    /// are, folders with all that is in them, and nothing a link leads to is touched. The request's `from` and `to` are
+    /// empty, and the job's kind is [`OpKind::Delete`].
+    #[must_use]
+    pub fn remote_delete(fs: Arc<dyn RemoteFs>, dir: RemotePath, names: Vec<String>) -> Self {
+        Self {
+            kind: OpKind::Delete,
+            from: PathBuf::new(),
+            names,
+            to: PathBuf::new(),
+            verify: false,
+            task: Task::Remote(RemoteJob {
+                direction: Direction::Remove,
+                fs,
+                dir,
             }),
         }
     }

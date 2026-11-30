@@ -14,8 +14,9 @@ function open(request: OpRequest, answers: Parameters<typeof opsBackend>[0] = {}
   const onClose = vi.fn();
   const onDone = vi.fn();
   const onNotice = vi.fn();
-  render(OpDialog, { request, ipc: backend.ipc, onClose, onDone, onNotice });
-  return { ...backend, onClose, onDone, onNotice, field: screen.getByRole('textbox') as HTMLInputElement };
+  const onFailed = vi.fn();
+  render(OpDialog, { request, ipc: backend.ipc, onClose, onDone, onFailed, onNotice });
+  return { ...backend, onClose, onDone, onFailed, onNotice, field: screen.getByRole('textbox') as HTMLInputElement };
 }
 
 describe('OpDialog copy and move', () => {
@@ -172,6 +173,47 @@ describe('OpDialog rename', () => {
 
 describe('OpDialog new folder and new file', () => {
   const make = (kind: 'mkdir' | 'mkfile'): OpRequest => ({ kind, path: '/work' });
+
+  it('a change on a server that fails tells the owner, which may have been done in part, and the dialog stays with the refusal', async () => {
+    const uncertain = async () => {
+      throw new IpcFailure({ code: 'io', message: 'The server did not answer: the folder may or may not have been made' });
+    };
+    const { field, onDone, onFailed } = open({ kind: 'mkdir', path: '/srv', site: 1 }, { ops_remote_mkdir: uncertain });
+    await fireEvent.input(field, { target: { value: 'a/b' } });
+
+    await fireEvent.keyDown(field, { key: 'Enter' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('may or may not have been made');
+    expect(onFailed).toHaveBeenCalledOnce();
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it('a refusal of the page itself, before anything was asked of the server, does not tell the owner to list again', async () => {
+    const refused = {
+      invoke: () => {
+        throw new Error('The name is not allowed');
+      },
+    };
+    const onFailed = vi.fn();
+    render(OpDialog, { request: { kind: 'mkdir', path: '/srv', site: 1 }, ipc: refused, onClose: vi.fn(), onDone: vi.fn(), onFailed });
+    const field = screen.getByRole('textbox');
+    await fireEvent.input(field, { target: { value: 'a' } });
+
+    await fireEvent.keyDown(field, { key: 'Enter' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The name is not allowed');
+    expect(onFailed).not.toHaveBeenCalled();
+  });
+
+  it('a change that works does not tell of a failure', async () => {
+    const { field, onDone, onFailed } = open({ kind: 'mkdir', path: '/srv', site: 1 }, { ops_remote_mkdir: () => 'a' });
+    await fireEvent.input(field, { target: { value: 'a' } });
+
+    await fireEvent.keyDown(field, { key: 'Enter' });
+
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledWith('a'));
+    expect(onFailed).not.toHaveBeenCalled();
+  });
 
   it('a folder starts with an empty field, a hint about nested names, and makes the path as typed', async () => {
     const { field, invoke, onDone } = open(make('mkdir'), { ops_mkdir: () => 'a' });

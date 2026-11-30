@@ -9,7 +9,7 @@ use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKi
 use pairpane_remote::UnknownHost;
 use tauri::async_runtime::block_on;
 
-use super::fixtures::{Answers, Fixture, PASSWORD};
+use super::fixtures::{Answers, Fixture, PASSWORD, without_pool};
 use super::*;
 use crate::error::CommandResult;
 
@@ -99,10 +99,7 @@ fn the_question_is_cut_and_cannot_fake_a_line() {
 
 #[test]
 fn without_a_pool_the_commands_refuse_and_the_suggestions_are_empty() {
-    let remotes = Remotes {
-        pool: None,
-        connects: ThreadCap::default(),
-    };
+    let remotes = without_pool();
     let target = ConnectTarget {
         host: "files.example".to_owned(),
         port: None,

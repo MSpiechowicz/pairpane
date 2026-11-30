@@ -32,9 +32,9 @@ describe('what a pane on a server refuses', () => {
     const { panes, backend, untouched } = await world();
     const files = new FileActions(backend.ipc, panes, () => 'left');
 
-    files.run('newFolder');
-    files.run('trash');
-    files.run('renameInline');
+    files.run('newFile');
+    files.run('pack');
+    files.run('multiRename');
 
     expect(files.toast).toMatchObject({ text: REMOTE_NOTICE, error: true });
     expect([files.dialog, files.removal, files.tools.dialog, files.rename.current]).toEqual([undefined, undefined, undefined, undefined]);

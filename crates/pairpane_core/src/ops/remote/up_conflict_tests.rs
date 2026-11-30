@@ -280,8 +280,8 @@ mod meeting {
         assert_eq!(read(&server.at("a.txt")), b"first");
     }
 
-    /// Two names of this computer that a server folds to one (letters composed and decomposed; a name with and without a
-    /// trailing dot or space), met by a move whose first question is answered with "replace all": the second item is not a
+    /// Two names of this computer that a server folds to one (letters composed and decomposed; a name with a trailing dot or
+    /// space is never sent, see `check_server_name`), met by a move whose first question is answered with "replace all": the second item is not a
     /// name that the answer applies to, and the first is not lost.
     fn met_by_overwrite_all(first: &str, second: &str) {
         let server = Fake::new();
@@ -320,10 +320,8 @@ mod meeting {
     }
 
     #[test]
-    fn names_that_differ_by_composition_or_a_trailing_dot_are_one_name_to_a_server_that_folds_them() {
+    fn names_that_differ_by_composition_are_one_name_to_a_server_that_folds_them() {
         met_by_overwrite_all("caf\u{e9}.txt", "cafe\u{301}.txt");
-        met_by_overwrite_all("a", "a.");
-        met_by_overwrite_all("b", "b ");
     }
 
     #[test]

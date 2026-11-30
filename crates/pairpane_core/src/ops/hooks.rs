@@ -101,11 +101,13 @@ impl Hooks {
             .map_or_else(|| volume::key_of(target), |keyer| keyer(target))
     }
 
-    /// The volume a job queues on: an upload, the site it writes to; every other job, the volume of its target folder
-    /// (see [`Hooks::key_of`]), a download included.
+    /// The volume a job queues on: an upload or a removal, the site it changes; every other job, the volume of its target
+    /// folder (see [`Hooks::key_of`]), a download included.
     pub(super) fn key_of_request(&self, request: &Request) -> VolumeKey {
         match &request.task {
-            Task::Remote(job) if job.direction == Direction::Upload => VolumeKey::Remote(job.fs.site()),
+            Task::Remote(job) if matches!(job.direction, Direction::Upload | Direction::Remove) => {
+                VolumeKey::Remote(job.fs.site())
+            }
             _ => self.key_of(&request.to),
         }
     }

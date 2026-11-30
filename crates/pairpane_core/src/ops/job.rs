@@ -84,22 +84,24 @@ fn shown_remote(job: &RemoteJob) -> String {
     format!("{}: {}", job.fs.label(), job.dir)
 }
 
-/// Where the items come from, as the queue shows it: the folder, or for a download the server's folder.
+/// Where the items come from, as the queue shows it: the folder, or for a download or a removal the server's folder.
 fn shown_source(request: &Request) -> String {
     match &request.task {
-        Task::Remote(job) if job.direction == Direction::Download => shown_remote(job),
+        Task::Remote(job) if matches!(job.direction, Direction::Download | Direction::Remove) => shown_remote(job),
         _ => request.from.to_string_lossy().into_owned(),
     }
 }
 
 /// Where the job writes, as the queue shows it: the archive itself for a pack or an add to an archive (whose request
-/// names the folder that holds it), the destination folder otherwise.
+/// names the folder that holds it), the server's folder for an upload, nothing for a removal, the destination folder
+/// otherwise.
 fn shown_target(request: &Request) -> String {
     match &request.task {
         Task::Pack { name, .. } | Task::AddToArchive { name, .. } => {
             request.to.join(name).to_string_lossy().into_owned()
         }
         Task::Remote(job) if job.direction == Direction::Upload => shown_remote(job),
+        Task::Remote(job) if job.direction == Direction::Remove => String::new(),
         _ => request.to.to_string_lossy().into_owned(),
     }
 }

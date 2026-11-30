@@ -193,7 +193,7 @@ impl RemoteFs for Fake {
     }
 
     fn remove_file(&self, path: &RemotePath) -> io::Result<()> {
-        self.refuse_removal()?;
+        self.begin_removal(false)?;
 
         let removed = fs::remove_file(self.on_disk(path));
         let hook = self.shared.switches().after_remove.take();
@@ -206,7 +206,7 @@ impl RemoteFs for Fake {
     }
 
     fn remove_dir(&self, path: &RemotePath) -> io::Result<()> {
-        self.refuse_removal()?;
+        self.begin_removal(true)?;
 
         fs::remove_dir(self.on_disk(path))
     }
@@ -267,10 +267,18 @@ impl RemoteFs for Fake {
         let (from, to) = (self.on_disk(from), self.on_disk(to));
         if replacing {
             fs::rename(&from, &to)?;
-        } else {
+        } else if fs::symlink_metadata(&from)?.is_file() {
             // As a server does that refuses to replace: the new name is made first, and fails when anything is there.
             fs::hard_link(&from, &to)?;
             fs::remove_file(&from)?;
+        } else {
+            // A folder or a link cannot be linked to a new name (and on macOS `link` follows a link): look at the new name
+            // first, as OpenSSH does, and refuse whatever is there, a link that leads nowhere included.
+            if fs::symlink_metadata(&to).is_ok() {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+
+            fs::rename(&from, &to)?;
         }
 
         let after = self.shared.switches().after_rename.take();
@@ -282,6 +290,8 @@ impl RemoteFs for Fake {
     }
 
     fn make_dir(&self, path: &RemotePath, mode: u32) -> io::Result<()> {
+        self.shared.mkdirs.fetch_add(1, Ordering::SeqCst);
+
         if let Some(kind) = self.shared.switches().fail_make_dir {
             return Err(kind.into());
         }
