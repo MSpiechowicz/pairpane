@@ -52,6 +52,26 @@ fn apply(file: &File, attrs: &FileAttributes) -> io::Result<()> {
     Ok(())
 }
 
+/// `path`, a file or a folder, opened so that its attributes can be set: on Windows a folder opens only with backup
+/// semantics, and setting times needs the right to write attributes.
+fn open_for_attributes(path: &std::path::Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+
+    #[cfg(not(windows))]
+    File::open(path)
+}
+
 /// The `fsync@openssh.com` and `lsetstat@openssh.com` requests carry a string and, for the second, attributes.
 fn handle_of(data: &[u8]) -> Option<String> {
     let length = u32::from_be_bytes(data.get(..4)?.try_into().ok()?) as usize;
@@ -91,7 +111,14 @@ impl Files {
         #[cfg(not(unix))]
         let _ = attrs;
 
-        let file = options.open(self.on_disk(path)).map_err(|error| refused(&error))?;
+        // OpenSSH answers an exclusive open that met anything with the general failure; Windows itself says "access
+        // denied" for a folder, which a server there passes on.
+        let target = self.on_disk(path);
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(StatusCode::Failure);
+        }
+
+        let file = options.open(target).map_err(|error| refused(&error))?;
         let handle = self.files.add(file, &self.counts);
 
         Ok(Handle {
@@ -149,7 +176,7 @@ impl Files {
     pub(super) fn set_path(&self, id: u32, path: &str, attrs: &FileAttributes) -> Result<Status, StatusCode> {
         self.may_set()?;
 
-        let file = File::open(self.on_disk(path)).map_err(|error| refused(&error))?;
+        let file = open_for_attributes(&self.on_disk(path)).map_err(|error| refused(&error))?;
 
         apply(&file, attrs).map_err(|error| refused(&error))?;
 

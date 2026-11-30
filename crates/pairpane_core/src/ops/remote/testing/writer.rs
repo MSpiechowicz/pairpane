@@ -27,19 +27,19 @@ pub(super) fn open_new(path: &Path, _mode: u32) -> io::Result<File> {
 
 /// Makes the folder `path`, which must not exist, with `mode`.
 pub(super) fn make_folder(path: &Path, mode: u32) -> io::Result<()> {
-    #[cfg_attr(not(unix), allow(unused_mut, reason = "the mode is set on Unix only"))]
-    let mut builder = fs::DirBuilder::new();
-
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
 
-        builder.mode(mode);
+        fs::DirBuilder::new().mode(mode).create(path)
     }
-    #[cfg(not(unix))]
-    let _ = mode;
 
-    builder.create(path)
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+
+        fs::create_dir(path)
+    }
 }
 
 /// Gives the file or folder `path` the permission bits `mode`.
