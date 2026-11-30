@@ -161,7 +161,8 @@ fn links_and_special_files_are_skipped_and_counted_never_followed() {
     assert_eq!(tree(&server.at("")), ["d/", "d/real.txt"], "a link is never followed");
 }
 
-#[cfg(unix)]
+// macOS disks refuse a name that is not valid UTF-8, so only Linux can hold one.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_name_that_is_not_text_is_an_error_of_its_item_only() {
     use std::ffi::OsStr;
