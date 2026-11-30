@@ -9,6 +9,9 @@
 //!   them, whether the user may not write it, and a `revision` that tells later whether it changed. A file bigger than
 //!   [`MAX_EDIT`], a file with a NUL byte that is not UTF-16 and bytes that are not valid in the encoding are told as
 //!   such and are never read with replacement characters.
+//! - [`open_text_bytes`] and [`encode_text`]: the same for a file the caller reads and writes itself (one on a server): the
+//!   bytes it has read become the document, and the text of the page becomes the bytes to write (see
+//!   `ops::fetch_server_file` and `ops::save_on_server`).
 //! - [`check_regular`]: whether a path is a file an external editor may be given (a link to one is).
 //! - [`save`]: writes the text back ([`EditSaved`]), unless the file changed since the `revision` it was read at (the
 //!   answer says so, and a save with `force` overrides) or is gone.
@@ -47,8 +50,19 @@ mod testing;
 #[cfg(test)]
 mod text_tests;
 
-pub use open::{check_regular, open, open_bytes};
+pub use open::{check_regular, open, open_bytes, open_text_bytes};
 pub use save::save;
+
+/// The bytes to write for `text` as `options` say: its encoding, byte order mark and line breaks, as [`save`] writes them.
+/// A text too large, an encoding that is not known, a mark for an encoding that has none and a character the encoding
+/// cannot hold are refused with a text that holds none of the file. For a caller that writes the file itself.
+///
+/// # Errors
+///
+/// [`std::io::ErrorKind::InvalidInput`] in those cases.
+pub fn encode_text(text: &str, options: &crate::model::EditSaveOptions) -> std::io::Result<Vec<u8>> {
+    text::encode(text, options)
+}
 
 /// Whether the paths `a` and `b` are one file (a hard link, or a link to it, counts): the shell refuses a save into a
 /// file of its own that the user keeps, whatever it is called. One that cannot be looked at counts as the same.

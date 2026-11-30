@@ -30,6 +30,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) grow: Grow,
     /// No file has a time.
     pub(in super::super) no_mtime: bool,
+    /// No file or folder has a mode (a server that does not say).
+    pub(in super::super) no_mode: bool,
     /// Every removal fails, of a file and of a folder.
     pub(in super::super) fail_remove: bool,
     /// Removing a folder fails (removing a file works).
@@ -87,6 +89,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) replacing_rename: bool,
     /// The failures of the next renames, one each (`None`: that one works).
     pub(in super::super) rename_errors: VecDeque<Option<io::ErrorKind>>,
+    /// The n-th rename (the first is number 1) takes effect, and the call then fails with this kind, as when the answer is lost.
+    pub(in super::super) lose_rename: Option<(usize, io::ErrorKind)>,
     /// Run once, right before the n-th rename takes effect (the first is number 1).
     pub(in super::super) at_rename: Option<(usize, Arc<dyn Fn() + Send + Sync>)>,
     /// Run once, right after a rename took effect.
@@ -106,4 +110,6 @@ pub(in super::super) struct Switches {
     pub(in super::super) slow_discard: bool,
     /// Every look at one path (`lstat`) from the n-th on fails (the first is number 1).
     pub(in super::super) fail_lstats_from: Option<usize>,
+    /// Run once, right after the server answered a look (`lstat`) at the path named here.
+    pub(in super::super) after_lstat: Option<(String, Arc<dyn Fn() + Send + Sync>)>,
 }

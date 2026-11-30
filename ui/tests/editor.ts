@@ -78,17 +78,21 @@ export function editDocument(extra: Partial<EditDocument> = {}): EditDocument {
  */
 export function editAnswers(document: Partial<EditDocument> = {}, extra: Answers = {}): Answers {
   let saves = 0;
+  const open = (args: { encoding: string | null }) => ({
+    kind: 'text',
+    document: editDocument({ ...document, encoding: args.encoding ?? document.encoding ?? 'UTF-8' }),
+  });
+  const save = () => {
+    saves += 1;
+    return { kind: 'saved', size: 9, revision: `s${saves}` };
+  };
 
   return {
     edit_external: () => 'notConfigured',
-    edit_open: (args: { encoding: string | null }) => ({
-      kind: 'text',
-      document: editDocument({ ...document, encoding: args.encoding ?? document.encoding ?? 'UTF-8' }),
-    }),
-    edit_save: () => {
-      saves += 1;
-      return { kind: 'saved', size: 9, revision: `s${saves}` };
-    },
+    edit_open: open,
+    edit_save: save,
+    remote_edit_open: open,
+    remote_edit_save: save,
     ...extra,
   };
 }
@@ -101,16 +105,17 @@ export function startEditor(answers: Answers = {}, document: Partial<EditDocumen
   const backend = fakeBackend(editAnswers(document, answers) as Partial<Record<CommandName, (args: never) => unknown>>);
   const say = vi.fn();
   const view = vi.fn();
-  const editor = new Editor(backend.ipc, { under: () => target, say, view });
+  const saved = vi.fn();
+  const editor = new Editor(backend.ipc, { under: () => target, say, view, saved });
   render(EditorHost, { editor });
 
   /** The arguments of every call of a command. */
   const sent = (name: string) => backend.invoke.mock.calls.filter(([command]) => command === name).map(([, args]) => args);
 
-  /** The options of every save. */
-  const options = () => sent('edit_save').map((args) => args.options as EditSaveOptions);
+  /** The options of every save, on this computer or on a server. */
+  const options = () => [...sent('edit_save'), ...sent('remote_edit_save')].map((args) => args.options as EditSaveOptions);
 
-  return { backend, editor, say, view, sent, options, open: () => editor.open(target, { builtin: true }) };
+  return { backend, editor, say, view, saved, sent, options, open: () => editor.open(target, { builtin: true }) };
 }
 
 /** The same, opened on {@link TARGET} and waited for. */

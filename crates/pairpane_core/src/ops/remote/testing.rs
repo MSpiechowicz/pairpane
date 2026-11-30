@@ -106,6 +106,11 @@ impl Fake {
         set(&mut self.shared.switches());
     }
 
+    /// What `look` makes of the switches, for a test that has to see what a call left in them.
+    pub(super) fn switch_len(&self, look: impl FnOnce(&Switches) -> usize) -> usize {
+        look(&self.shared.switches())
+    }
+
     /// Files open for reading now.
     pub(super) fn handles(&self) -> usize {
         self.shared.handles.load(Ordering::SeqCst)
@@ -290,7 +295,7 @@ fn describe(meta: &Metadata, switches: &Switches) -> RemoteMeta {
         modified_ms: seconds
             .filter(|_| !switches.no_mtime)
             .map(|time| i64::try_from(time.as_secs()).expect("a time") * 1000),
-        mode: mode_of(meta),
+        mode: mode_of(meta).filter(|_| !switches.no_mode),
     }
 }
 

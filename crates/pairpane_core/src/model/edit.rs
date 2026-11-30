@@ -79,11 +79,16 @@ pub struct EditSaveOptions {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum EditSaved {
-    /// Written; the file is now `size` bytes at `revision`.
+    /// Written; the file is now `size` bytes at `revision`. `note` says what the user should know of a save that is done
+    /// (on a server: the old file that could not be removed, a folder that could not be checked afterwards, a permission that
+    /// had to be kept); absent for a plain save.
     Saved {
         #[ts(type = "number")]
         size: u64,
         revision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        note: Option<String>,
     },
     /// Not written: the file changed since `revision` (`gone`: it was deleted or replaced). Save again with `force`.
     Changed { gone: bool },

@@ -239,3 +239,28 @@ fn disconnecting_closes_the_site_and_a_second_time_is_no_error() {
 
     assert!(fixture.remotes.pool().expect("a pool").fs(site).is_err());
 }
+
+#[test]
+fn the_places_for_reading_are_two_for_each_site_and_kept_only_for_the_sites_being_read_from() {
+    let remotes = without_pool();
+    let kept = |remotes: &Remotes| remotes.reads.0.lock().expect("lock").len();
+
+    let first = remotes.begin_read(SiteId(1)).expect("first of one");
+    let _second = remotes.begin_read(SiteId(1)).expect("second of one");
+    assert_eq!(
+        remotes.begin_read(SiteId(1)).expect_err("busy").code(),
+        IpcErrorCode::Busy
+    );
+    let other = remotes
+        .begin_read(SiteId(2))
+        .expect("the other site has places of its own");
+    assert_eq!(kept(&remotes), 2);
+
+    // A site with no read outstanding is not kept: a server that came and went leaves nothing behind.
+    drop(other);
+    let _next = remotes.begin_read(SiteId(3)).expect("a third site");
+    assert_eq!(kept(&remotes), 2, "sites 1 and 3");
+
+    drop(first);
+    remotes.begin_read(SiteId(1)).expect("a freed place");
+}

@@ -23,7 +23,6 @@ import {
   type OpRequest,
   READ_ONLY_NOTICE,
   refusal,
-  REMOTE_NOTICE,
   RESULTS_NOTICE,
   requestFor,
   resultTargets,
@@ -145,15 +144,15 @@ export class FileActions {
   }
 
   /**
-   * F4 on an archive's entry (read-only), on a file on a server or on a search result (its folder has to be opened
-   * first, so that the edit is of the file in the folder that is there): says why, and whether it did.
+   * F4 on an archive's entry (read-only) or on a search result (its folder has to be opened first, so that the edit
+   * is of the file in the folder that is there): says why, and whether it did. A file on a server is edited (it is
+   * read-only to the listing, but the editor saves it by itself).
    */
   refuseEdit(): boolean {
     const { readonly, results, remote } = this.#panes[this.#active()].view.listing;
 
     if (remote !== undefined) {
-      this.say(REMOTE_NOTICE, true);
-      return true;
+      return false;
     }
 
     if (results !== undefined) {

@@ -68,6 +68,7 @@ pub fn save(folder: &Path, name: &str, text: &str, options: &EditSaveOptions) ->
     Ok(EditSaved::Saved {
         size: now.len(),
         revision: disk::revision(&now),
+        note: None,
     })
 }
 

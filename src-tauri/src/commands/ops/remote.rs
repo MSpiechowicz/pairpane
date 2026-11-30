@@ -112,7 +112,7 @@ fn check_upload_name(folder: &Path, name: &str) -> CommandResult<()> {
 }
 
 /// The folder of a server named by `dir`, which must be an absolute path.
-pub(super) fn server_folder(dir: &str) -> CommandResult<RemotePath> {
+pub(in crate::commands) fn server_folder(dir: &str) -> CommandResult<RemotePath> {
     RemotePath::new(dir).map_err(|_| {
         CommandError::new(
             IpcErrorCode::InvalidInput,

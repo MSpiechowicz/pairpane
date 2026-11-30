@@ -205,6 +205,12 @@ pub struct RemoteEntry {
 ///   removes the original from this computer although what the server holds is not it. Only a folder of one's own, or one
 ///   whose sticky bit holds, is safe to move into. The upload gives its folders `mode & 0o777`, which drops the sticky
 ///   bit (SFTP carries the nine permission bits only).
+/// - A save from the editor (`save_on_server`) puts a new file in place of the old one by renaming, as an upload that
+///   replaces does. The new file is made by the user the server runs the call as: its owner is the signed-in user and its
+///   group that user's default group (not the old file's), and hard links to the old file, its ACLs and extended attributes
+///   are not kept (only the permission bits are; a file whose mode the server did not say is saved as `0o600`). The window
+///   between the last look at the name and the set-aside is open as in an upload: a file that is replaced by another in it
+///   is set aside and removed as if it were the old one.
 /// - Where there is no `lsetstat@openssh.com` ([`RemoteFs::set_folder_meta`]), setting a folder's mode and time follows
 ///   a link put in its place, and changes what the link leads to.
 ///
@@ -273,7 +279,8 @@ pub trait RemoteFs: Send + Sync {
     }
 
     /// Removes the file `path` (never a folder; a link is removed as the link, what it leads to stays). Not repeated on a
-    /// new connection (see above). Called by a move, an upload (a file it replaces or discards) and a deletion.
+    /// new connection (see above). Called by a move, an upload (a file it replaces or discards), a save from the editor
+    /// (the old file it replaced, and its own temporary file) and a deletion.
     fn remove_file(&self, _path: &RemotePath) -> io::Result<()> {
         Err(unsupported())
     }
@@ -288,7 +295,7 @@ pub trait RemoteFs: Send + Sync {
     /// the server, so a file or a link that is there is never opened or followed): `AlreadyExists` when something is
     /// there, even a link that points nowhere. `mode` is the permission bits the file is made with (`0o600` for a file
     /// that is not yet whole). Never repeated on a new connection, and a caller that gets `AlreadyExists` for a name
-    /// it chose at random tries another.
+    /// it chose at random tries another. Called by an upload and by a save from the editor (for its temporary file).
     ///
     /// The writer holds the server's handle for the file until it is finished or dropped; dropping it unfinished closes
     /// the file and removes it, in the background (see [`RemoteWriter`]).
@@ -298,7 +305,8 @@ pub trait RemoteFs: Send + Sync {
 
     /// Moves `from` to `to` without replacing: `AlreadyExists` when `to` exists (a file, a folder or a link), and
     /// `NotFound` when `from` does not. Never repeated on a new connection. A server that replaces on a rename is the
-    /// residual above. Called by an upload (to put a file in place, and to move one aside) and by a rename.
+    /// residual above. Called by an upload and a save from the editor (to put a file in place, and to move one aside) and
+    /// by a rename.
     fn rename(&self, _from: &RemotePath, _to: &RemotePath) -> io::Result<()> {
         Err(unsupported())
     }

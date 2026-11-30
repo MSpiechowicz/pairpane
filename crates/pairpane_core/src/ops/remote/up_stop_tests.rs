@@ -12,6 +12,7 @@ use pretty_assertions::assert_eq;
 use crate::model::{Answer, ControlAction, JobId, OpKind, Outcome};
 
 use super::super::testing::{Ended, Rig, pattern, put, read, temp, tree};
+use super::replace::NEW_MAYBE;
 use super::testing::{Fake, answered, both_have_a, failure, said, send, upload};
 
 /// Items to upload: the files `a`, `b`, `c` and `d` of a folder of this computer.
@@ -324,6 +325,20 @@ fn an_old_file_that_cannot_be_put_back_is_said_to_be_where_it_is() {
         "{names:?}"
     );
     assert_eq!(read(&server.at(&names[0])), b"old");
+}
+
+#[test]
+fn a_rename_into_place_that_got_no_answer_but_was_made_says_the_new_file_may_be_in_place() {
+    for kind in [ErrorKind::TimedOut, ErrorKind::ConnectionAborted] {
+        let (server, local) = both_have_a();
+        server.switch(|switches| switches.lose_rename = Some((2, kind)));
+
+        let said = replace_with(&server, &local);
+
+        original_is_kept(&local);
+        assert_eq!(said, [NEW_MAYBE], "{kind:?}");
+        assert_eq!(read(&server.at("a.txt")), b"new", "{kind:?}");
+    }
 }
 
 #[test]

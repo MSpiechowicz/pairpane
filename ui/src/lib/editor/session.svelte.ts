@@ -1,7 +1,9 @@
 import type { EditDocument } from '$lib/ipc/bindings/EditDocument';
 import type { EditOpened } from '$lib/ipc/bindings/EditOpened';
+import type { EditSaved } from '$lib/ipc/bindings/EditSaved';
 import type { EditSaveOptions } from '$lib/ipc/bindings/EditSaveOptions';
 import type { LineEnding } from '$lib/ipc/bindings/LineEnding';
+import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
 
 import type { EditorSurface } from './surface';
@@ -25,6 +27,8 @@ export class EditSession {
   readonly name: string;
   /** For an entry of an archive (read-only, for a comparison): the folder it is in, inside the archive (`path` is then the archive file). */
   readonly inside: string | undefined;
+  /** For a file on a server: which one (`path` is then the folder there). */
+  readonly site: SiteId | undefined;
 
   /** `opening` until the backend answers; `undecodable` when the bytes are not text in the encoding that was tried. */
   status = $state<'opening' | 'ready' | 'undecodable'>('opening');
@@ -59,21 +63,18 @@ export class EditSession {
   /** Counts every change of the text and of the choices: a save only clears `dirty` when none came after it began. */
   #edits = 0;
 
-  constructor(ipc: Transport, path: string, name: string, onDirty: (dirty: boolean) => void = () => {}, inside?: string) {
+  constructor(ipc: Transport, path: string, name: string, onDirty: (dirty: boolean) => void = () => {}, inside?: string, site?: SiteId) {
     this.#ipc = ipc;
     this.path = path;
     this.name = name;
     this.#onDirty = onDirty;
     this.inside = inside;
+    this.site = site;
   }
 
   /** Reads the file (in `encoding`, or the one the backend finds); the caller deals with an answer that is no text. */
   async open(encoding: string | null): Promise<EditOpened> {
-    const opened =
-      this.inside === undefined
-        ? await this.#ipc.invoke('edit_open', { path: this.path, name: this.name, encoding })
-        : await this.#ipc.invoke('archive_edit_open', { archive: this.path, dir: this.inside, name: this.name, encoding });
-
+    const opened = await this.#request(encoding);
     if (opened.kind === 'text') {
       this.#load(opened.document);
     } else if (opened.kind === 'undecodable') {
@@ -81,6 +82,19 @@ export class EditSession {
     }
 
     return opened;
+  }
+
+  /** Asks for the file: on this computer, in an archive or on a server. */
+  #request(encoding: string | null): Promise<EditOpened> {
+    if (this.site !== undefined) {
+      return this.#ipc.invoke('remote_edit_open', { site: this.site, dir: this.path, name: this.name, encoding });
+    }
+
+    if (this.inside !== undefined) {
+      return this.#ipc.invoke('archive_edit_open', { archive: this.path, dir: this.inside, name: this.name, encoding });
+    }
+
+    return this.#ipc.invoke('edit_open', { path: this.path, name: this.name, encoding });
   }
 
   #load(document: EditDocument) {
@@ -185,12 +199,7 @@ export class EditSession {
     this.failure = undefined;
 
     try {
-      const saved = await this.#ipc.invoke('edit_save', {
-        path: this.path,
-        name: this.name,
-        text: this.text(),
-        options: this.#options(force),
-      });
+      const saved = await this.#write(force);
       if (saved.kind === 'changed') {
         this.gone = saved.gone;
         return 'changed';
@@ -198,7 +207,7 @@ export class EditSession {
 
       this.#revision = saved.revision;
       this.mixedEndings = false;
-      this.note = undefined;
+      this.note = saved.note;
       if (edits === this.#edits) {
         this.#setDirty(false);
       }
@@ -210,6 +219,16 @@ export class EditSession {
     } finally {
       this.saving = false;
     }
+  }
+
+  /** Sends the text to where the file is: a folder on this computer or on a server. */
+  #write(force: boolean): Promise<EditSaved> {
+    const { name } = this;
+    const [text, options] = [this.text(), this.#options(force)];
+
+    return this.site === undefined
+      ? this.#ipc.invoke('edit_save', { path: this.path, name, text, options })
+      : this.#ipc.invoke('remote_edit_save', { site: this.site, dir: this.path, name, text, options });
   }
 
   /** A reload found something that is not text: the text on screen is kept as it was, locked, and `note` says why. */

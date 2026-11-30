@@ -70,6 +70,17 @@ pub fn open(folder: &Path, name: &str, encoding: Option<&str>) -> io::Result<Edi
 /// one found from the bytes, read-only (an archive is never written from the editor). More than the editor takes is
 /// [`EditOpened::TooLarge`].
 pub fn open_bytes(name: &str, bytes: &[u8], encoding: Option<&str>) -> io::Result<EditOpened> {
+    open_text_bytes(name, bytes, encoding, (true, String::new()))
+}
+
+/// The text of `bytes`, the whole of a file called `name` that the caller read itself (from a server, say), with whether the
+/// user may not write it and the `revision` it was read at, which a save compares (see [`open_bytes`] for the rest).
+pub fn open_text_bytes(
+    name: &str,
+    bytes: &[u8],
+    encoding: Option<&str>,
+    (read_only, revision): (bool, String),
+) -> io::Result<EditOpened> {
     if let Some(label) = encoding {
         crate::view::by_name(label)?;
     }
@@ -79,7 +90,7 @@ pub fn open_bytes(name: &str, bytes: &[u8], encoding: Option<&str>) -> io::Resul
         });
     }
 
-    document_of(name, bytes, encoding, (true, String::new()))
+    document_of(name, bytes, encoding, (read_only, revision))
 }
 
 /// The document of the text `bytes` of the file `name`, with whether it is read-only and the revision it was read at.

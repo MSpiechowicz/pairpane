@@ -106,7 +106,7 @@ describe('refusal with a pane on a server', () => {
   });
 
   it('says what works on a server, in the notice', () => {
-    expect(REMOTE_NOTICE).toBe('On a server, files can only be copied, moved, renamed and deleted, and folders made, for now.');
+    expect(REMOTE_NOTICE).toBe('On a server, files can only be copied, moved, renamed, deleted, viewed and edited, and folders made, for now.');
   });
 
   it('does not treat copying out of a server as extracting (a read-only listing would be)', async () => {

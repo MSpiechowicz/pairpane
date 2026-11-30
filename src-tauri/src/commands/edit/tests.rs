@@ -108,7 +108,7 @@ fn a_file_is_opened_and_saved_through_the_commands() {
     let saved =
         block_on(editor.save(path.clone(), "a.txt".to_owned(), "one\ntwo\nthree\n".to_owned(), chosen)).expect("saved");
 
-    let EditSaved::Saved { size, revision } = saved else {
+    let EditSaved::Saved { size, revision, .. } = saved else {
         panic!("not saved: {saved:?}");
     };
     assert_eq!(size, 17);
@@ -147,7 +147,7 @@ fn the_page_is_told_what_failed_and_never_where() {
     open_text(&editor, &path, "secret-file.txt");
     editor
         .opened
-        .remember(opened::key(folder.path(), "secret-folder").expect("key"));
+        .remember(opened::key(folder.path(), "secret-folder").expect("key"), ());
 
     let cases = [
         (

@@ -111,7 +111,21 @@ impl RemoteFs for Fake {
             return Err(io::Error::other("the server could not look at it"));
         }
 
-        self.look(path)
+        let seen = self.look(path);
+        let hook = {
+            let mut switches = self.shared.switches();
+
+            match &switches.after_lstat {
+                Some((named, _)) if named == path.as_str() => switches.after_lstat.take(),
+                _ => None,
+            }
+        };
+
+        if let Some((_, hook)) = hook {
+            hook();
+        }
+
+        seen
     }
 
     /// Asked in parts at once, as a server that has several requests in flight answers a way of folders.
@@ -281,12 +295,21 @@ impl RemoteFs for Fake {
             fs::rename(&from, &to)?;
         }
 
-        let after = self.shared.switches().after_rename.take();
+        let (after, lost) = {
+            let mut switches = self.shared.switches();
+            let lost = match switches.lose_rename {
+                Some((wanted, kind)) if wanted == number => switches.lose_rename.take().map(|_| kind),
+                _ => None,
+            };
+
+            (switches.after_rename.take(), lost)
+        };
         if let Some(hook) = after {
             hook();
         }
 
-        Ok(())
+        // The rename was made, and the caller is told it was not.
+        lost.map_or(Ok(()), |kind| Err(kind.into()))
     }
 
     fn make_dir(&self, path: &RemotePath, mode: u32) -> io::Result<()> {
