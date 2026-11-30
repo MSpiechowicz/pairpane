@@ -62,7 +62,7 @@ export function chosen(view: PaneView): Entry[] {
 }
 
 /** What the card says when an action is asked of a pane that shows a folder on a server, or would write into one. */
-export const REMOTE_NOTICE = 'On a server, files can only be copied, moved, renamed and deleted, and folders made, for now.';
+export const REMOTE_NOTICE = 'On a server, files can only be copied, moved, renamed, deleted, viewed and edited, and folders made, for now.';
 
 /** What the card says when an action would change an archive's contents. */
 export const READ_ONLY_NOTICE = 'Archives are read-only here — extract first (F5).';

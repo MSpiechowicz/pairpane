@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { splitResult } from '$lib/find/results';
 import type { Entry } from '$lib/ipc/bindings/Entry';
 import type { PaneId } from '$lib/ipc/bindings/PaneId';
+import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import type { Transport } from '$lib/ipc/transport';
 import { focusActiveList } from '$lib/panes/focus';
 import type { PaneTabs } from '$lib/panes/tabs.svelte';
@@ -13,11 +14,12 @@ import { ViewSession } from './session.svelte';
 /** How long the cursor rests on a file before the quick view opens it (holding an arrow key opens nothing). */
 export const FOLLOW_DELAY_MS = 150;
 
-/** A file under a pane's cursor, or an entry of an archive (then `path` is the archive and `inside` its folder). */
+/** A file under a pane's cursor, an entry of an archive (then `path` is the archive and `inside` its folder), or a file on a server (then `path` is the folder there and `site` the server). */
 export interface Target {
   path: string;
   name: string;
   inside?: string;
+  site?: SiteId;
 }
 
 /** What the active pane's cursor is on: a file, a folder (`..` too) or nothing that can be shown yet. */
@@ -26,9 +28,13 @@ export type Under = Target | 'folder' | undefined;
 /** What the quick view shows: a session, the placeholder for a folder, or nothing. */
 export type QuickShown = ViewSession | 'folder' | undefined;
 
-/** The file `entry` of `view` as a target: a search result in the folder that holds it, an entry of an archive inside it. Never for a pane on a server (it has no path on disk): callers refuse first. */
+/** The file `entry` of `view` as a target: a search result in the folder that holds it, an entry of an archive inside it, a file in the folder of a server. */
 export function fileTarget(view: PaneView, entry: Entry): Target {
-  const { archive, path, folder, results } = view.listing;
+  const { archive, path, folder, results, remote } = view.listing;
+  if (remote !== undefined) {
+    return { path: remote.dir, name: entry.name, site: remote.site };
+  }
+
   if (archive !== undefined) {
     return { path: archive.archive, name: entry.name, inside: archive.dir };
   }
@@ -42,7 +48,7 @@ export function fileTarget(view: PaneView, entry: Entry): Target {
 }
 
 const sameTarget = (a: Under, b: Under) =>
-  a === b || (typeof a === 'object' && typeof b === 'object' && a.path === b.path && a.name === b.name && a.inside === b.inside);
+  a === b || (typeof a === 'object' && typeof b === 'object' && a.path === b.path && a.name === b.name && a.inside === b.inside && a.site === b.site);
 
 /**
  * The viewer of the window: the full overlay F3 opens for the file under the active cursor, and the quick view
@@ -55,13 +61,16 @@ export class Viewer {
   quick = $state(false);
   quickShown = $state.raw<QuickShown>();
 
-  /**
-   * What the active pane's cursor is on, for what shows or edits a file in place: an entry of an archive is neither
-   * (the quick view has its placeholder for it, F4 is refused), so it is nothing here.
-   */
-  readonly under: Under = $derived.by(() => {
+  /** What F4 edits in place: what the cursor is on, but an entry of an archive (read-only: F4 is refused there), so it is nothing here. A file on a server is edited. */
+  readonly editable: Under = $derived.by(() => {
     const target = this.#look();
     return typeof target === 'object' && target.inside !== undefined ? undefined : target;
+  });
+
+  /** What the quick view follows: {@link editable}, but nothing on a server (it has no file on disk to show). */
+  readonly under: Under = $derived.by(() => {
+    const server = this.#panes[this.#active()].view.listing.remote !== undefined;
+    return server ? undefined : this.editable;
   });
 
   readonly #ipc: Transport;
@@ -89,8 +98,7 @@ export class Viewer {
   #look(): Under {
     const view = this.#panes[this.#active()].view;
     const { archive, path, results, remote } = view.listing;
-    // A file on a server has no path on disk: the quick view has nothing to show (F3 says so in a card, see `view` in App.svelte).
-    if (remote !== undefined || (path === undefined && archive === undefined && results === undefined)) {
+    if (remote === undefined && path === undefined && archive === undefined && results === undefined) {
       return undefined;
     }
 
@@ -102,7 +110,7 @@ export class Viewer {
     return entry.kind === 'dir' ? 'folder' : fileTarget(view, entry);
   }
 
-  /** F3: the overlay for the file (or archive entry) under the cursor. A folder, `..`, an empty pane and a pane on a server have nothing to view. */
+  /** F3: the overlay for the file (or archive entry) under the cursor. A folder, `..` and an empty pane have nothing to view. */
   open() {
     const target = this.#look();
     if (typeof target === 'object') {
@@ -113,7 +121,7 @@ export class Viewer {
   /** The overlay for `target`, with a word on why it is shown when it was not asked for (the editor sent it). */
   openAt(target: Target, notice?: string) {
     if (this.overlay === undefined) {
-      this.overlay = new ViewSession(this.#ipc, target.path, target.name, notice, target.inside);
+      this.overlay = new ViewSession(this.#ipc, target.path, target.name, notice, target.inside, target.site);
     }
   }
 

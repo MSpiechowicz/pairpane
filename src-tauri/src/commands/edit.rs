@@ -56,6 +56,9 @@ mod approval;
 #[cfg(test)]
 mod guard_tests;
 mod opened;
+pub mod remote;
+#[cfg(test)]
+mod remote_tests;
 pub mod setting;
 #[cfg(test)]
 mod tests;
@@ -124,7 +127,7 @@ impl Editor {
             if matches!(opening, EditOpened::Text { .. })
                 && let Some(file) = opened::key(actual, &name)
             {
-                opened.remember(file);
+                opened.remember(file, ());
             }
 
             Ok(opening)

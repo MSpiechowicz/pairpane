@@ -12,8 +12,10 @@
 //! one at a time) have caps of their own and a request that finds its cap full is refused as busy. No text sent to the
 //! page holds a path.
 //!
-//! - `archive_entry.rs`: `archive_view_open`, an entry of an archive extracted to a private temporary file, opened as a
-//!   session and deleted at once; the stale ones are swept at start-up and exit.
+//! - `archive_entry.rs`: `archive_view_open`, an entry of an archive extracted to a private temporary file (see
+//!   `private_temp.rs`: the stale ones are swept at start-up and exit), opened as a session and deleted at once.
+//! - `remote_file.rs`: `remote_view_open`, a file of a connected server copied the same way, in the same private temporary
+//!   folder, and opened and deleted likewise; it is shown under the server's name and time.
 //! - `read.rs`: raw bytes, text windows, Markdown and archive listings (the last two stop when the session ends) and
 //!   HEIC pictures decoded to pixels by the system's own codecs (`view_image_decode`).
 //! - `diff.rs`: `diff_next_difference`, where the files of two sessions next differ (the hex diff), on the search cap.
@@ -40,7 +42,9 @@ use crate::error::{CommandError, CommandResult};
 pub mod archive_entry;
 pub mod diff;
 pub mod media;
+pub mod private_temp;
 pub mod read;
+pub mod remote_file;
 pub mod search;
 pub mod serve;
 
@@ -48,6 +52,10 @@ pub mod serve;
 mod diff_tests;
 #[cfg(test)]
 mod heic_tests;
+#[cfg(test)]
+mod private_temp_tests;
+#[cfg(test)]
+mod remote_file_tests;
 #[cfg(test)]
 mod serve_tests;
 #[cfg(test)]

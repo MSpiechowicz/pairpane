@@ -1,6 +1,6 @@
 import type { Transport } from '$lib/ipc/transport';
 
-import type { EditSession } from './session.svelte';
+import type { EditSession, SaveResult } from './session.svelte';
 import type { Unsaved } from './unsaved';
 
 /** What the user answers a question with. */
@@ -28,6 +28,8 @@ export interface SaveHooks {
   reload: (session: EditSession) => Promise<void>;
   /** Whether `session` is still the one on screen (a close or a reload in the middle of a save replaces it). */
   isOpen: (session: EditSession) => boolean;
+  /** `session`'s file was written (the editor lists a folder on a server again). */
+  saved?: (session: EditSession) => void;
 }
 
 /**
@@ -78,7 +80,7 @@ export class SaveFlow {
   }
 
   async #write(session: EditSession): Promise<Written> {
-    const result = await session.save(false);
+    const result = await this.#send(session, false);
     if (result === 'failed' && session.failure === undefined) {
       // A refusal that came before anything was sent still has to be seen (a save on the way out never ends silently).
       session.failure = `${session.name} was not saved.`;
@@ -91,11 +93,21 @@ export class SaveFlow {
     return result === 'saved' ? 'saved' : 'failed';
   }
 
+  /** Writes the file, and tells the hook when it was written. */
+  async #send(session: EditSession, force: boolean): Promise<SaveResult> {
+    const result = await session.save(force);
+    if (result === 'saved') {
+      this.#hooks.saved?.(session);
+    }
+
+    return result;
+  }
+
   /** Asks what to do with a file that changed (or went) since it was read. */
   async #overChanged(session: EditSession): Promise<Written> {
     const gone = session.gone;
     const answer = await this.ask({
-      title: gone ? 'The file was removed' : 'The file changed on disk',
+      title: gone ? 'The file was removed' : `The file changed on ${session.site === undefined ? 'disk' : 'the server'}`,
       message: gone
         ? `${session.name} was removed by something else since it was opened.`
         : `${session.name} was changed by something else since it was opened.`,
@@ -109,7 +121,7 @@ export class SaveFlow {
     }
 
     if (answer === 'confirm') {
-      return (await session.save(true)) === 'saved' ? 'saved' : 'failed';
+      return (await this.#send(session, true)) === 'saved' ? 'saved' : 'failed';
     }
 
     if (answer === 'alternate') {

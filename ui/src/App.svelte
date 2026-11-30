@@ -127,9 +127,10 @@
   const editor = new Editor(
     ipc,
     {
-      under: () => viewer.under,
+      under: () => viewer.editable,
       say: (text, error) => files.say(text, error),
       view: (target, notice) => viewer.openAt(target, notice),
+      saved: (place) => reloadRemote([panes.left, panes.right], place),
       blocked: (): boolean => diff.busy,
     },
     unsaved,
@@ -169,15 +170,6 @@
       files.say('Wait until the folder has been listed.', true);
     } else {
       finder.show(folder);
-    }
-  }
-
-  /** F3 and the Files menu's viewer: a file on a server has no path on disk to show yet, so a card says so. */
-  function view() {
-    if (panes[active].view.listing.remote !== undefined) {
-      files.say(REMOTE_NOTICE, true);
-    } else {
-      viewer.open();
     }
   }
 
@@ -223,7 +215,7 @@
     showMenu,
     files: (action) => files.run(action),
     toggleTransfers: () => (panelOpen = !panelOpen),
-    view: () => view(),
+    view: () => viewer.open(),
     edit: () => edit(),
     compareFiles: () => diff.open(),
     quickView: () => viewer.toggleQuick(),

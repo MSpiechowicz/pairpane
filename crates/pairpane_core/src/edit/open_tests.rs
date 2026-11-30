@@ -6,10 +6,10 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 
-use crate::model::{EditOpened, LineEnding};
+use crate::model::{EditOpened, EditSaveOptions, LineEnding};
 
 use super::testing::{document, put, temp};
-use super::{MAX_EDIT, check_regular, open};
+use super::{MAX_EDIT, MAX_SAVE_TEXT, check_regular, encode_text, open, open_bytes, open_text_bytes};
 
 fn refusal(folder: &Path, name: &str) -> (ErrorKind, String) {
     let error = open(folder, name, None).expect_err("refused");
@@ -260,4 +260,100 @@ fn a_link_to_a_file_is_followed_for_an_external_editor_and_a_link_to_a_folder_is
 
     check_regular(&folder.path().join("to-file")).expect("a link to a file");
     assert!(check_regular(&folder.path().join("to-dir")).is_err());
+}
+
+#[test]
+fn bytes_a_caller_read_itself_open_as_text_with_the_read_only_flag_and_the_revision_it_gives() {
+    let opened = open_text_bytes(
+        "a.txt",
+        "zażółć\r\nline\r\n".as_bytes(),
+        None,
+        (false, "server-14-1".to_owned()),
+    )
+    .expect("opened");
+
+    let EditOpened::Text { document } = opened else {
+        panic!("not text: {opened:?}");
+    };
+
+    assert_eq!(document.name, "a.txt");
+    assert_eq!(document.text, "zażółć\nline\n");
+    assert_eq!(document.line_ending, LineEnding::Crlf);
+    assert!(!document.read_only);
+    assert_eq!(document.revision, "server-14-1");
+    assert_eq!(document.size, "zażółć\r\nline\r\n".len() as u64);
+
+    let locked = open_text_bytes("a.txt", b"x", None, (true, "r".to_owned())).expect("opened");
+    assert!(matches!(locked, EditOpened::Text { document } if document.read_only));
+}
+
+#[test]
+fn bytes_that_are_too_big_binary_or_in_an_unknown_encoding_are_told_as_a_file_is() {
+    let big = vec![b'a'; MAX_EDIT + 1];
+
+    assert_eq!(
+        open_text_bytes("a", &big, None, (false, String::new())).expect("told"),
+        EditOpened::TooLarge {
+            size: MAX_EDIT as u64 + 1
+        }
+    );
+    assert_eq!(
+        open_text_bytes("a", b"a\0b", None, (false, String::new())).expect("told"),
+        EditOpened::Binary
+    );
+    assert!(open_text_bytes("a", b"a", Some("no-such-encoding"), (false, String::new())).is_err());
+    assert_eq!(
+        open_text_bytes("a", &[0xFF, 0xFE, 0xFD], Some("UTF-8"), (false, String::new())).expect("told"),
+        EditOpened::Undecodable {
+            encoding: "UTF-8".to_owned()
+        }
+    );
+}
+
+#[test]
+fn bytes_of_an_archive_entry_stay_read_only_with_no_revision() {
+    let opened = open_bytes("a.txt", b"text", None).expect("opened");
+
+    let EditOpened::Text { document } = opened else {
+        panic!("not text: {opened:?}");
+    };
+
+    assert!(document.read_only);
+    assert!(document.revision.is_empty());
+}
+
+#[test]
+fn the_text_of_the_page_becomes_the_bytes_it_was_opened_from_in_the_encoding_it_had() {
+    let original = [
+        &[0xFF, 0xFE][..],
+        &"zażółć\r\nżółw\r\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    ]
+    .concat();
+    let EditOpened::Text { document } =
+        open_text_bytes("a.txt", &original, None, (false, String::new())).expect("opened")
+    else {
+        panic!("not text");
+    };
+    let options = EditSaveOptions {
+        encoding: document.encoding.clone(),
+        bom: document.bom,
+        line_ending: document.line_ending,
+        revision: String::new(),
+        force: false,
+    };
+
+    assert_eq!(encode_text(&document.text, &options).expect("encoded"), original);
+
+    let unmappable = EditSaveOptions {
+        encoding: "windows-1250".to_owned(),
+        bom: false,
+        ..options.clone()
+    };
+    let error = encode_text("日本", &unmappable).expect_err("not in the encoding");
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert!(!error.to_string().contains("日本"));
+    assert!(encode_text(&"x".repeat(MAX_SAVE_TEXT + 1), &options).is_err());
 }

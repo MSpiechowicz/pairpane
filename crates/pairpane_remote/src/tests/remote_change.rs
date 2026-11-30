@@ -246,6 +246,7 @@ pub(super) mod links {
     use pairpane_core::ops::{make_server_folders, rename_on_server};
     use pretty_assertions::assert_eq;
 
+    use super::super::Harness;
     use super::super::browse::connected;
     use super::super::down_rig::{Ended, Rig, tree};
     use super::super::path;
@@ -366,6 +367,13 @@ pub(super) mod links {
         assert_eq!(error.kind(), ErrorKind::AlreadyExists);
         assert_eq!(h.server.counts.mkdirs.load(Ordering::Relaxed), 0);
         assert_eq!(tree(&on_disk(&h, "elsewhere")), Vec::<String>::new());
+    }
+
+    /// A file `up/target.txt`, a link `up/link` to it and a link `up/dangling` to what is not there.
+    pub(in super::super) fn put_file_links(h: &Harness) {
+        h.server.put("up/target.txt", b"target");
+        symlink("target.txt", on_disk(h, "up/link")).expect("link");
+        symlink("nowhere", on_disk(h, "up/dangling")).expect("link");
     }
 
     /// A folder `data` with a tree that has links to what is outside it (a folder, a file, nothing), a link to the folder

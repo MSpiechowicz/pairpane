@@ -4,14 +4,15 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use pairpane_core::model::{ConnectOutcome, ConnectTarget, SecretKind, SiteId};
+use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId};
+use pairpane_core::ops::MAX_NAME_UNITS;
 use pairpane_remote::test_server::{Settings, TestServer, USER};
 use pairpane_remote::{AgentSource, HostKeyPrompt, Pool, PoolConfig, Timeouts, UnknownHost};
 use tauri::async_runtime::block_on;
 use tempfile::TempDir;
 
-use super::{Remotes, ThreadCap};
-use crate::error::CommandResult;
+use super::{Reads, Remotes, ThreadCap};
+use crate::error::{CommandError, CommandResult};
 
 /// The password the server accepts by default.
 pub(in crate::commands) const PASSWORD: &str = "correct horse";
@@ -122,5 +123,90 @@ pub(in crate::commands) fn without_pool() -> Remotes {
         pool: None,
         connects: ThreadCap::default(),
         changes: ThreadCap::default(),
+        reads: Reads::default(),
     }
+}
+
+/// The time, in milliseconds since the Unix epoch, that [`served`] gives its file.
+pub(in crate::commands) const SEEN: i64 = 1_000_000_000_000;
+
+/// A server with `data/<name>` holding `bytes`, last modified at [`SEEN`], and a site connected to it.
+pub(in crate::commands) fn served(name: &str, bytes: &[u8]) -> (Fixture, SiteId) {
+    let fixture = Fixture::new();
+    fixture.server.put(&format!("data/{name}"), bytes);
+    let file = std::fs::File::options()
+        .write(true)
+        .open(fixture.server.root.path().join("data").join(name))
+        .expect("the file");
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(SEEN as u64))
+        .expect("a time");
+    let site = fixture.site();
+
+    (fixture, site)
+}
+
+/// What a refusal says, which must name neither the server nor where it keeps its files.
+pub(in crate::commands) fn said(error: &CommandError, fixture: &Fixture) -> String {
+    let text = format!("{error:?}");
+
+    assert!(!text.contains("127.0.0.1"), "{text}");
+    assert!(!text.contains(&*fixture.server.root.path().to_string_lossy()), "{text}");
+
+    text
+}
+
+/// The names a server item may not have, as a path of one part.
+pub(in crate::commands) fn bad_names() -> Vec<String> {
+    let mut bad: Vec<String> = [
+        "",
+        ".",
+        "..",
+        "a/b",
+        "/etc",
+        "nul\0",
+        "a\\b",
+        "a\\..\\..\\x",
+        "...",
+        "x.",
+        "x ",
+        "x. .",
+        "D:",
+        "a::$DATA",
+        "LONGNA~1.TXT",
+    ]
+    .map(ToOwned::to_owned)
+    .into();
+
+    bad.push("x".repeat(MAX_NAME_UNITS + 1));
+    bad.push("é".repeat(MAX_NAME_UNITS / 2 + 1));
+
+    bad
+}
+
+pub(in crate::commands) const BAD_FOLDERS: [&str; 6] = ["", "relative", "/a/../b", "/a//b", "/a/", "/nul\0"];
+
+/// What opening something that is not a regular file of the server says (folder `folder`, nothing at `missing.txt`), and,
+/// on Unix where a test can make one, what a link at `link` says: the name, the code and words in the text.
+pub(in crate::commands) fn not_files(link: &'static str) -> Vec<(&'static str, IpcErrorCode, &'static str)> {
+    let link = (
+        link,
+        IpcErrorCode::InvalidInput,
+        "this is a link on the server: only regular files are opened",
+    );
+
+    [
+        (
+            "folder",
+            IpcErrorCode::InvalidInput,
+            "this is a folder on the server: only regular files are opened",
+        ),
+        (
+            "missing.txt",
+            IpcErrorCode::NotFound,
+            "This file or its folder no longer exists on the server.",
+        ),
+    ]
+    .into_iter()
+    .chain(cfg!(unix).then_some(link))
+    .collect()
 }

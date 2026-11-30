@@ -14,7 +14,7 @@ use super::{MAX_EDIT, MAX_SAVE_TEXT, open, save};
 
 fn saved(result: std::io::Result<EditSaved>) -> (u64, String) {
     match result.expect("save") {
-        EditSaved::Saved { size, revision } => (size, revision),
+        EditSaved::Saved { size, revision, .. } => (size, revision),
         other => panic!("not saved: {other:?}"),
     }
 }

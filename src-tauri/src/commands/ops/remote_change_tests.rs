@@ -13,7 +13,7 @@ use super::remote_tests::refused;
 use super::tests::{added_job, running, wait_for_end};
 use super::*;
 use crate::commands::remote::Remotes;
-use crate::commands::remote::fixtures::{self, Fixture};
+use crate::commands::remote::fixtures::{self, BAD_FOLDERS, Fixture, bad_names, said};
 use crate::commands::testing::names;
 
 /// `ops_remote_delete` as the page calls it.
@@ -30,46 +30,6 @@ fn rename_item(remotes: &Remotes, site: SiteId, dir: &str, from: &str, to: &str)
 fn make(remotes: &Remotes, site: SiteId, dir: &str, name: &str) -> CommandResult<String> {
     block_on(make_folders(remotes, site, dir.to_owned(), name.to_owned()))
 }
-
-/// What a refusal says, which must name neither the server nor where it keeps its files.
-fn said(error: &CommandError, fixture: &Fixture) -> String {
-    let text = format!("{error:?}");
-
-    assert!(!text.contains("127.0.0.1"), "{text}");
-    assert!(!text.contains(&*fixture.server.root.path().to_string_lossy()), "{text}");
-
-    text
-}
-
-/// The names a server item may not have, as a path of one part.
-fn bad_names() -> Vec<String> {
-    let mut bad: Vec<String> = [
-        "",
-        ".",
-        "..",
-        "a/b",
-        "/etc",
-        "nul\0",
-        "a\\b",
-        "a\\..\\..\\x",
-        "...",
-        "x.",
-        "x ",
-        "x. .",
-        "D:",
-        "a::$DATA",
-        "LONGNA~1.TXT",
-    ]
-    .map(ToOwned::to_owned)
-    .into();
-
-    bad.push("x".repeat(MAX_NAME_UNITS + 1));
-    bad.push("é".repeat(MAX_NAME_UNITS / 2 + 1));
-
-    bad
-}
-
-const BAD_FOLDERS: [&str; 6] = ["", "relative", "/a/../b", "/a//b", "/a/", "/nul\0"];
 
 #[test]
 fn a_bad_server_folder_is_refused_by_every_command() {

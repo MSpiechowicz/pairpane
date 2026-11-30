@@ -110,6 +110,7 @@ export function viewAnswers(
 
   return {
     view_open: open,
+    remote_view_open: open,
     // An entry of an archive is opened the same way: the backend answers with the session of its extracted copy.
     archive_view_open: open,
     view_text: (args: { query: TextQuery }) => file.window(args.query),

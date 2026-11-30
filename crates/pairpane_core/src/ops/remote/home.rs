@@ -171,6 +171,12 @@ impl Home {
         })
     }
 
+    /// Where the server said the folder is when it was looked at (its links resolved); `None` for a copy, which looked at
+    /// nothing. A save compares it with where the file was opened from.
+    pub(super) fn resolved(&self) -> Option<&RemotePath> {
+        self.start.as_ref().map(|start| &start.resolved)
+    }
+
     /// Fails unless `folder` (the job's folder, or below it) is still where the walk went: nothing on the way to it has
     /// been swapped for a link since. A server cannot be asked to remove an item only if its folder is the one checked, so a
     /// swap between this and the removal itself goes unseen here; [`Home::confirm_after`] reports it. A call that is

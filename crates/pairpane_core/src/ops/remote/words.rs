@@ -1,9 +1,9 @@
-//! The words of the checks of `home`, one set for each job that changes a server: what it says when the folder it works in is
-//! not where the walk went, or cannot be checked. Fixed texts, with no path, host or user in them.
+//! The words of the checks of `home`, one set for each job (or save) that changes a server: what it says when the folder it
+//! works in is not where the walk went, or cannot be checked. Fixed texts, with no path, host or user in them.
 
 /// What a check says when it fails, in the words of the job it protects. A download says what happens to the original it
 /// would remove; an upload, what happens to the file it would put on the server; a deletion, a rename and a new folder what
-/// happens to the item or the folder they would change.
+/// happens to the item or the folder they would change; a save, what happens to the file.
 pub(super) struct Words {
     /// The server cannot say where a folder is.
     pub(super) no_realpath: &'static str,
@@ -105,5 +105,21 @@ pub(super) const MAKE_FOLDER: Words = Words {
     after: (
         "the folder on the server changed while a folder was made in it; the folder may be in another folder",
         "It was made, but the folder it is in could not be checked afterwards",
+    ),
+};
+
+/// The words of saving a file on the server (see `save`).
+pub(super) const SAVE: Words = Words {
+    no_realpath: "this server cannot tell where a folder is, so files cannot be saved in it",
+    linked: "this server does not say where a linked folder really is, so files cannot be saved in it through a link",
+    not_a_folder: "the file is not in a folder on the server",
+    no_read_link: "this server cannot tell where a link points, so files cannot be saved in a folder through one",
+    before: (
+        "The folder on the server changed, so the file was not saved",
+        "The folder on the server could not be checked before the file was saved",
+    ),
+    after: (
+        "the folder on the server changed while the file was saved: the file may be in another folder, and the old one may stay under a name that starts with .pairpane- and ends with .old",
+        "It was saved, but the folder it is in could not be checked afterwards",
     ),
 };

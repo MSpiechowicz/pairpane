@@ -1,6 +1,7 @@
 import { tick } from 'svelte';
 
 import type { EditOpened } from '$lib/ipc/bindings/EditOpened';
+import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
 import { focusActiveList } from '$lib/panes/focus';
 import { displayName, formatSize } from '$lib/panes/format';
@@ -17,13 +18,18 @@ export interface EditorHooks {
   say: (text: string, error: boolean) => void;
   /** Shows a file in the viewer (when it is too large to edit). */
   view: (target: Target, notice: string) => void;
+  /** A file on a server was written: the panes that show its folder list it again. */
+  saved?: (place: { site: SiteId; dir: string }) => void;
   /** Whether another overlay (the diff) is being opened or is open: only one at a time. */
   blocked?: () => boolean;
 }
 
+/** What the card says when F4 is on a file on a server and an external editor is set up: it only opens files on this computer. */
+export const SERVER_FILE_NOTICE = 'Files on a server open in the built-in editor; the external editor is for files on this computer.';
+
 /**
  * F4: the file under the cursor goes to the external editor when one is set up, else into the built-in one, an
- * overlay of the whole window. Holds the one open {@link EditSession} and asks before anything throws its changes away.
+ * overlay of the whole window. A file on a server always opens in the built-in one. Holds the one open {@link EditSession} and asks before anything throws its changes away.
  */
 export class Editor {
   session = $state.raw<EditSession | undefined>();
@@ -41,6 +47,11 @@ export class Editor {
     this.#flow = new SaveFlow(ipc, unsaved, {
       reload: () => this.reload(),
       isOpen: (session) => this.session === session,
+      saved: ({ site, path }) => {
+        if (site !== undefined) {
+          this.#hooks.saved?.({ site, dir: path });
+        }
+      },
     });
   }
 
@@ -80,12 +91,12 @@ export class Editor {
     this.#opening = true;
 
     try {
-      const { path, name } = target;
-      if (!builtin && (await this.#ipc.invoke('edit_external', { path, name })) === 'launched') {
+      const { path, name, site } = target;
+      if (!builtin && (await this.#external(target))) {
         return;
       }
 
-      const session = new EditSession(this.#ipc, path, name, (dirty) => this.#unsaved.report('editor', dirty));
+      const session = new EditSession(this.#ipc, path, name, (dirty) => this.#unsaved.report('editor', dirty), undefined, site);
       const opened = await session.open(null);
       if (opened.kind === 'text' || opened.kind === 'undecodable') {
         this.session = session;
@@ -97,6 +108,22 @@ export class Editor {
     } finally {
       this.#opening = false;
     }
+  }
+
+  /**
+   * Hands a file on this computer to the external editor, and whether it was started. A file on a server never goes
+   * there: when an external editor is set up, a card says the built-in one opens it.
+   */
+  async #external({ path, name, site }: Target): Promise<boolean> {
+    if (site === undefined) {
+      return (await this.#ipc.invoke('edit_external', { path, name })) === 'launched';
+    }
+
+    if ((await this.#ipc.invoke('settings_editor', undefined).catch(() => null)) !== null) {
+      this.#hooks.say(SERVER_FILE_NOTICE, false);
+    }
+
+    return false;
   }
 
   /** What was not opened: a file too large for the editor goes to the viewer, binary content is refused. */
@@ -129,7 +156,7 @@ export class Editor {
       const opened = await read();
       if (opened?.kind === 'tooLarge' || opened?.kind === 'binary') {
         this.close();
-        this.#refuse({ path: session.path, name: session.name }, opened);
+        this.#refuse({ path: session.path, name: session.name, site: session.site }, opened);
       }
     } catch (error) {
       session.failure = IpcFailure.from(error).message;

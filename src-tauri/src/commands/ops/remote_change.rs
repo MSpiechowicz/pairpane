@@ -120,7 +120,7 @@ pub(super) async fn make_folders(remotes: &Remotes, site: SiteId, dir: String, n
 /// `name` as the name of an item to delete: a plain name that a server may hold, and one that a server on Windows does not
 /// read as another item ([`check_server_target`]: no backslash, trailing dot or space, drive or stream), for deleting it
 /// would remove that item. A short name such as `LONGNA~1.TXT` passes, as an item that is listed is the real one.
-fn check_deleted_name(name: &str) -> CommandResult<()> {
+pub(in crate::commands) fn check_deleted_name(name: &str) -> CommandResult<()> {
     if !is_remote_name(name) {
         return Err(unnamed());
     }
@@ -131,7 +131,7 @@ fn check_deleted_name(name: &str) -> CommandResult<()> {
 /// `name` as an item name to change on a server: a plain name that a server may hold (not empty, `.` or `..`, no `/` or
 /// NUL), that [`check_server_name`] accepts (no backslash, trailing dot or space, drive, stream or short alias) and of at most
 /// [`MAX_NAME_UNITS`] bytes, which is what a server counts.
-fn check_new_name(name: &str) -> CommandResult<()> {
+pub(in crate::commands) fn check_new_name(name: &str) -> CommandResult<()> {
     if !is_remote_name(name) {
         return Err(unnamed());
     }
@@ -145,7 +145,7 @@ fn check_new_name(name: &str) -> CommandResult<()> {
 /// What the page is told when a change on a server fails. The common kinds have a text of their own; every other kind
 /// passes the fixed text of the core or of the pool, which holds no path, host, user or secret (a lost call says the item
 /// may or may not have been changed).
-pub(super) fn server_change_error(error: &io::Error) -> CommandError {
+pub(in crate::commands) fn server_change_error(error: &io::Error) -> CommandError {
     tracing::debug!(kind = ?error.kind(), "changing a server failed");
 
     match error.kind() {
@@ -158,15 +158,16 @@ pub(super) fn server_change_error(error: &io::Error) -> CommandError {
         io::ErrorKind::PermissionDenied => {
             CommandError::new(IpcErrorCode::Io, "The server does not allow you to make this change.")
         }
-        kind => {
-            let code = match kind {
-                io::ErrorKind::InvalidInput => IpcErrorCode::InvalidInput,
-                io::ErrorKind::Unsupported => IpcErrorCode::Unsupported,
-                io::ErrorKind::TimedOut => IpcErrorCode::Timeout,
-                _ => IpcErrorCode::Io,
-            };
+        kind => CommandError::fixed(code_of(kind), error.to_string()),
+    }
+}
 
-            CommandError::fixed(code, error.to_string())
-        }
+/// The code of an error of a server that has a fixed text of its own (the core's or the pool's), by its kind.
+pub(in crate::commands) fn code_of(kind: io::ErrorKind) -> IpcErrorCode {
+    match kind {
+        io::ErrorKind::InvalidInput => IpcErrorCode::InvalidInput,
+        io::ErrorKind::Unsupported => IpcErrorCode::Unsupported,
+        io::ErrorKind::TimedOut => IpcErrorCode::Timeout,
+        _ => IpcErrorCode::Io,
     }
 }

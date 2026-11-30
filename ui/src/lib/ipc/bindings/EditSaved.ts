@@ -3,4 +3,4 @@
 /**
  * The answer to saving the editor's text.
  */
-export type EditSaved = { "kind": "saved", size: number, revision: string, } | { "kind": "changed", gone: boolean, };
+export type EditSaved = { "kind": "saved", size: number, revision: string, note?: string, } | { "kind": "changed", gone: boolean, };

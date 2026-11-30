@@ -23,21 +23,19 @@ use crate::vfs::{RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteWriter, Wri
 use super::super::report::refusal;
 use super::super::task::Tally;
 use super::super::transfer::{Run, Stop};
+use super::random_name;
+use super::read_back::{NOT_AS_LARGE_AS_HERE, hash_of};
 use super::up::Up;
-use super::{Source, random_name};
 
 /// Names tried for a file laid on the server before giving up.
 const MAX_NAMES: u32 = 10;
-
-/// Bytes asked of the server in one read of a read-back.
-const READ_BACK: usize = 256 * 1024;
 
 /// The mode a temporary file is made with: nobody else reads it before it is whole.
 pub(super) const PRIVATE_MODE: u32 = 0o600;
 
 /// The permission to read for the file's owner: the job is that owner on the server, and cannot read its own file back
 /// without it.
-const OWNER_READ: u32 = 0o400;
+pub(super) const OWNER_READ: u32 = 0o400;
 
 /// A file of the server that this job made, or may have made, removed again (best effort, see `RemoteFs::discard_file`) when
 /// this is dropped, unless it was put in place (`keep`).
@@ -201,11 +199,7 @@ impl Run<'_> {
         drop(writer);
 
         if !whole(&meta, size) {
-            return Err(refusal(
-                io::ErrorKind::InvalidData,
-                "the file on the server is not as large as the file here",
-            )
-            .into());
+            return Err(refusal(io::ErrorKind::InvalidData, NOT_AS_LARGE_AS_HERE).into());
         }
 
         if let Some(hash) = sent {
@@ -284,41 +278,26 @@ impl Run<'_> {
 
     /// The BLAKE3 hash of the file `path` of the server, which must be `size` bytes.
     fn hash_remote(&mut self, fs: &dyn RemoteFs, path: &RemotePath, size: u64) -> Result<blake3::Hash, Stop> {
-        let mut reader = fs.open_read(path).map_err(|error| self.interrupted(error))?;
-        let mut source = Source {
-            reader: &mut *reader,
-            cancel: self.job.control.abort_flag(),
-        };
-        let mut hasher = blake3::Hasher::new();
-        let mut buffer = vec![0_u8; READ_BACK];
-        let mut got = 0_u64;
+        let mut stopped = None;
+        let cancel = self.job.control.abort_flag();
 
-        loop {
-            self.checkpoint()?;
+        // The read stops with an error that is not the caller's to tell when the job is cancelled: the stop is kept.
+        let hashed = hash_of(fs, path, (size, NOT_AS_LARGE_AS_HERE), cancel, &mut || {
+            if let Err(cancelled) = self.checkpoint() {
+                stopped = Some(Stop::from(cancelled));
 
-            let count = match source.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => count,
-                Err(error) => return Err(self.interrupted(error)),
-            };
-
-            hasher.update(&buffer[..count]);
-            got += count as u64;
-            if got > size {
-                break;
+                return Err(io::ErrorKind::Interrupted.into());
             }
             self.tick(false);
-        }
 
-        if got != size {
-            return Err(refusal(
-                io::ErrorKind::InvalidData,
-                "the file on the server is not as large as the file here",
-            )
-            .into());
-        }
+            Ok(())
+        });
 
-        Ok(hasher.finalize())
+        match (stopped, hashed) {
+            (Some(stop), _) => Err(stop),
+            (None, Ok(hash)) => Ok(hash),
+            (None, Err(error)) => Err(self.interrupted(error)),
+        }
     }
 }
 

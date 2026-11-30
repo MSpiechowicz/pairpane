@@ -11,8 +11,9 @@
 //! into a zeroized [`Password`] before anything else, and is never logged; the errors are the pool's fixed texts, which
 //! hold no host, user, path or secret.
 
+use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId, SshHost};
@@ -39,6 +40,10 @@ const CONNECTS: usize = 4;
 /// a few more are refused as busy and never take more of the thread pool (see `limit.rs`).
 const CHANGES: usize = 2;
 
+/// Files of one server read whole at once, to be viewed or edited (and saved: a save takes a place of [`CHANGES`] instead).
+/// The places are the server's own: one that does not answer holds its two and blocks reading from itself, not the others.
+const READS: usize = 2;
+
 /// The longest host, key kind and fingerprint the question shows. A host is what the user typed; the others are the
 /// server's, and a fingerprint is far shorter than this.
 const MAX_HOST_SHOWN: usize = 255;
@@ -51,6 +56,27 @@ pub struct Remotes {
     connects: ThreadCap,
     /// The renames and new folders (`ops/remote_change.rs`), which run on blocking threads of their own.
     changes: ThreadCap,
+    /// The files read to be viewed or edited (`view/remote_file.rs`, `edit/remote.rs`); a read of 512 MiB holds its place for
+    /// as long as the server takes.
+    reads: Reads,
+}
+
+/// The places of the reads, [`READS`] for each site that has one outstanding. A site with none has no entry (its places are
+/// all free, which is what a new entry is), so the map holds no more than the sites that are being read from, and a site that
+/// is closed or forgotten leaves nothing behind.
+#[derive(Default)]
+pub(super) struct Reads(Mutex<HashMap<SiteId, ThreadCap>>);
+
+impl Reads {
+    /// Takes one of the [`READS`] places of `site`, or `None` when all are taken.
+    fn begin(&self, site: SiteId) -> Option<Permit> {
+        let mut sites = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // No room for one is no place taken: the sites that are idle are dropped, this one included (it is made again below).
+        sites.retain(|_, cap| !cap.has_room(1));
+
+        sites.entry(site).or_default().acquire(READS)
+    }
 }
 
 impl Remotes {
@@ -65,6 +91,7 @@ impl Remotes {
                     pool: None,
                     connects: ThreadCap::default(),
                     changes: ThreadCap::default(),
+                    reads: Reads::default(),
                 }
             }
         }
@@ -75,6 +102,7 @@ impl Remotes {
             pool: Some(Arc::new(pool)),
             connects: ThreadCap::default(),
             changes: ThreadCap::default(),
+            reads: Reads::default(),
         }
     }
 
@@ -99,6 +127,14 @@ impl Remotes {
     pub(super) fn begin_change(&self) -> CommandResult<Permit> {
         self.changes
             .acquire(CHANGES)
+            .ok_or_else(|| CommandError::new(IpcErrorCode::Busy, "a server is not responding; try again shortly"))
+    }
+
+    /// A place for reading a file of the server `site` to view or edit it, which is given back when the permit is dropped; busy
+    /// when [`READS`] of that server are outstanding (the other servers' places are not touched).
+    pub(super) fn begin_read(&self, site: SiteId) -> CommandResult<Permit> {
+        self.reads
+            .begin(site)
             .ok_or_else(|| CommandError::new(IpcErrorCode::Busy, "a server is not responding; try again shortly"))
     }
 

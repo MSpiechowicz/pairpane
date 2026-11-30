@@ -61,12 +61,16 @@ describe('what a pane on a server refuses', () => {
     expect(files.dialog?.request).toMatchObject({ kind: 'remote', move: false, names: ['b.txt'], shown: 'me@host: /srv' });
   });
 
-  it('F4, with the same card', async () => {
+  it('F4 is not refused: the editor opens the file (Shift+F4, a new file, is)', async () => {
     const { panes, backend } = await world();
     const files = new FileActions(backend.ipc, panes, () => 'left');
 
-    expect(files.refuseEdit()).toBe(true);
-    expect(files.toast?.text).toBe(REMOTE_NOTICE);
+    expect(files.refuseEdit()).toBe(false);
+    expect(files.toast).toBeUndefined();
+
+    files.run('newFile');
+
+    expect(files.toast).toMatchObject({ text: REMOTE_NOTICE, error: true });
   });
 
   it('linking into the pane that is the server', async () => {
@@ -79,14 +83,18 @@ describe('what a pane on a server refuses', () => {
     expect(files.dialog).toBeUndefined();
   });
 
-  it('the quick view and F3 (the Viewer itself): there is nothing to show', async () => {
-    const { panes, backend, untouched } = await world();
+  it('the quick view: nothing is followed on a server, on a file or a folder', async () => {
+    const { panes, backend, left, untouched } = await world();
     const viewer = new Viewer(backend.ipc, panes, () => 'left');
 
     expect(viewer.under).toBeUndefined();
-    viewer.open();
+    left.setCursor(1); // the folder `docs`
+    expect(viewer.under).toBeUndefined();
 
-    expect(viewer.overlay).toBeUndefined();
+    viewer.toggleQuick();
+    viewer.follow(viewer.under);
+
+    expect(viewer.quickShown).toBeUndefined();
     expect(untouched()).toBe(true);
   });
 

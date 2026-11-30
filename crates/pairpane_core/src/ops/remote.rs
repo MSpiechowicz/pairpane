@@ -14,6 +14,12 @@
 //! (see `walk`).
 //! Two items of the server that come to one name here are never written one over the other (see `own`).
 //!
+//! A file of a server is read whole for a viewer or an editor by [`fetch_server_file`] (see `fetch`: a link is refused and
+//! never followed, a file that changes while it is read is refused) and saved back by [`save_on_server`] (see `save`): the
+//! text goes to a verified temporary file of the file's folder and takes the place of the old file through the same
+//! move-aside replacement as an upload (see `replace`), with the folder checked before and after each change and the old
+//! file kept whenever any step fails.
+//!
 //! A deletion (see `remove`) removes the items of a folder of the server for good, each only through the checks of a move
 //! (the folder is seen to be where the walk went right before and right after each removal), the folders after what is in
 //! them, and nothing a link leads to. Renaming an item and making folders are not jobs (see `change`).
@@ -27,10 +33,14 @@
 mod change;
 mod down;
 mod down_file;
+mod fetch;
 mod home;
 mod own;
+mod read_back;
 mod remove;
 mod remove_walk;
+mod replace;
+mod save;
 mod steps;
 mod strikes;
 #[cfg(test)]
@@ -45,6 +55,8 @@ mod walk;
 mod words;
 
 pub use change::{make_server_folders, rename_on_server};
+pub use fetch::{Fetched, fetch_server_file, server_revision};
+pub use save::{Expected, save_on_server};
 pub use steps::server_folder_steps;
 pub use up_local::{check_server_name, check_server_target};
 
@@ -70,6 +82,8 @@ mod down_swap_tests;
 mod down_tests;
 #[cfg(test)]
 mod fake_tests;
+#[cfg(test)]
+mod fetch_tests;
 #[cfg(all(test, unix))]
 mod remove_link_tests;
 #[cfg(test)]
@@ -80,6 +94,12 @@ mod remove_safety_tests;
 mod remove_stop_tests;
 #[cfg(test)]
 mod remove_tests;
+#[cfg(test)]
+mod save_stop_tests;
+#[cfg(all(test, unix))]
+mod save_swap_tests;
+#[cfg(test)]
+mod save_tests;
 #[cfg(test)]
 mod steps_tests;
 #[cfg(test)]

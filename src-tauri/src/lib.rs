@@ -98,7 +98,7 @@ pub fn run() -> ExitCode {
             app.manage(commands::compare::Comparer::default());
             app.manage(commands::shell::Shells::default());
             // Files an earlier run left in the temporary folder (an entry opened in the viewer is deleted at once).
-            tauri::async_runtime::spawn_blocking(commands::view::archive_entry::sweep);
+            tauri::async_runtime::spawn_blocking(commands::view::private_temp::sweep);
             // The same for the staging folders of an unpacking that a crash left (a RAR unpacked by `unrar`).
             tauri::async_runtime::spawn_blocking(pairpane_core::archive::rar::stage::sweep);
             app.manage(close::CloseGuard::default());
@@ -117,6 +117,7 @@ pub fn run() -> ExitCode {
                 .ok()
                 .map(|dir| dir.join(pairpane_core::settings::SETTINGS_FILE));
             app.manage(commands::edit::Editor::new(settings_file));
+            app.manage(commands::edit::remote::ServerEditor::default());
 
             manage_devices(app);
             window::create_main_window(app)?;
@@ -185,6 +186,7 @@ pub fn run() -> ExitCode {
             commands::view::view_open,
             commands::view::archive_entry::archive_view_open,
             commands::view::archive_entry::archive_edit_open,
+            commands::view::remote_file::remote_view_open,
             commands::view::view_close,
             commands::view::read::view_bytes,
             commands::view::read::view_text,
@@ -201,6 +203,8 @@ pub fn run() -> ExitCode {
             commands::columns::columns_git,
             commands::edit::edit_open,
             commands::edit::edit_save,
+            commands::edit::remote::remote_edit_open,
+            commands::edit::remote::remote_edit_save,
             commands::edit::edit_external,
             commands::edit::settings_open,
             commands::edit::setting::settings_editor,
@@ -270,7 +274,7 @@ pub fn run() -> ExitCode {
                                 .ok();
                         });
                     }
-                    commands::view::archive_entry::sweep();
+                    commands::view::private_temp::sweep();
                     pairpane_core::archive::rar::stage::sweep_on_exit();
                 }
             });

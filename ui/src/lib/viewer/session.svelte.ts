@@ -1,3 +1,4 @@
+import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import type { ViewKind } from '$lib/ipc/bindings/ViewKind';
 import type { ViewOpened } from '$lib/ipc/bindings/ViewOpened';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
@@ -26,6 +27,8 @@ export class ViewSession {
   readonly notice: string | undefined;
   /** For an entry of an archive: the folder it is in, inside the archive (`path` is then the archive file). */
   readonly inside: string | undefined;
+  /** For a file on a server: which one (`path` is then the folder there). */
+  readonly site: SiteId | undefined;
 
   status = $state<'opening' | 'ready' | 'failed'>('opening');
   /** Why the file could not be opened; the backend's own words (it never names a path). */
@@ -40,12 +43,13 @@ export class ViewSession {
 
   #closed = false;
 
-  constructor(ipc: Transport, path: string, name: string, notice?: string, inside?: string) {
+  constructor(ipc: Transport, path: string, name: string, notice?: string, inside?: string, site?: SiteId) {
     this.ipc = ipc;
     this.path = path;
     this.name = name;
     this.notice = notice;
     this.inside = inside;
+    this.site = site;
     void this.#open();
   }
 
@@ -68,8 +72,12 @@ export class ViewSession {
     }
   }
 
-  /** Opens the file, or the archive's entry (the backend reads it out of the archive for the session). */
+  /** Opens the file, the archive's entry (the backend reads it out of the archive for the session) or the file on the server (it reads it into a private copy). */
   #request(): Promise<ViewOpened> {
+    if (this.site !== undefined) {
+      return this.ipc.invoke('remote_view_open', { site: this.site, dir: this.path, name: this.name });
+    }
+
     if (this.inside === undefined) {
       return this.ipc.invoke('view_open', { path: this.path, name: this.name });
     }

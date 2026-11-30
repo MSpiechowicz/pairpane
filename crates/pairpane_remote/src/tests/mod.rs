@@ -12,8 +12,11 @@ mod questions;
 #[cfg(unix)]
 mod real_change;
 #[cfg(unix)]
+mod real_edit;
+#[cfg(unix)]
 mod real_sftp;
 mod remote_change;
+mod remote_edit;
 mod secrets;
 mod ssh_batch;
 mod ssh_config;

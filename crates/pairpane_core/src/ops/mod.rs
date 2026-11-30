@@ -92,7 +92,9 @@
 //! writes like a copy does, through `partial` and the no-replace commit, and `remote::up` (the upload), which writes to a
 //! temporary file on the server and puts it in place by a rename that refuses to replace. Deleting on a server is a job too
 //! (`remote::remove`); renaming an item and making folders there are plain blocking functions, [`rename_on_server`] and
-//! [`make_server_folders`] (`remote::change`), with [`server_folder_steps`] to check a path first.
+//! [`make_server_folders`] (`remote::change`), with [`server_folder_steps`] to check a path first. A file of a server is read
+//! whole by [`fetch_server_file`] (`remote::fetch`) and saved back by [`save_on_server`] (`remote::save`), also plain blocking
+//! functions.
 //!
 //! Renaming many items at once (multi-rename and its undo): `batch_rename` (the job: moves a name out of the way before another
 //! item takes it, so a swap, a cycle or a chain works and nothing is replaced), `held_rename` (a rename that refuses to replace,
@@ -305,7 +307,10 @@ pub(crate) use open::OPEN_REPARSE_POINT;
 pub(crate) use open::create_new;
 pub(crate) use partial::{Partial, run_token};
 pub(crate) use plan::{Child, Kind, is_inside, read_children, real};
-pub use remote::{check_server_name, check_server_target, make_server_folders, rename_on_server, server_folder_steps};
+pub use remote::{
+    Expected, Fetched, check_server_name, check_server_target, fetch_server_file, make_server_folders,
+    rename_on_server, save_on_server, server_folder_steps, server_revision,
+};
 pub use rename_log::RenameLog;
 pub use request::{
     AnswerError, Direction, PackJob, Refused, RemoteJob, Request, SyncPlan, SyncRemove, SyncRoot, Task, UnknownJob,
