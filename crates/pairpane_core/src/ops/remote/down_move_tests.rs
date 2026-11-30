@@ -217,7 +217,11 @@ fn a_move_does_not_take_a_chosen_name_that_a_server_on_windows_reads_as_another_
 
     let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["x."], local.path());
 
-    assert_one_skipped(&ended);
+    assert_eq!(
+        said(&ended),
+        ["This name cannot be moved safely: a server on Windows reads it as another item"]
+    );
+    assert_eq!(ended.skipped, 0);
     assert_eq!(tree(local.path()), Vec::<String>::new());
     assert_eq!(tree(&server.at("")), ["x", "x."]);
     assert_eq!((server.removes(), server.rmdirs()), (0, 0));

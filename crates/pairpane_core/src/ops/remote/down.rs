@@ -29,10 +29,10 @@ use super::super::report::{Why, is_marked, refusal};
 use super::super::transfer::{MAX_DEPTH, Run, Stop};
 use super::home::{CANCEL_GRACE, Home};
 use super::own::{Own, same_name};
-use super::random_name;
 use super::strikes::Strikes;
 use super::walk::{Budget, Listed, refuse_inside};
 use super::words::{DOWNLOAD, DOWNLOAD_STOPPED};
+use super::{random_name, usable_here};
 
 /// The permission bits of a folder whose server states none.
 const DEFAULT_FOLDER_MODE: u32 = 0o755;
@@ -120,7 +120,8 @@ impl Run<'_> {
     }
 
     /// What the server says of each item of the job; one that is gone fails, and one that is not a file or a folder, or
-    /// has a name that cannot be used here (or, in a move, one a server on Windows reads as another item), is skipped.
+    /// has a name that cannot be used here, is skipped. In a move, a name a server on Windows reads as another item fails
+    /// with that reason.
     fn look_up(&mut self, down: &mut Down<'_>, dir: &RemotePath) -> Result<Vec<RemoteEntry>, Stop> {
         let job = self.job;
         let mut items = Vec::new();
@@ -128,8 +129,14 @@ impl Run<'_> {
         for name in &job.request.names {
             self.checkpoint()?;
 
-            if !self.usable_for_job(name) {
+            if !usable_here(name) {
                 self.skipped += 1;
+                continue;
+            }
+
+            // Chosen by the user, so it is said why it stays (a listed one is skipped, as a name that cannot be used is).
+            if !self.usable_for_job(name) {
+                self.item_failed(&mut down.strikes, name, read_as_another())?;
                 continue;
             }
 
@@ -351,4 +358,12 @@ fn refuse_if_alias(down: &Down<'_>, probe: &RemotePath) -> Result<(), Stop> {
     }
 
     Ok(())
+}
+
+/// The error of a chosen item of a move whose name a server on Windows reads as another item: it is not taken.
+fn read_as_another() -> io::Error {
+    refusal(
+        io::ErrorKind::InvalidInput,
+        "This name cannot be moved safely: a server on Windows reads it as another item",
+    )
 }
