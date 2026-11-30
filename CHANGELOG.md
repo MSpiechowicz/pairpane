@@ -1,3 +1,10 @@
+# [0.38.0](https://github.com/MSpiechowicz/pairpane/compare/v0.37.0...v0.38.0) (2026-11-30)
+
+
+### Features
+
+* **remote:** copy and move files from this computer to an SFTP server (#97) ([190c012](https://github.com/MSpiechowicz/pairpane/commit/190c012495151b9b10f08711958d2defd4765b47))
+
 # [0.37.0](https://github.com/MSpiechowicz/pairpane/compare/v0.36.0...v0.37.0) (2026-11-26)
 
 
