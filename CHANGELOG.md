@@ -1,3 +1,10 @@
+# [0.39.0](https://github.com/MSpiechowicz/pairpane/compare/v0.38.0...v0.39.0) (2026-11-30)
+
+
+### Features
+
+* **remote:** rename, delete and new folder on an SFTP server (#98) ([c0f0c20](https://github.com/MSpiechowicz/pairpane/commit/c0f0c208fea38b8a1f0876a1d52202625a88afe8))
+
 # [0.38.0](https://github.com/MSpiechowicz/pairpane/compare/v0.37.0...v0.38.0) (2026-11-30)
 
 
