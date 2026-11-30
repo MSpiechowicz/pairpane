@@ -1,3 +1,10 @@
+# [0.41.0](https://github.com/MSpiechowicz/pairpane/compare/v0.40.0...v0.41.0) (2026-11-30)
+
+
+### Features
+
+* **remote:** saved SFTP connections with passwords in the system keychain (#100) ([19a2dd3](https://github.com/MSpiechowicz/pairpane/commit/19a2dd3b58010d4d13ee63c3d3118b42f7448172))
+
 # [0.40.0](https://github.com/MSpiechowicz/pairpane/compare/v0.39.0...v0.40.0) (2026-11-30)
 
 
