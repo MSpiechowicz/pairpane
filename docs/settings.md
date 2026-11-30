@@ -85,3 +85,25 @@ files are in it when the panes show them (it is made again when that changes). L
 and what cannot be read (no permission, a name that is not valid text) is left out; the notice says how many. Past
 100 000 files the list is cut. Ctrl+B or Esc stops a walk that takes long, and what was found so far is listed.
 
+
+## Saved SFTP connections
+
+The Connect dialog (and the command palette, with "Connect to <name>") can keep a connection: its name, host, port, user,
+key file and start folder.
+
+- They are kept in `sites.json` in the same folder as `settings.json`, written only by Pairpane (do not edit it by hand).
+  A file Pairpane cannot read, or one written by a newer version, is left as it is: the list shows why and nothing is
+  saved until you move the file away.
+- `sites.json` never holds a password. A password is kept only in the system keychain (the macOS Keychain, the Windows
+  Credential Manager or the Secret Service on Linux), under the service `com.mspiechowicz.pairpane` and the account
+  `sftp-password-<id>-<binding>` (the connection's id and a short code of its host, port and user), and only when you tick
+  **Remember password** and the server accepted it. It is sent only when the server asks for a password, after the SSH
+  agent and your key files were tried, and only to the server it was saved for: a connection whose host, port or user were
+  changed in `sites.json` by hand finds no saved password. On a system without a keychain a password is never saved, and
+  never put in a file instead. A password typed for a server that was connected already is not saved.
+- Host keys follow the same rules as any connection: an unknown key is asked about, a changed key is refused.
+- Changing the host, port or user of a saved connection removes its saved password; forgetting a connection removes its
+  saved password first. A password whose connection had its host, port or user changed in `sites.json` by hand is not
+  found again by Pairpane: remove its `sftp-password-…` entry in your keychain app.
+- To remove everything by hand, quit Pairpane, delete `sites.json` and the `sftp-password-…` entries of the service
+  above in your keychain app.

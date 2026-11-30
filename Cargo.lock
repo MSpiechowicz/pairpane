@@ -5859,6 +5859,7 @@ dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
  "hmac 0.13.0",
+ "keyring",
  "pairpane_core",
  "pretty_assertions",
  "russh",

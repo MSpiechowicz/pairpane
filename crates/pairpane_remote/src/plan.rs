@@ -53,7 +53,7 @@ fn invalid(message: &'static str) -> io::Error {
 const USER_REFUSED: &str = "'`\"$\\;&<>|(){}@";
 
 /// A user name OpenSSH would take: no leading `-`, no control character or white space, none of [`USER_REFUSED`].
-fn valid_user(user: &str) -> bool {
+pub(crate) fn valid_user(user: &str) -> bool {
     !user.is_empty()
         && user.len() <= 64
         && !user.starts_with('-')
@@ -62,14 +62,21 @@ fn valid_user(user: &str) -> bool {
             .any(|c| c.is_control() || c.is_whitespace() || USER_REFUSED.contains(c))
 }
 
+/// A host name (already trimmed) that may be connected to: see [`valid_host`], and none that starts with `-`, which could
+/// be taken for an option by the program that is asked about it.
+pub(crate) fn check_host(typed: &str) -> io::Result<()> {
+    if valid_host(typed) && !typed.starts_with('-') {
+        Ok(())
+    } else {
+        Err(invalid("the host name is not valid"))
+    }
+}
+
 /// Blocks while OpenSSH is asked (see [`resolve`]): not for an async task.
 pub(crate) fn plan(config: &PoolConfig, input: &ConnectTarget) -> io::Result<Plan> {
     let typed = input.host.trim();
 
-    // A name that starts with `-` could be taken for an option by the program that is asked about it.
-    if !valid_host(typed) || typed.starts_with('-') {
-        return Err(invalid("the host name is not valid"));
-    }
+    check_host(typed)?;
 
     if input.port == Some(0) {
         return Err(invalid("the port is not valid"));

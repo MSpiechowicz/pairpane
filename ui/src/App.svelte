@@ -99,6 +99,7 @@
   const palette = new PaletteModel({
     folders: () => recentFolders([panes[active], panes[active === 'left' ? 'right' : 'left']]),
     names: () => namesOf(panes[active].view),
+    sites: () => remote.saved.sites,
   });
 
   const toggleHidden = () => preferences.set({ showHidden: !preferences.value.showHidden });
@@ -222,7 +223,10 @@
     find: () => find(),
     flatView: () => flat[active].toggle(),
     terminal: () => commandLine.terminal(),
-    palette: () => palette.show(),
+    palette: () => {
+      palette.show();
+      void remote.saved.load();
+    },
   };
 
   /** A shortcut of the keymap. Alt+Left is the webview's own "go back", so a handled shortcut always prevents the default. */
@@ -248,6 +252,8 @@
       void panes[active].view.listing.open(item.path);
     } else if (item.kind === 'file') {
       panes[active].view.pointAt(item.name);
+    } else if (item.kind === 'site') {
+      void remote.connectSaved(item.site);
     } else if (item.id === 'toggleHidden') {
       toggleHidden();
     } else if (item.id === 'connectSftp') {

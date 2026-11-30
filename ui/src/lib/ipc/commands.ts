@@ -39,6 +39,10 @@ import type { PackLevel } from './bindings/PackLevel';
 import type { PaneId } from './bindings/PaneId';
 import type { RenamePreview } from './bindings/RenamePreview';
 import type { RenameRule } from './bindings/RenameRule';
+import type { SavedConnectOutcome } from './bindings/SavedConnectOutcome';
+import type { SavedSite } from './bindings/SavedSite';
+import type { SavedSiteInput } from './bindings/SavedSiteInput';
+import type { SavedSites } from './bindings/SavedSites';
 import type { SavedState } from './bindings/SavedState';
 import type { SearchHit } from './bindings/SearchHit';
 import type { ShellEvent } from './bindings/ShellEvent';
@@ -90,6 +94,10 @@ export const commands = {
   >(),
   remote_hosts: cmd<undefined, SshHost[]>(),
   remote_connect: cmd<{ target: ConnectTarget; secret: string | null; kind: SecretKind | null }, ConnectOutcome>(),
+  remote_connect_saved: cmd<{ id: string; secret: string | null; kind: SecretKind | null; remember: boolean }, SavedConnectOutcome>(),
+  sites_list: cmd<undefined, SavedSites>(),
+  sites_save: cmd<{ site: SavedSiteInput }, SavedSite>(),
+  sites_forget: cmd<{ id: string }, null>(),
   remote_open: cmd<
     { pane: PaneId; site: SiteId; dir: string; child: string | null; showHidden: boolean; onEvent: EventSink<ListEvent> },
     null

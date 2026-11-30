@@ -64,7 +64,7 @@ describe('Remote', () => {
     await remote.show();
 
     await remote.connect(TARGET);
-    expect(remote.prompt).toEqual({ secret: 'password', other: null, wrong: false, reason: null, failure: undefined, busy: false });
+    expect(remote.prompt).toEqual({ secret: 'password', other: null, wrong: false, reason: null, failure: undefined, busy: false, remember: null, savedRefused: false });
     expect(remote.shown).toBe(true);
 
     await remote.submitSecret('hunter2');
@@ -334,7 +334,7 @@ describe('Remote', () => {
       expect(remote.prompt).toMatchObject({ secret: 'passphrase', other: 'password' });
 
       remote.switchSecret();
-      expect(remote.prompt).toEqual({ secret: 'password', other: 'passphrase', wrong: false, reason: null, failure: undefined, busy: false });
+      expect(remote.prompt).toEqual({ secret: 'password', other: 'passphrase', wrong: false, reason: null, failure: undefined, busy: false, remember: null, savedRefused: false });
 
       remote.switchSecret();
       expect(remote.prompt).toMatchObject({ secret: 'passphrase', other: 'password' });
@@ -400,7 +400,7 @@ describe('Remote', () => {
       expect(remote.prompt).toMatchObject({ failure: 'Connection lost.' });
 
       remote.switchSecret();
-      expect(remote.prompt).toEqual({ secret: 'passphrase', other: 'password', wrong: false, reason: null, failure: undefined, busy: false });
+      expect(remote.prompt).toEqual({ secret: 'passphrase', other: 'password', wrong: false, reason: null, failure: undefined, busy: false, remember: null, savedRefused: false });
       expect(sent()).toHaveLength(3);
     });
   });

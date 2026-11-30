@@ -1,10 +1,13 @@
+import type { SavedSite } from '$lib/ipc/bindings/SavedSite';
+
 import { type CommandId, COMMANDS, keysFor } from './commands';
 import { score } from './fuzzy';
 
-/** What the palette offers: a command, a folder to open in the active pane, or a name of the active folder to go to. `label` is
+/** What the palette offers: a command, a saved connection to connect to, a folder to open in the active pane, or a name of the active folder to go to. `label` is
  * what is matched, shown through `displayName`. */
 export type PaletteItem =
   | { kind: 'command'; id: CommandId; label: string; keys: string | undefined }
+  | { kind: 'site'; site: SavedSite; label: string }
   | { kind: 'folder'; path: string; label: string }
   | { kind: 'file'; name: string; label: string };
 
@@ -14,6 +17,8 @@ export interface PaletteSources {
   folders: () => readonly string[];
   /** The names of the active folder. */
   names: () => readonly string[];
+  /** The saved connections, offered (as `Connect to <name>`) once something is typed. */
+  sites: () => readonly SavedSite[];
 }
 
 /** The most rows the palette shows for what is typed. */
@@ -23,10 +28,10 @@ export const MOST_SHOWN = 60;
 const RECENT_SHOWN = 8;
 
 /** The order of the kinds, for items that score alike. */
-const KIND_ORDER: Record<PaletteItem['kind'], number> = { command: 0, folder: 1, file: 2 };
+const KIND_ORDER: Record<PaletteItem['kind'], number> = { command: 0, site: 1, folder: 2, file: 3 };
 
 /**
- * Ctrl+K: one field that finds a command, a recent folder or a name of the active folder by what is typed (its letters in
+ * Ctrl+K: one field that finds a command, a saved connection, a recent folder or a name of the active folder by what is typed (its letters in
  * order, see `score`). With nothing typed it lists the commands and the latest folders. Up and Down move the choice,
  * Enter takes it.
  */
@@ -58,8 +63,9 @@ export class Palette {
     }
 
     const names: PaletteItem[] = this.#sources.names().map((name) => ({ kind: 'file', name, label: name }));
+    const sites: PaletteItem[] = this.#sources.sites().map((site) => ({ kind: 'site', site, label: `Connect to ${site.name}` }));
     const ranked: { item: PaletteItem; score: number }[] = [];
-    for (const item of [...commands, ...folders, ...names]) {
+    for (const item of [...commands, ...sites, ...folders, ...names]) {
       const found = score(query, item.label);
       if (found !== undefined) {
         ranked.push({ item, score: found });

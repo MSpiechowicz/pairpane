@@ -20,6 +20,7 @@ mod pack;
 mod remote;
 mod rename;
 mod shell;
+mod sites;
 mod state;
 mod tasks;
 mod update;
@@ -53,6 +54,10 @@ pub use rename::{
     SavedRename,
 };
 pub use shell::{ShellEvent, ShellId};
+pub use sites::{
+    SITES_FILE_VERSION, SavedConnectOutcome, SavedSite, SavedSiteInput, SavedSites, SitesFileError, read_sites_file,
+    server_binding, sites_file_bytes,
+};
 pub use state::{
     KeyChord, KeyOverride, PaneLayout, Preferences, SavedPane, SavedState, SavedTab, SortColumn, ThemeChoice,
 };

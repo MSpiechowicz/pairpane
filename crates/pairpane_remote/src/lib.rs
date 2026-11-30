@@ -21,6 +21,10 @@
 //!   OpenSSH the host, user and port are used as typed, but only for a user who has no `~/.ssh/config`: with one, every
 //!   connect is refused until OpenSSH is installed.
 //!
+//! - Saved connections (see [`SiteBook`]): the records are kept in a file of the settings folder, a password only in the
+//!   system keychain ([`PasswordStore`]; never in a file, a log, an error or a `Debug` text). [`Pool::connect_saved`]
+//!   offers the saved password only when the server asks for a password.
+//!
 //! Not supported yet: a proxy, a two-step sign-in, the Windows ssh-agents, and key certificates.
 
 mod agent;
@@ -28,6 +32,7 @@ mod allowed;
 mod auth;
 mod config;
 mod error;
+mod keychain;
 mod known_hosts;
 mod link;
 mod names;
@@ -38,6 +43,9 @@ mod questions;
 mod regular;
 mod resolve;
 mod runtime;
+mod saved;
+mod saved_check;
+mod saved_connect;
 mod sftp;
 mod sftp_change;
 mod sftp_files;
@@ -52,7 +60,13 @@ mod verify;
 pub mod test_server;
 
 #[cfg(test)]
+mod keychain_tests;
+#[cfg(test)]
 mod known_hosts_tests;
+#[cfg(test)]
+mod saved_file_tests;
+#[cfg(test)]
+mod saved_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -61,5 +75,10 @@ mod verify_tests;
 pub use agent::AgentSource;
 pub use auth::Secret;
 pub use config::{PoolConfig, Timeouts};
+pub use keychain::{KEYCHAIN_SERVICE, KeychainError, KeychainPasswords, PasswordStore};
+#[cfg(any(test, feature = "test-server"))]
+pub use keychain::{MemoryMode, MemoryPasswords};
 pub use pool::{MAX_SITES, Pool};
+pub use saved::{MAX_SAVED, MAX_SAVED_FILE_BYTES, MAX_SAVED_NAME_CHARS, SITES_FILE, SiteBook};
+pub use saved_check::{new_site_id, same_server, site_from, valid_site_id};
 pub use verify::{HostKeyPrompt, UnknownHost};

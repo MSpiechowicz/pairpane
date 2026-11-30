@@ -118,6 +118,14 @@ pub fn run() -> ExitCode {
                 .map(|dir| dir.join(pairpane_core::settings::SETTINGS_FILE));
             app.manage(commands::edit::Editor::new(settings_file));
             app.manage(commands::edit::remote::ServerEditor::default());
+            // The saved SFTP connections, in the same folder; their passwords are kept only in the system keychain.
+            app.manage(commands::remote::saved::Saved::new(
+                app.path()
+                    .app_config_dir()
+                    .ok()
+                    .map(|dir| dir.join(pairpane_remote::SITES_FILE)),
+                Arc::new(pairpane_remote::KeychainPasswords),
+            ));
 
             manage_devices(app);
             window::create_main_window(app)?;
@@ -143,6 +151,10 @@ pub fn run() -> ExitCode {
             commands::archives::archive_password,
             commands::remote::remote_hosts,
             commands::remote::remote_connect,
+            commands::remote::saved_connect::remote_connect_saved,
+            commands::remote::saved::sites_list,
+            commands::remote::saved::sites_save,
+            commands::remote::saved::sites_forget,
             commands::panes::remote::remote_open,
             commands::remote::remote_disconnect,
             commands::sizes::pane_folder_size,

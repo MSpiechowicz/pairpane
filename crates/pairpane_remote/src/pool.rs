@@ -140,6 +140,12 @@ impl Pool {
         outcome
     }
 
+    /// Whether a site for `target` (the same user, host and port) is connected: [`Pool::connect`] would return it as it is,
+    /// without signing in, so that no secret given to it is used. `false` for a target that cannot be planned.
+    pub fn is_connected(&self, target: &ConnectTarget) -> bool {
+        plan(&self.shared.config, target).is_ok_and(|plan| self.shared.site_for(&SiteKey::of(&plan.target)).is_some())
+    }
+
     /// For tests that give a secret without going through the question first: takes it as the answer to a question for
     /// `kind` about `target`, unless that server has a question already.
     #[cfg(any(test, feature = "test-server"))]

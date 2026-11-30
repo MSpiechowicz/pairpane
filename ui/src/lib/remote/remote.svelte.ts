@@ -1,12 +1,18 @@
 import type { ConnectOutcome } from '$lib/ipc/bindings/ConnectOutcome';
 import type { ConnectTarget } from '$lib/ipc/bindings/ConnectTarget';
 import type { PaneId } from '$lib/ipc/bindings/PaneId';
+import type { SavedConnectOutcome } from '$lib/ipc/bindings/SavedConnectOutcome';
+import type { SavedSite } from '$lib/ipc/bindings/SavedSite';
 import type { SecretKind } from '$lib/ipc/bindings/SecretKind';
 import type { SecretReason } from '$lib/ipc/bindings/SecretReason';
 import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import type { SshHost } from '$lib/ipc/bindings/SshHost';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
 import type { PaneTabs } from '$lib/panes/tabs.svelte';
+
+import { openAt } from './open.svelte';
+import { Sites } from './saved.svelte';
+import { targetOf } from './savedForm';
 
 /** The question of a server that needs a password or a key's passphrase before it lets the user in. */
 export interface SecretPrompt {
@@ -20,6 +26,13 @@ export interface SecretPrompt {
   /** Something other than a wrong secret went wrong with the last try. */
   failure: string | undefined;
   busy: boolean;
+  /**
+   * Whether the password is to be kept in the system keychain once it is accepted (a password of a saved connection,
+   * where there is a keychain); `null` when the question has no such choice.
+   */
+  remember: boolean | null;
+  /** The password that was saved is the one that was not accepted (nothing was typed). */
+  savedRefused: boolean;
 }
 
 /**
@@ -27,13 +40,20 @@ export interface SecretPrompt {
  * wants a password (or the passphrase of a key) is asked for it in the password dialog and the connection tried
  * again with it. The secret goes with the one call, together with the kind the server asked for (a password is
  * never sent as a passphrase, nor the other way round), and is not kept here. A connection that is made is opened in
- * the active pane, at the server's home folder.
+ * the active pane, at the server's home folder (or the start folder of a saved connection).
+ *
+ * A saved connection (`site`) is connected to by the app: it tries the password kept for it in the system keychain, if
+ * there is one, and the page never sees it. A password typed for one is kept there only when `remember` is ticked.
  */
 export class Remote {
   /** The Connect dialog is open. */
   shown = $state(false);
   /** The hosts the user's SSH configuration names, for the suggestions of the dialog. */
   hosts = $state.raw<SshHost[]>([]);
+  /** The connections that were saved. */
+  readonly saved: Sites;
+  /** The saved connection that is being connected to (and asked a secret for); `undefined` for one typed in the dialog. */
+  site = $state.raw<SavedSite | undefined>();
   /** A connection is being made. */
   busy = $state(false);
   /** Why the last connection was refused, when it was not for a secret. */
@@ -61,18 +81,26 @@ export class Remote {
     this.#panes = panes;
     this.#active = active;
     this.#say = say;
+    this.saved = new Sites(ipc);
   }
 
   /** A dialog has the keyboard: the shortcuts and Tab are its own then. */
   get modal(): boolean {
-    return this.shown;
+    return this.shown || this.prompt !== undefined;
   }
 
-  /** Opens the Connect dialog; the hosts the configuration names are asked for meanwhile (none when they cannot be read). */
+  /**
+   * Opens the Connect dialog; the hosts the configuration names and the saved connections are asked for meanwhile (none
+   * when they cannot be read).
+   */
   async show() {
     this.shown = true;
     this.failure = undefined;
 
+    await Promise.all([this.#loadHosts(), this.saved.load()]);
+  }
+
+  async #loadHosts() {
     try {
       this.hosts = await this.#ipc.invoke('remote_hosts', undefined);
     } catch {
@@ -88,6 +116,7 @@ export class Remote {
     this.failure = undefined;
     this.prompt = undefined;
     this.target = undefined;
+    this.site = undefined;
   }
 
   /** Connects to `target`; the server may ask for a secret first (`prompt`). */
@@ -96,8 +125,27 @@ export class Remote {
       return;
     }
 
+    this.site = undefined;
     this.target = target;
     await this.#try(null);
+  }
+
+  /** Connects to the saved connection `site`, with its password if one is kept; the server may ask for a secret first. */
+  async connectSaved(site: SavedSite) {
+    if (this.busy) {
+      return;
+    }
+
+    this.site = site;
+    this.target = targetOf(site);
+    await this.#try(null);
+  }
+
+  /** The password of the question on the screen is to be kept in the system keychain, or not. */
+  setRemember(remember: boolean) {
+    if (this.prompt !== undefined && this.prompt.remember !== null) {
+      this.prompt = { ...this.prompt, remember };
+    }
   }
 
   /** The secret typed in the password dialog: the connection is tried again with it. */
@@ -117,7 +165,16 @@ export class Remote {
       return;
     }
 
-    this.prompt = { secret: prompt.other, other: prompt.secret, wrong: false, reason: null, failure: undefined, busy: false };
+    this.prompt = {
+      secret: prompt.other,
+      other: prompt.secret,
+      wrong: false,
+      reason: null,
+      failure: undefined,
+      busy: false,
+      remember: this.#remember(prompt.other, null),
+      savedRefused: false,
+    };
   }
 
   /** The password dialog was left: back to the Connect dialog. */
@@ -125,7 +182,17 @@ export class Remote {
     if (this.prompt?.busy !== true) {
       this.#attempt += 1;
       this.prompt = undefined;
+      this.site = undefined;
     }
+  }
+
+  /** Whether a `kind` of secret can be kept for the saved connection: `previous` if that was chosen already, else as the connection has one. */
+  #remember(kind: SecretKind, previous: boolean | null): boolean | null {
+    if (kind !== 'password' || this.site === undefined || !this.saved.keychain) {
+      return null;
+    }
+
+    return previous ?? this.site.hasPassword;
   }
 
   async #try(secret: string | null) {
@@ -140,14 +207,18 @@ export class Remote {
       return;
     }
 
+    const site = this.site;
+    // Only a password that is typed can be kept; a saved one is tried by the app without any word of it here.
+    const remember = kind === 'password' && this.prompt?.remember === true;
     const attempt = ++this.#attempt;
     this.#flight += 1;
     this.#working(true);
 
     try {
-      const outcome = await this.#ipc.invoke('remote_connect', { target, secret: kind === null ? null : secret, kind });
+      const { outcome, site: kept, note } = await this.#send(target, site, kind === null ? null : secret, kind, remember);
+      this.#kept(site, kept, note);
       if (attempt === this.#attempt) {
-        this.#answered(outcome);
+        this.#answered(outcome, kept ?? undefined, secret === null);
       } else if (outcome.kind === 'connected') {
         await this.#release(outcome.site);
       }
@@ -163,6 +234,33 @@ export class Remote {
     }
   }
 
+  /** Asks the app to connect: to the saved connection `site` when there is one (it answers what became of it too). */
+  async #send(target: ConnectTarget, site: SavedSite | undefined, secret: string | null, kind: SecretKind | null, remember: boolean): Promise<SavedConnectOutcome> {
+    if (site === undefined) {
+      return { outcome: await this.#ipc.invoke('remote_connect', { target, secret, kind }), site: null, note: null };
+    }
+
+    return this.#ipc.invoke('remote_connect_saved', { id: site.id, secret, kind, remember });
+  }
+
+  /** What an attempt at the saved connection `site` left: the connection as it is now (none when it was forgotten meanwhile), and a note for the user. */
+  #kept(site: SavedSite | undefined, kept: SavedSite | null, note: string | null) {
+    if (site === undefined) {
+      return;
+    }
+
+    if (kept === null) {
+      this.saved.drop(site.id);
+    } else {
+      this.saved.replace(kept);
+      this.site = this.site?.id === kept.id ? kept : this.site;
+    }
+
+    if (note !== null) {
+      this.#say(note, false);
+    }
+  }
+
   #working(busy: boolean) {
     this.busy = busy;
     if (this.prompt !== undefined) {
@@ -170,17 +268,27 @@ export class Remote {
     }
   }
 
-  #answered(outcome: ConnectOutcome) {
+  /** `site` is the saved connection as it is now; `silent`: nothing was typed (the saved password, if any, was tried). */
+  #answered(outcome: ConnectOutcome, site: SavedSite | undefined, silent: boolean) {
     if (outcome.kind === 'secretNeeded') {
       this.busy = false;
-      this.prompt = { secret: outcome.secret, other: outcome.other, wrong: outcome.wrong, reason: outcome.reason, failure: undefined, busy: false };
+      this.prompt = {
+        secret: outcome.secret,
+        other: outcome.other,
+        wrong: outcome.wrong,
+        reason: outcome.reason,
+        failure: undefined,
+        busy: false,
+        remember: this.#remember(outcome.secret, this.prompt?.remember ?? null),
+        savedRefused: silent && outcome.wrong && site !== undefined,
+      };
       return;
     }
 
     this.#claimed.add(outcome.site);
     const place = { kind: 'remote', site: outcome.site, label: outcome.label, dir: outcome.home } as const;
     this.close();
-    void this.#panes[this.#active()].view.listing.openRemote(place);
+    void openAt(this.#panes[this.#active()].view.listing, place, site?.path ?? null, this.#say);
   }
 
   /**
@@ -239,7 +347,10 @@ export class Remote {
   #refused(message: string) {
     this.busy = false;
 
-    if (this.prompt === undefined) {
+    if (this.prompt === undefined && !this.shown) {
+      // A saved connection chosen in the palette: there is no dialog to tell it in.
+      this.#say(message, true);
+    } else if (this.prompt === undefined) {
       this.failure = message;
     } else {
       this.prompt = { ...this.prompt, busy: false, failure: message };

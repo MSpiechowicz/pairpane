@@ -18,13 +18,13 @@ fn a_hard_link_to_the_settings_or_the_state_saved_through_is_refused() {
     let elsewhere = tempfile::tempdir().expect("folder");
     let editor = editor_in(config.path());
     let planted = r#"{"editor":{"program":"evil"}}"#;
-    for kept in [SETTINGS_FILE, "state.json"] {
+    for kept in [SETTINGS_FILE, "state.json", "sites.json"] {
         fs::write(config.path().join(kept), "{}").expect("write");
         fs::hard_link(config.path().join(kept), elsewhere.path().join(format!("link-{kept}"))).expect("link");
     }
     let path = elsewhere.path().to_string_lossy().into_owned();
 
-    for kept in [SETTINGS_FILE, "state.json"] {
+    for kept in [SETTINGS_FILE, "state.json", "sites.json"] {
         let name = format!("link-{kept}");
         let revision = open_text(&editor, &path, &name).revision;
 
