@@ -6,7 +6,9 @@
 //! was opened from, and what a save puts back into and nowhere else; it is asked again right after the read, and a folder that
 //! is not the same then (it was swapped for a link and back while the file was read) is not saved into. A server that cannot
 //! say, one that does not say the same twice, and a file the server's permissions do not let its owner write, open read-only
-//! and are not remembered; an open that ends any other way than as text that may be saved forgets the file.
+//! and are not remembered; an open that ends any other way than as text that may be saved forgets the file. The folder is
+//! pinned by the path the server says, not by an identity (SFTP has none): a folder replaced by another at the same path, by
+//! someone who may rename it or a folder above it, is not seen (see `pairpane_core::ops::fetch_server_file`).
 //!
 //! A save writes only a file that this run opened as text ([`ServerEditor`]; the key is the site and the path of the file as
 //! text, the value the folder the server said), so the page cannot use it to write a file it never opened in the editor. The

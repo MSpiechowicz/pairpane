@@ -6,8 +6,11 @@
 //!
 //! SFTP has no open that refuses a link, so a link swapped in for the file between the look and the open is followed by the
 //! open: the open file is then compared with what the look said (kind, size, time and mode), and one that differs is refused
-//! as changed. A link to a file of the same size, time and mode as the one that was looked at goes unseen: that is a residual
-//! of reading only; a save never goes through a name (see `save`).
+//! as changed. SFTP gives no identity of a file or a folder, so what is compared is kind, size, time (whole seconds) and
+//! mode: a link to a file with the same size, time and mode as the one looked at, swapped in for the open and back before
+//! the last look, goes unseen, and so does a folder of the file replaced by another one at the same path. Someone who may
+//! rename the folder or one above it can do either; a save never goes through a link (see `save`), but it may then write
+//! what was read elsewhere into the folder at the path the file was opened from.
 
 use std::io::{self, Write};
 use std::sync::atomic::AtomicBool;
