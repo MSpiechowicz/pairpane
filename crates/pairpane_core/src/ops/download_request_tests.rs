@@ -1,4 +1,4 @@
-//! The request of a download or an upload: what `submit` accepts and refuses, how the queue shows it, what it is equal to
+//! The request of a download, an upload or a deletion on a server: what `submit` accepts and refuses, how the queue shows it, what it is equal to
 //! and which volume it queues on.
 
 use std::io;
@@ -59,6 +59,10 @@ fn download(kind: OpKind, items: &[&str]) -> Request {
         PathBuf::from("/home/me"),
         false,
     )
+}
+
+fn remove(items: &[&str]) -> Request {
+    Request::remote_delete(server(), RemotePath::new("/srv/data").expect("path"), names(items))
 }
 
 fn upload(kind: OpKind, items: &[&str]) -> Request {
@@ -285,5 +289,99 @@ fn uploads_queue_on_their_site_and_every_other_job_on_the_volume_of_its_target()
         hooks.key_of_request(&download(OpKind::Copy, &["a"])),
         VolumeKey::Named("/home/me".to_owned()),
         "a download keys on its target folder"
+    );
+}
+
+#[test]
+fn a_deletion_is_a_job_of_its_own_kind_with_no_folder_on_this_computer() {
+    let request = remove(&["a", "b"]);
+
+    assert_eq!(request.kind, OpKind::Delete);
+    assert_eq!(request.from, PathBuf::new());
+    assert_eq!(request.to, PathBuf::new());
+    assert!(!request.verify);
+    assert_eq!(request.task.kind(), Some(OpKind::Delete));
+    assert!(
+        matches!(&request.task, Task::Remote(job) if job.direction == Direction::Remove && job.dir.as_str() == "/srv/data")
+    );
+}
+
+#[test]
+fn submit_accepts_a_deletion_of_the_servers_names() {
+    // Names this computer cannot use are the server's to hold and to lose.
+    assert_eq!(
+        validate(&remove(&["a", "b c", ".hidden", "a:b", "NUL", "dots.."])),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_names_of_a_deletion_are_the_servers_plain_names_that_fit() {
+    assert_eq!(validate(&remove(&[])), Err(Refused::InvalidNames));
+    assert_eq!(validate(&remove(&["a", "a"])), Err(Refused::InvalidNames));
+
+    for name in ["", ".", "..", "a/b", "/a", "a\0b"] {
+        assert_eq!(validate(&remove(&[name])), Err(Refused::InvalidNames), "{name:?}");
+    }
+
+    let long = "a".repeat(MAX_NAME_UNITS + 1);
+    assert_eq!(validate(&remove(&[&long])), Err(Refused::NamesTooLarge));
+}
+
+#[test]
+fn a_deletion_is_never_a_copy_a_move_or_any_other_kind_and_only_a_deletion_is_one() {
+    for kind in [OpKind::Copy, OpKind::Move, OpKind::Rename, OpKind::Sync] {
+        let request = Request { kind, ..remove(&["a"]) };
+
+        assert_eq!(validate(&request), Err(Refused::InvalidTask), "{kind:?}");
+    }
+
+    assert_eq!(validate(&download(OpKind::Delete, &["a"])), Err(Refused::InvalidTask));
+    assert_eq!(validate(&upload(OpKind::Delete, &["a"])), Err(Refused::InvalidTask));
+}
+
+#[test]
+fn the_queue_shows_the_server_folder_of_a_deletion_as_the_source_and_no_target() {
+    let view = Job::new(JobId(1), remove(&["a"])).view().clone();
+
+    assert_eq!(view.kind, OpKind::Delete);
+    assert_eq!(view.from, "me@files: /srv/data");
+    assert_eq!(view.to, "");
+    assert_eq!(view.label, "a");
+    assert_eq!(view.items, 1);
+    assert_eq!(
+        view.remote,
+        Some(JobRemote {
+            site: SiteId(7),
+            dir: "/srv/data".to_owned()
+        })
+    );
+}
+
+#[test]
+fn a_deletion_is_equal_to_another_for_the_same_server_and_folder_and_to_nothing_else() {
+    equal_for_the_same_server_and_folder(|fs, dir| {
+        Request::remote_delete(fs.clone(), RemotePath::new(dir).expect("path"), names(&["a"]))
+    });
+    assert_eq!(
+        format!("{:?}", remove(&["a"]).task),
+        r#"Remote(RemoteJob { direction: Remove, site: SiteId(7), dir: RemotePath("/srv/data") })"#
+    );
+    assert_ne!(remove(&["a"]).task, download(OpKind::Copy, &["a"]).task);
+}
+
+#[test]
+fn a_deletion_queues_on_its_site_behind_the_uploads_to_it() {
+    let hooks = Hooks {
+        keyer: Some(Arc::new(|target| {
+            VolumeKey::Named(target.to_string_lossy().into_owned())
+        })),
+        ..Hooks::default()
+    };
+
+    assert_eq!(hooks.key_of_request(&remove(&["a"])), VolumeKey::Remote(SiteId(7)));
+    assert_eq!(
+        hooks.key_of_request(&remove(&["a"])),
+        hooks.key_of_request(&upload(OpKind::Copy, &["a"]))
     );
 }

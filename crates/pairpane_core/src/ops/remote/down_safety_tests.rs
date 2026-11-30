@@ -12,7 +12,7 @@ use super::super::testing::{Rig, read, temp, tree};
 #[cfg(unix)]
 use super::super::testing::{long_ago, set_times};
 #[cfg(unix)]
-use super::testing::{FOLDER_CHANGED as CHANGED, NOT_LISTED};
+use super::testing::{FOLDER_CHANGED as CHANGED, MOVE_STOPPED, assert_stopped};
 use super::testing::{Fake, download, failure, fetch, said};
 
 /// The server swaps its folder `sub` for a link to its folder `victim` when the first file is read.
@@ -40,8 +40,7 @@ fn a_folder_swapped_for_a_link_before_it_is_walked_is_not_followed_and_nothing_b
 
     let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["a.txt", "sub"], local.path());
 
-    assert_eq!(ended.outcome, Outcome::Done);
-    assert_eq!(ended.errors.len(), 1, "{:?}", said(&ended));
+    assert_stopped(&ended, MOVE_STOPPED, &["it changed while it was being copied"]);
     assert_eq!(ended.errors[0].path, "sub");
     assert_eq!(
         read(&server.at("victim/v.txt")),
@@ -49,6 +48,34 @@ fn a_folder_swapped_for_a_link_before_it_is_walked_is_not_followed_and_nothing_b
         "what the link leads to stays"
     );
     assert_eq!(tree(local.path()), ["a.txt"], "nothing of the other folder came here");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_goes_on_after_a_folder_swapped_for_a_link_before_it_is_walked() {
+    let server = Fake::new();
+    server.put("a.txt", b"a");
+    server.put("sub/s.txt", b"s");
+    server.put("victim/v.txt", b"victim data");
+    server.put("z.txt", b"z");
+    swap_sub_for_victim_at_first_read(&server);
+    let local = temp();
+
+    let ended = fetch(
+        &mut Rig::new(),
+        OpKind::Copy,
+        &server,
+        &["a.txt", "sub", "z.txt"],
+        local.path(),
+    );
+
+    assert_eq!(ended.outcome, Outcome::Done);
+    assert_eq!(said(&ended), ["it changed while it was being copied"]);
+    assert_eq!(
+        tree(local.path()),
+        ["a.txt", "z.txt"],
+        "nothing is removed from the server, so the job goes on"
+    );
 }
 
 #[cfg(unix)]
@@ -66,8 +93,7 @@ fn a_folder_swapped_for_a_link_after_it_was_listed_keeps_the_original_of_a_file_
 
     let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["sub"], local.path());
 
-    assert_eq!(ended.outcome, Outcome::Done);
-    assert_eq!(said(&ended), [CHANGED, NOT_LISTED]);
+    assert_stopped(&ended, MOVE_STOPPED, &[CHANGED]);
     assert_eq!(
         read(&server.at("victim/s.txt")),
         b"s",

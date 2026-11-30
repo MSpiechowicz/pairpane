@@ -2,7 +2,6 @@
 //! times, links as links), and a test makes it misbehave with [`Fake::switch`]: short reads, a read that hangs, a file
 //! that grows or loses its time, a call that fails.
 
-use std::collections::VecDeque;
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +20,10 @@ use super::super::testing::{Ended, Rig, put, temp};
 
 mod reader;
 mod serve;
+mod switches;
 mod writer;
+
+pub(super) use switches::{Grow, Switches};
 
 /// What a move says of an item it kept because its folder is not where the walk went.
 #[cfg(unix)]
@@ -32,104 +34,10 @@ pub(super) const FOLDER_CHANGED: &str = "Kept the original: the folder on the se
 pub(super) const REMOVED_ELSEWHERE: &str =
     "the folder on the server changed during the removal; something in another folder may have been removed";
 
-/// What a move says of a folder whose contents it could not list after the copy, because it is a link by then.
+/// What a move says as a whole when it ends because a folder of the server was seen to be swapped.
 #[cfg(unix)]
-pub(super) const NOT_LISTED: &str = "The folder was copied, but what is left in it could not be listed, so it stays on the server: it changed while it was being copied";
-
-/// When a file that a reader serves grows.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Grow {
-    #[default]
-    Never,
-    /// Once the reader has served all it had (the read that says "the end" still does).
-    AtEnd,
-    /// When the reader is dropped.
-    OnClose,
-}
-
-/// How the server misbehaves; nothing by default.
-#[derive(Default)]
-pub(super) struct Switches {
-    /// The most bytes one read returns.
-    pub(super) short_reads: Option<usize>,
-    /// Every read waits for a cancel.
-    pub(super) hang_reads: bool,
-    /// A reader fails (with `fail_kind`) once it served this many bytes.
-    pub(super) fail_after: Option<u64>,
-    pub(super) fail_kind: Option<io::ErrorKind>,
-    pub(super) grow: Grow,
-    /// No file has a time.
-    pub(super) no_mtime: bool,
-    pub(super) fail_remove: bool,
-    /// A removal finds nothing there: the item was removed by someone else in the meantime.
-    pub(super) remove_finds_nothing: bool,
-    pub(super) panic_reads: bool,
-    /// What the server says of the size of a file differs by this much from what it sends.
-    pub(super) size_skew: i64,
-    /// The failures of the next opens, one each (`None`: that open works).
-    pub(super) open_errors: VecDeque<Option<io::ErrorKind>>,
-    /// Items a listing holds besides the ones in the folder.
-    pub(super) extra_entries: Vec<(String, RemoteKind)>,
-    /// The server cannot say where a folder is (no `realpath`), or where a link points (no `read_link`).
-    pub(super) no_realpath: bool,
-    pub(super) no_read_link: bool,
-    /// Every listing from the n-th on fails (the first is number 1).
-    pub(super) fail_listings_from: Option<usize>,
-    /// Run once, when the n-th listing is asked for (the first is number 1), before the listing looks at a cancel.
-    pub(super) at_listing: Option<(usize, Arc<dyn Fn() + Send + Sync>)>,
-    /// Run once, right after the server removed a file.
-    pub(super) after_remove: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// A listing shows files as items of a kind that is neither a file nor a folder.
-    pub(super) files_as_other: bool,
-    /// Run once, by the first read of a file.
-    pub(super) at_first_read: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// The server only cleans a path when asked where it is (as some do), and follows no link.
-    pub(super) lexical_realpath: bool,
-    /// Run once, right after the server said where the folder named here is.
-    pub(super) after_realpath: Option<(String, Arc<dyn Fn() + Send + Sync>)>,
-    /// The failures of the next files made, one each (`None`: that one works).
-    pub(super) create_errors: VecDeque<Option<io::ErrorKind>>,
-    /// A writer fails (with `fail_kind`) once it took this many bytes.
-    pub(super) fail_writes_after: Option<u64>,
-    /// Every write waits for a cancel.
-    pub(super) hang_writes: bool,
-    pub(super) panic_writes: bool,
-    /// Run once, by the first write of a file.
-    pub(super) at_first_write: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// The server keeps the first byte of each file changed.
-    pub(super) corrupt_writes: bool,
-    /// Finishing a file fails with this kind (the file is not whole); not the probe an upload lays first.
-    pub(super) fail_finish: Option<io::ErrorKind>,
-    /// The server takes neither the mode nor the time of a file.
-    pub(super) refuse_setstat: bool,
-    /// The server takes no mode or time of a folder.
-    pub(super) refuse_folder_meta: bool,
-    /// The server cannot flush a file to its disk.
-    pub(super) no_fsync: bool,
-    /// A rename replaces what is at its target (a server that does).
-    pub(super) replacing_rename: bool,
-    /// The failures of the next renames, one each (`None`: that one works).
-    pub(super) rename_errors: VecDeque<Option<io::ErrorKind>>,
-    /// Run once, right before the n-th rename takes effect (the first is number 1).
-    pub(super) at_rename: Option<(usize, Arc<dyn Fn() + Send + Sync>)>,
-    /// Run once, right after a rename took effect.
-    pub(super) after_rename: Option<Arc<dyn Fn() + Send + Sync>>,
-    /// Making a folder fails with this kind.
-    pub(super) fail_make_dir: Option<io::ErrorKind>,
-    /// The server does not tell `A.txt` from `a.txt` (it keeps every name in lower case), `\u{e9}` from `e` and an accent
-    /// (composed or not), or `a` from `a.` (it drops trailing dots and spaces).
-    pub(super) case_insensitive: bool,
-    /// The server takes `\` for a separator, as a server on Windows does, and cleans a path of `..` by its text alone,
-    /// out of its own folder if the path says so.
-    pub(super) backslash_separator: bool,
-    /// The file made next whose name ends so is made, and the call then fails with that kind, as when the connection is
-    /// lost before the answer is had (the file is left, with no writer for it).
-    pub(super) lose_creation: Option<(&'static str, io::ErrorKind)>,
-    /// A file that is discarded is removed a moment after the call returns (see `RemoteFs::discard_file`).
-    pub(super) slow_discard: bool,
-    /// Every look at one path (`lstat`) from the n-th on fails (the first is number 1).
-    pub(super) fail_lstats_from: Option<usize>,
-}
+pub(super) const MOVE_STOPPED: &str =
+    "Stopped: the folder on the server changed during the move; nothing more was removed from the server";
 
 #[derive(Default)]
 struct Shared {
@@ -137,6 +45,9 @@ struct Shared {
     handles: AtomicUsize,
     writers: AtomicUsize,
     renames: AtomicUsize,
+    removes: AtomicUsize,
+    rmdirs: AtomicUsize,
+    mkdirs: AtomicUsize,
     syncs: AtomicUsize,
     lstats: AtomicUsize,
     biggest_read: AtomicUsize,
@@ -210,6 +121,21 @@ impl Fake {
         self.shared.renames.load(Ordering::SeqCst)
     }
 
+    /// Files the server was asked to remove (a removal that is refused counts).
+    pub(super) fn removes(&self) -> usize {
+        self.shared.removes.load(Ordering::SeqCst)
+    }
+
+    /// Folders the server was asked to remove (a removal that is refused counts).
+    pub(super) fn rmdirs(&self) -> usize {
+        self.shared.rmdirs.load(Ordering::SeqCst)
+    }
+
+    /// Folders the server was asked to make (a call that is refused counts).
+    pub(super) fn mkdirs(&self) -> usize {
+        self.shared.mkdirs.load(Ordering::SeqCst)
+    }
+
     /// Files the server flushed to its disk.
     pub(super) fn syncs(&self) -> usize {
         self.shared.syncs.load(Ordering::SeqCst)
@@ -225,10 +151,36 @@ impl Fake {
         self.shared.biggest_read.load(Ordering::SeqCst)
     }
 
-    fn refuse_removal(&self) -> io::Result<()> {
-        let switches = self.shared.switches();
+    /// Counts a removal asked of the server (of a `folder` or of a file), runs the hook that waits for it, and fails it when
+    /// a test asks for that.
+    fn begin_removal(&self, folder: bool) -> io::Result<()> {
+        let counter = if folder {
+            &self.shared.rmdirs
+        } else {
+            &self.shared.removes
+        };
+        counter.fetch_add(1, Ordering::SeqCst);
+        let number = self.removals();
 
-        if switches.fail_remove {
+        let before = {
+            let mut switches = self.shared.switches();
+
+            match &switches.at_remove {
+                Some((wanted, _)) if *wanted == number => switches.at_remove.take(),
+                _ => None,
+            }
+        };
+
+        if let Some((_, hook)) = before {
+            hook();
+        }
+
+        let switches = &mut *self.shared.switches();
+
+        if let Some(kind) = switches.remove_errors.pop_front().flatten() {
+            return Err(kind.into());
+        }
+        if switches.fail_remove || (folder && switches.fail_remove_dir) {
             return Err(io::Error::other("the server refused to remove it"));
         }
         if switches.remove_finds_nothing {
@@ -236,6 +188,11 @@ impl Fake {
         }
 
         Ok(())
+    }
+
+    /// Removals asked so far, of files and of folders.
+    fn removals(&self) -> usize {
+        self.removes() + self.rmdirs()
     }
 
     /// What the server says of `path` itself, not counted as a call.
@@ -378,6 +335,15 @@ pub(super) fn upload(kind: OpKind, server: &Arc<Fake>, dir: &str, from: &Path, n
     )
 }
 
+/// A deletion of `names` of the server folder `dir`.
+pub(super) fn remove(server: &Arc<Fake>, dir: &str, names: &[&str]) -> Request {
+    Request::remote_delete(
+        Arc::<Fake>::clone(server),
+        RemotePath::new(dir).expect("path"),
+        names.iter().map(|name| (*name).to_owned()).collect(),
+    )
+}
+
 /// Uploads `names` of the folder `from` to the root of the server and waits for the end of the job.
 pub(super) fn send(rig: &mut Rig, kind: OpKind, server: &Arc<Fake>, from: &Path, names: &[&str]) -> Ended {
     rig.run(upload(kind, server, "/", from, names))
@@ -404,6 +370,12 @@ pub(super) fn failure(ended: &Ended) -> String {
         Outcome::Failed { error } => error.message.clone(),
         other => panic!("the job did not fail: {other:?}"),
     }
+}
+
+/// Asserts that the job `ended` failed as a whole with `text`, and that the items it reported say `items`, in order.
+pub(super) fn assert_stopped(ended: &Ended, text: &str, items: &[&str]) {
+    assert_eq!(failure(ended), text);
+    assert_eq!(said(ended), items);
 }
 
 /// Runs `request`, which asks one question, and answers it with `answer`. Returns the question and how the job ended.

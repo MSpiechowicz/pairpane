@@ -4,7 +4,7 @@
   import type { Transport } from '$lib/ipc/transport';
   import Modal from '$lib/shell/Modal.svelte';
 
-  import { type Notice, perform, specOf } from './dialogs';
+  import { type Notice, perform, specOf, watched } from './dialogs';
   import DialogFooter from './DialogFooter.svelte';
   import { Submission } from './submission.svelte';
   import type { OpRequest } from './targets';
@@ -15,6 +15,7 @@
     ipc,
     onClose,
     onDone,
+    onFailed,
     onNotice,
   }: {
     request: OpRequest;
@@ -22,6 +23,11 @@
     onClose: () => void;
     /** The job started, the item was renamed or made, or the link was made (its name is `name`). */
     onDone: (name: string) => void;
+    /**
+     * The backend refused or failed the request (the dialog shows why and stays): what it asked may have been done in part.
+     * Not called for a refusal of the page's own, before anything was asked.
+     */
+    onFailed?: () => void;
     /** Called before `onDone` when there is something to tell: a new file that was not opened. */
     onNotice?: (notice: Notice) => void;
   } = $props();
@@ -55,7 +61,22 @@
     }
 
     await submission.run(async () => {
-      const done = await perform(ipc, request, value, verify);
+      let asked = false;
+      let done;
+      try {
+        done = await perform(
+          watched(ipc, () => (asked = true)),
+          request,
+          value,
+          verify,
+        );
+      } catch (error) {
+        if (asked) {
+          onFailed?.();
+        }
+        throw error;
+      }
+
       if (done.notice) {
         onNotice?.(done.notice);
       }

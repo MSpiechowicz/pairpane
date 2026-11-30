@@ -2,16 +2,18 @@
 //!
 //! A folder is looked at before it is listed (a folder swapped for a link since it was listed is never read), and what
 //! the walk holds is bounded: the entries of the folders it is inside of, and in all those it lists. A move checks where
-//! a folder is before it removes anything from it (see [`Home`]).
+//! a folder is before it removes anything from it (see [`Home`]). A deletion walks the same way, and looks at a folder by
+//! the same rule ([`entries_at`]), with a budget of its own words ([`Budget::deleting`]).
 
 use std::io;
+use std::sync::atomic::AtomicBool;
 
-use crate::vfs::{RemoteEntry, RemoteKind, RemotePath};
+use crate::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemotePath};
 
-use super::super::report::refusal;
+use super::super::report::{Why, is_marked, marked, refusal};
 use super::super::transfer::{MAX_DEPTH, Run, Stop};
 use super::down::Down;
-use super::usable_here;
+use super::words::DOWNLOAD_STOPPED;
 
 /// Entries of the folders a walk is inside of (listed, and not walked through yet).
 const HELD_ENTRIES: usize = 2_000_000;
@@ -22,12 +24,9 @@ const HELD_NAME_BYTES: usize = 256 * 1024 * 1024;
 /// Entries listed in one walk over the whole job (the scan, and then the copy).
 const WALKED_ENTRIES: usize = 20_000_000;
 
-/// The error of a walk that would hold more than it may; it fails the job, not an item.
-fn too_large() -> io::Error {
-    refusal(
-        io::ErrorKind::OutOfMemory,
-        "the folder on the server is too large to copy at once",
-    )
+/// The error of a walk that would hold more than it may; it fails the job, not an item. `message` says what the job does.
+fn too_large(message: &'static str) -> io::Error {
+    refusal(io::ErrorKind::OutOfMemory, message)
 }
 
 /// The error of a folder that is not the one that was walked to.
@@ -35,18 +34,36 @@ pub(super) fn changed() -> io::Error {
     refusal(io::ErrorKind::Other, "it changed while it was being copied")
 }
 
+/// [`changed`], marked as a swap of a folder (see [`Why::Moved`]): a move ends the job on it.
+fn swapped() -> io::Error {
+    marked(io::ErrorKind::Other, Why::Moved, "it changed while it was being copied")
+}
+
 /// What a walk may hold, and what it holds.
 pub(super) struct Budget {
     most: (usize, usize, usize),
+    /// What the error says when a limit is passed.
+    too_large: &'static str,
     entries: usize,
     bytes: usize,
     walked: usize,
 }
 
 impl Budget {
+    /// The budget of a walk that copies, within `limits` (those of the engine when `None`).
     pub(super) fn new(limits: Option<(usize, usize, usize)>) -> Self {
+        Self::with(limits, "the folder on the server is too large to copy at once")
+    }
+
+    /// The budget of a walk that deletes, within `limits` (those of the engine when `None`).
+    pub(super) fn deleting(limits: Option<(usize, usize, usize)>) -> Self {
+        Self::with(limits, "the folder on the server is too large to delete at once")
+    }
+
+    fn with(limits: Option<(usize, usize, usize)>, too_large: &'static str) -> Self {
         Self {
             most: limits.unwrap_or((HELD_ENTRIES, HELD_NAME_BYTES, WALKED_ENTRIES)),
+            too_large,
             entries: 0,
             bytes: 0,
             walked: 0,
@@ -59,7 +76,7 @@ impl Budget {
     }
 
     /// Counts the raw listing `all`, and fails when holding it would pass a limit.
-    fn admit(&mut self, all: &[RemoteEntry]) -> io::Result<()> {
+    pub(super) fn admit(&mut self, all: &[RemoteEntry]) -> io::Result<()> {
         let (held, bytes, walked) = self.most;
         let names = all.iter().map(|entry| entry.name.len()).sum::<usize>();
 
@@ -67,7 +84,7 @@ impl Budget {
             || self.bytes.saturating_add(names) > bytes
             || self.walked.saturating_add(all.len()) > walked
         {
-            return Err(too_large());
+            return Err(too_large(self.too_large));
         }
 
         self.walked += all.len();
@@ -75,7 +92,8 @@ impl Budget {
         Ok(())
     }
 
-    fn hold(&mut self, listed: &Listed) {
+    /// The walk holds `listed` until [`Budget::release`].
+    pub(super) fn hold(&mut self, listed: &Listed) {
         self.entries += listed.entries.len();
         self.bytes += listed.bytes;
     }
@@ -94,21 +112,35 @@ pub(super) struct Listed {
     /// The folder holds the file laid in the target folder, of any kind (see `Alias`).
     pub(super) has_probe: bool,
     /// Bytes of the names of `entries`.
-    bytes: usize,
+    pub(super) bytes: usize,
+}
+
+/// The entries of the folder `dir` of the server `fs`, once it is seen to be a folder (and not a link, which a listing would
+/// follow), listed as the server says (`.` and `..` included, if it lists them).
+///
+/// # Errors
+///
+/// [`io::ErrorKind::NotFound`] when nothing is at `dir`; [`io::ErrorKind::NotADirectory`] when something that is not a
+/// folder is (a link included), with a fixed text; the server's own error otherwise.
+pub(super) fn entries_at(fs: &dyn RemoteFs, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
+    match fs.lstat(dir)? {
+        Some(meta) if meta.kind == RemoteKind::Dir => fs.read_dir(dir, cancel),
+        Some(_) => Err(refusal(io::ErrorKind::NotADirectory, "it is not a folder")),
+        None => Err(io::ErrorKind::NotFound.into()),
+    }
 }
 
 impl Down<'_> {
-    /// The entries of the folder `dir`, once it is seen to be a folder (and not a link, which a listing would follow).
-    pub(super) fn entries_of(
-        &self,
-        dir: &RemotePath,
-        cancel: &std::sync::atomic::AtomicBool,
-    ) -> io::Result<Vec<RemoteEntry>> {
-        match self.fs.lstat(dir)? {
-            Some(meta) if meta.kind == RemoteKind::Dir => self.fs.read_dir(dir, cancel),
-            Some(_) => Err(changed()),
-            None => Err(io::ErrorKind::NotFound.into()),
-        }
+    /// [`entries_at`] for the download: what is not a folder is a folder that changed while it was being copied (a swap, which
+    /// a move ends the job on).
+    pub(super) fn entries_of(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
+        entries_at(self.fs, dir, cancel).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotADirectory {
+                swapped()
+            } else {
+                error
+            }
+        })
     }
 }
 
@@ -137,7 +169,7 @@ impl Run<'_> {
             }
 
             let copyable = matches!(entry.meta.kind, RemoteKind::Dir | RemoteKind::File);
-            if copyable && usable_here(&entry.name) {
+            if copyable && self.usable_for_job(&entry.name) {
                 listed.bytes += entry.name.len();
                 listed.entries.push(entry);
             } else {
@@ -150,13 +182,14 @@ impl Run<'_> {
         Ok(listed)
     }
 
-    /// Counts what is to be copied below `item`, which is in `dir`, and refuses the job when the target is among it. A
-    /// folder that cannot be listed is left to the copy, which reports it.
+    /// Counts what is to be copied below `item`, which is in `dir` and is `rel` for the report, and refuses the job when the
+    /// target is among it. A folder that cannot be listed is left to the copy, which reports it; but a move that finds the
+    /// folder swapped ends the job at once (see [`Run::stopped_by_swap`]).
     pub(super) fn scan_remote(
         &mut self,
         down: &mut Down<'_>,
         dir: &RemotePath,
-        item: &RemoteEntry,
+        (item, rel): (&RemoteEntry, &str),
         depth: usize,
     ) -> Result<(), Stop> {
         if item.meta.kind == RemoteKind::File {
@@ -171,11 +204,14 @@ impl Run<'_> {
         let path = dir.join(&item.name)?;
         let listed = match self.list(down, &path) {
             Ok(listed) => listed,
+            Err(Stop::Failed(error)) if self.moving() && is_marked(&error, Why::Moved) => {
+                return Err(self.stopped_by_swap(rel, &error, DOWNLOAD_STOPPED));
+            }
             Err(Stop::Failed(error)) if error.kind() != io::ErrorKind::OutOfMemory => return Ok(()),
             Err(stop) => return Err(stop),
         };
 
-        let scanned = self.scan_children(down, &path, &listed, depth);
+        let scanned = self.scan_children(down, (&path, rel), &listed, depth);
         down.budget.release(&listed);
 
         scanned
@@ -184,7 +220,7 @@ impl Run<'_> {
     fn scan_children(
         &mut self,
         down: &mut Down<'_>,
-        path: &RemotePath,
+        (path, rel): (&RemotePath, &str),
         listed: &Listed,
         depth: usize,
     ) -> Result<(), Stop> {
@@ -192,7 +228,9 @@ impl Run<'_> {
 
         for child in &listed.entries {
             self.checkpoint()?;
-            self.scan_remote(down, path, child, depth + 1)?;
+            let child_rel = format!("{rel}/{}", child.name);
+
+            self.scan_remote(down, path, (child, &child_rel), depth + 1)?;
         }
 
         Ok(())

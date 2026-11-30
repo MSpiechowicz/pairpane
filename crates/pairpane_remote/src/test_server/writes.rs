@@ -1,6 +1,7 @@
 //! The writing half of the SFTP service of the test server, with the behaviour of OpenSSH's `sftp-server`: OPEN with
 //! EXCL makes the file only where nothing is (a link that points nowhere counts), MKDIR fails where something is, RENAME
-//! never replaces a file (it links it to the new name and removes the old one), and what a server cannot do (the answer
+//! never replaces anything (a file is linked to the new name and the old one removed; a folder or a link is moved only
+//! where nothing is, a link that points nowhere included), and what a server cannot do (the answer
 //! to a creation or a rename that does not work is the general failure) is the general failure.
 
 use std::fs::{self, File, FileTimes};
@@ -230,22 +231,21 @@ impl Files {
         Ok(done(id))
     }
 
-    /// RENAME: a file is linked to its new name and then unlinked, so that a name that is taken stays what it is; a folder is
-    /// moved if the new name is free. With `replacing_rename`, what is at the new name is replaced.
+    /// RENAME, as OpenSSH's `sftp-server` does it: a regular file is linked to its new name and then unlinked, so that a
+    /// name that is taken stays what it is; anything else (a folder, a link) is looked at by `lstat` at the new name first
+    /// and moved only where nothing is (a link that points nowhere counts), because a `link` call would follow a link on
+    /// some systems. With `replacing_rename`, what is at the new name is replaced.
     pub(super) fn rename(&self, id: u32, from: &str, to: &str) -> Result<Status, StatusCode> {
-        self.counts.renames.fetch_add(1, Ordering::Relaxed);
-
         let (from, to) = (self.on_disk(from), self.on_disk(to));
-        let is_dir = fs::symlink_metadata(&from).is_ok_and(|metadata| metadata.is_dir());
         let moved = if self.settings.replacing_rename {
             fs::rename(&from, &to)
-        } else if is_dir {
-            match fs::symlink_metadata(&to) {
-                Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
-                Err(_) => fs::rename(&from, &to),
-            }
         } else {
-            fs::hard_link(&from, &to).and_then(|()| fs::remove_file(&from))
+            match fs::symlink_metadata(&from) {
+                Err(error) => Err(error),
+                Ok(metadata) if metadata.is_file() => fs::hard_link(&from, &to).and_then(|()| fs::remove_file(&from)),
+                Ok(_) if fs::symlink_metadata(&to).is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
+                Ok(_) => fs::rename(&from, &to),
+            }
         };
 
         moved.map_err(|error| refused(&error))?;

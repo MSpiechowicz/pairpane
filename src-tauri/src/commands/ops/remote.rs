@@ -8,13 +8,11 @@
 //! rest, on its own worker.
 
 use std::path::Path;
-use std::sync::Arc;
 
 use pairpane_core::model::{IpcErrorCode, JobId, OpKind, SiteId, TransferPlace};
 use pairpane_core::ops::{Request, check_server_name};
-use pairpane_core::vfs::{RemoteFs, RemotePath, is_remote_name};
+use pairpane_core::vfs::{RemotePath, is_remote_name};
 use tauri::State;
-use tauri::async_runtime::spawn_blocking;
 
 use super::{Ops, check_name, failed, unique_names, unnamed};
 use crate::commands::panes::resolve;
@@ -60,7 +58,7 @@ impl Ops {
                 let dir = server_folder(&dir)?;
                 let to = resolve(Some(to), None)?;
                 let names = unique_names(names, |name| if is_remote_name(name) { Ok(()) } else { Err(unnamed()) })?;
-                let fs = fs_of(remotes, site).await?;
+                let fs = remotes.fs_of(site).await?;
 
                 Request::download(kind, fs, dir, names, to, verify)
             }
@@ -68,7 +66,7 @@ impl Ops {
                 let dir = server_folder(&dir)?;
                 let from = resolve(Some(from), None)?;
                 let names = unique_names(names, |name| check_upload_name(&from, name))?;
-                let fs = fs_of(remotes, site).await?;
+                let fs = remotes.fs_of(site).await?;
 
                 Request::upload(kind, from, names, fs, dir, verify)
             }
@@ -105,7 +103,7 @@ fn direction(from: TransferPlace, to: TransferPlace) -> CommandResult<Way> {
 /// `name` as the name of an item of the local folder `folder` that is uploaded: a plain local name (see `check_name`) that a
 /// server may be sent as one name, by the rule that the job applies to every name it sends (`check_server_name`): no
 /// backslash (a server on Windows reads it as a separator, and `a\..\..\x` would lead out of the folder it is put in), not
-/// only dots and spaces, no drive (`D:`) and no `::$` or ending `:$DATA` (a stream of another item). A `:` elsewhere is
+/// only dots and spaces and no trailing dot or space (a server on Windows drops them), no drive (`D:`) and no `::$` or ending `:$DATA` (a stream of another item). A `:` elsewhere is
 /// accepted.
 fn check_upload_name(folder: &Path, name: &str) -> CommandResult<()> {
     check_server_name(name).map_err(|error| CommandError::new(IpcErrorCode::InvalidInput, error.to_string()))?;
@@ -114,21 +112,11 @@ fn check_upload_name(folder: &Path, name: &str) -> CommandResult<()> {
 }
 
 /// The folder of a server named by `dir`, which must be an absolute path.
-fn server_folder(dir: &str) -> CommandResult<RemotePath> {
+pub(super) fn server_folder(dir: &str) -> CommandResult<RemotePath> {
     RemotePath::new(dir).map_err(|_| {
         CommandError::new(
             IpcErrorCode::InvalidInput,
             "a folder of a server must be an absolute path",
         )
     })
-}
-
-/// The file system of `site`, looked up on a blocking thread. Its error is the pool's fixed text.
-async fn fs_of(remotes: &Remotes, site: SiteId) -> CommandResult<Arc<dyn RemoteFs>> {
-    let pool = remotes.pool()?;
-    let found = spawn_blocking(move || pool.fs(site))
-        .await
-        .map_err(|_| CommandError::new(IpcErrorCode::Internal, "the server could not be looked up"))?;
-
-    found.map_err(|error| CommandError::new(IpcErrorCode::Io, format!("Cannot reach this server: {error}")))
 }

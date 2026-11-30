@@ -12,7 +12,9 @@ use pretty_assertions::assert_eq;
 use crate::model::{OpKind, Outcome};
 
 use super::super::testing::{Rig, long_ago, read, set_times, temp, tree};
-use super::testing::{FOLDER_CHANGED, Fake, NOT_LISTED, REMOVED_ELSEWHERE, download, failure, fetch, said};
+use super::testing::{
+    FOLDER_CHANGED, Fake, MOVE_STOPPED, REMOVED_ELSEWHERE, assert_stopped, download, failure, fetch, said,
+};
 
 /// A server with the file `s.txt` in `sub`, and a file of the same name, size and time in `victim`.
 pub(super) fn with_victim() -> Arc<Fake> {
@@ -50,7 +52,7 @@ fn a_server_that_follows_no_link_to_say_where_a_folder_is_does_not_hide_a_swap_o
 
     let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["sub"], local.path());
 
-    assert_eq!(said(&ended), [FOLDER_CHANGED, NOT_LISTED]);
+    assert_stopped(&ended, MOVE_STOPPED, &[FOLDER_CHANGED]);
     assert_eq!(read(&server.at("victim/s.txt")), b"V", "what the link leads to stays");
     assert_eq!(read(&server.at("sub.real/s.txt")), b"s", "so does the original");
     assert_eq!(tree(local.path()), ["sub/", "sub/s.txt"], "the copy is whole");
@@ -119,7 +121,7 @@ fn a_folder_below_a_link_the_user_chose_is_not_moved_from_once_it_is_a_link_itse
 
     let ended = Rig::new().run(download(OpKind::Move, &server, "/chosen", &["sub"], local.path()));
 
-    assert_eq!(said(&ended), [FOLDER_CHANGED, NOT_LISTED]);
+    assert_stopped(&ended, MOVE_STOPPED, &[FOLDER_CHANGED]);
     assert_eq!(read(&server.at("victim/s.txt")), b"V");
 }
 
@@ -133,7 +135,7 @@ fn a_removal_that_went_to_another_folder_is_reported() {
 
     let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["sub"], local.path());
 
-    assert_eq!(said(&ended), [REMOVED_ELSEWHERE, NOT_LISTED]);
+    assert_stopped(&ended, MOVE_STOPPED, &[REMOVED_ELSEWHERE]);
 }
 
 /// A server with `s.txt` in `real/` and `vroot/`, shaped alike (the file has one byte, `r` or `v`), so that what a swap

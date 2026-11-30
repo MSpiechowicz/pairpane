@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 
 use crate::model::{Answer, OpKind, Outcome};
 
-use super::super::testing::{Rig, has_no_partial_files, pattern, read, temp, tree};
+use super::super::testing::{Ended, Rig, has_no_partial_files, pattern, read, temp, tree};
 use super::testing::{Fake, Grow, answered, claim_meanwhile, download, fetch, said};
 
 const KEPT: &str = "Kept the original: it changed while it was being moved";
@@ -174,4 +174,71 @@ fn a_copy_that_lost_its_name_to_another_file_keeps_the_original() {
     assert_eq!(ended.skipped, 1);
     assert_eq!(tree(&server.at("")), ["a.txt"]);
     assert_eq!(read(&local.path().join("a.txt")), b"made meanwhile");
+}
+
+/// Asserts that the job `ended` is done, with one item skipped and no item failed.
+#[cfg(unix)]
+fn assert_one_skipped(ended: &Ended) {
+    assert_eq!(ended.outcome, Outcome::Done);
+    assert_eq!((ended.skipped, ended.errors.len()), (1, 0), "{:?}", ended.errors);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_leaves_a_name_that_a_server_on_windows_reads_as_another_item_where_it_is() {
+    let server = Fake::new();
+    server.put("d/x", b"plain");
+    server.put("d/x.", b"dotted");
+    let local = temp();
+
+    let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["d"], local.path());
+
+    assert_one_skipped(&ended);
+    assert_eq!(
+        tree(local.path()),
+        ["d/", "d/x"],
+        "the other name was moved as it always is"
+    );
+    assert_eq!(
+        tree(&server.at("")),
+        ["d/", "d/x."],
+        "the name is kept, and so is its folder"
+    );
+    assert_eq!(server.removes(), 1, "only the plain name was asked to be removed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_does_not_take_a_chosen_name_that_a_server_on_windows_reads_as_another_item() {
+    let server = Fake::new();
+    server.put("x", b"plain");
+    server.put("x.", b"dotted");
+    let local = temp();
+
+    let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["x."], local.path());
+
+    assert_eq!(
+        said(&ended),
+        ["This name cannot be moved safely: a server on Windows reads it as another item"]
+    );
+    assert_eq!(ended.skipped, 0);
+    assert_eq!(tree(local.path()), Vec::<String>::new());
+    assert_eq!(tree(&server.at("")), ["x", "x."]);
+    assert_eq!((server.removes(), server.rmdirs()), (0, 0));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_keeps_copying_a_name_that_a_server_on_windows_reads_as_another_item() {
+    let server = Fake::new();
+    server.put("d/x", b"plain");
+    server.put("d/x.", b"dotted");
+    server.put("x.", b"dotted");
+    let local = temp();
+
+    let ended = fetch(&mut Rig::new(), OpKind::Copy, &server, &["d", "x."], local.path());
+
+    assert_eq!((ended.skipped, ended.errors.len()), (0, 0), "{:?}", ended.errors);
+    assert_eq!(tree(local.path()), ["d/", "d/x", "d/x.", "x."]);
+    assert_eq!(server.removes(), 0);
 }

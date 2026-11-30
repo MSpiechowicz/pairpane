@@ -5,10 +5,10 @@ import { IpcFailure } from '$lib/ipc/transport';
 
 import DeleteDialog from './DeleteDialog.svelte';
 
-function open(permanent: boolean, names = ['a.pdf'], onConfirm: () => Promise<void> = async () => {}) {
+function open(permanent: boolean, names = ['a.pdf'], onConfirm: () => Promise<void> = async () => {}, server = false) {
   const onClose = vi.fn();
   const confirm = vi.fn(onConfirm);
-  render(DeleteDialog, { permanent, names, onConfirm: confirm, onClose });
+  render(DeleteDialog, { permanent, names, server, onConfirm: confirm, onClose });
   return { onClose, confirm };
 }
 
@@ -90,5 +90,24 @@ describe('DeleteDialog for good', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(confirm).toHaveBeenCalledOnce();
+  });
+});
+
+describe('DeleteDialog on a server', () => {
+  it('says that there is no Trash there, and what is deleted cannot be got back, with the focus on Cancel', () => {
+    open(true, ['a.pdf'], async () => {}, true);
+
+    expect(screen.getByRole('dialog', { name: 'Delete “a.pdf” permanently?' })).toBeInTheDocument();
+    expect(screen.getByText('Files on a server cannot be moved to the Trash. This cannot be undone.')).toBeInTheDocument();
+    expect(screen.queryByText('This cannot be undone.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  });
+
+  it('confirming does it once', async () => {
+    const { confirm } = open(true, ['a', 'b'], async () => {}, true);
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 });

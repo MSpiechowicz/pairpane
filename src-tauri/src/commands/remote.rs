@@ -16,13 +16,14 @@ use std::sync::Arc;
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId, SshHost};
+use pairpane_core::vfs::RemoteFs;
 use pairpane_remote::{HostKeyPrompt, Pool, PoolConfig, Secret, UnknownHost};
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, State};
 
 use super::edit::ask_user;
 use super::items::blocking;
-use super::limit::ThreadCap;
+use super::limit::{Permit, ThreadCap};
 use crate::error::{CommandError, CommandResult};
 
 #[cfg(test)]
@@ -34,6 +35,10 @@ mod tests;
 /// connect is refused as busy, so the page cannot fill the blocking pool with them.
 const CONNECTS: usize = 4;
 
+/// Renames and new folders on servers that may be outstanding at once: a server that does not answer keeps its thread, so
+/// a few more are refused as busy and never take more of the thread pool (see `limit.rs`).
+const CHANGES: usize = 2;
+
 /// The longest host, key kind and fingerprint the question shows. A host is what the user typed; the others are the
 /// server's, and a fingerprint is far shorter than this.
 const MAX_HOST_SHOWN: usize = 255;
@@ -44,6 +49,8 @@ pub struct Remotes {
     /// `None` when the pool could not be made.
     pool: Option<Arc<Pool>>,
     connects: ThreadCap,
+    /// The renames and new folders (`ops/remote_change.rs`), which run on blocking threads of their own.
+    changes: ThreadCap,
 }
 
 impl Remotes {
@@ -57,6 +64,7 @@ impl Remotes {
                 Self {
                     pool: None,
                     connects: ThreadCap::default(),
+                    changes: ThreadCap::default(),
                 }
             }
         }
@@ -66,6 +74,7 @@ impl Remotes {
         Self {
             pool: Some(Arc::new(pool)),
             connects: ThreadCap::default(),
+            changes: ThreadCap::default(),
         }
     }
 
@@ -83,6 +92,25 @@ impl Remotes {
                 "remote sites are not available in this session",
             )
         })
+    }
+
+    /// A place for a rename or a new folder on a server, which is given back when the permit is dropped; busy when
+    /// [`CHANGES`] are outstanding.
+    pub(super) fn begin_change(&self) -> CommandResult<Permit> {
+        self.changes
+            .acquire(CHANGES)
+            .ok_or_else(|| CommandError::new(IpcErrorCode::Busy, "a server is not responding; try again shortly"))
+    }
+
+    /// The file system of `site`, looked up on a blocking thread (it takes the pool's lock). A site that is not connected
+    /// is a fixed error, with the pool's text and no host in it.
+    pub(super) async fn fs_of(&self, site: SiteId) -> CommandResult<Arc<dyn RemoteFs>> {
+        let pool = self.pool()?;
+        let found = spawn_blocking(move || pool.fs(site))
+            .await
+            .map_err(|_| CommandError::new(IpcErrorCode::Internal, "the server could not be looked up"))?;
+
+        found.map_err(|error| CommandError::new(IpcErrorCode::Io, format!("Cannot reach this server: {error}")))
     }
 
     /// Connects to `target`, asking `prompt` about a new host key. `secret` is the answer to an earlier `secretNeeded`

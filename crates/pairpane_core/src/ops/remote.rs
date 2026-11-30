@@ -14,15 +14,24 @@
 //! (see `walk`).
 //! Two items of the server that come to one name here are never written one over the other (see `own`).
 //!
+//! A deletion (see `remove`) removes the items of a folder of the server for good, each only through the checks of a move
+//! (the folder is seen to be where the walk went right before and right after each removal), the folders after what is in
+//! them, and nothing a link leads to. Renaming an item and making folders are not jobs (see `change`).
+//!
 //! Nothing on a server is followed: a symbolic link, a device or any other item that is not a file or a folder is skipped
 //! and counted. What a server calls its items is not trusted: a name this computer cannot use is skipped and counted
-//! too. The connection is not trusted either: a call that cannot reach the server fails its item, and a server that
+//! too, and so is, in a move, one that a server on Windows reads as another item (`x.` is `x`): removing it would remove
+//! the other. The connection is not trusted either: a call that cannot reach the server fails its item, and a server that
 //! fails three in a row, or is gone, fails the job.
 
+mod change;
 mod down;
 mod down_file;
 mod home;
 mod own;
+mod remove;
+mod remove_walk;
+mod steps;
 mod strikes;
 #[cfg(test)]
 mod testing;
@@ -33,9 +42,16 @@ mod up_own;
 mod up_place;
 mod up_send;
 mod walk;
+mod words;
 
-pub use up_local::check_server_name;
+pub use change::{make_server_folders, rename_on_server};
+pub use steps::server_folder_steps;
+pub use up_local::{check_server_name, check_server_target};
 
+#[cfg(all(test, unix))]
+mod change_swap_tests;
+#[cfg(test)]
+mod change_tests;
 #[cfg(test)]
 mod down_chain_tests;
 #[cfg(all(test, unix))]
@@ -47,9 +63,25 @@ mod down_safety_tests;
 #[cfg(test)]
 mod down_stop_tests;
 #[cfg(all(test, unix))]
+mod down_swap_stop_tests;
+#[cfg(all(test, unix))]
 mod down_swap_tests;
 #[cfg(test)]
 mod down_tests;
+#[cfg(test)]
+mod fake_tests;
+#[cfg(all(test, unix))]
+mod remove_link_tests;
+#[cfg(test)]
+mod remove_name_tests;
+#[cfg(all(test, unix))]
+mod remove_safety_tests;
+#[cfg(test)]
+mod remove_stop_tests;
+#[cfg(test)]
+mod remove_tests;
+#[cfg(test)]
+mod steps_tests;
 #[cfg(test)]
 mod up_conflict_tests;
 #[cfg(test)]
@@ -58,6 +90,8 @@ mod up_move_tests;
 mod up_safety_tests;
 #[cfg(test)]
 mod up_stop_tests;
+#[cfg(all(test, unix))]
+mod up_swap_stop_tests;
 #[cfg(all(test, unix))]
 mod up_swap_tests;
 #[cfg(test)]
@@ -80,6 +114,7 @@ impl Run<'_> {
         match job.direction {
             Direction::Download => self.download(job),
             Direction::Upload => self.upload(job),
+            Direction::Remove => self.remove_remote(job),
         }
     }
 
@@ -90,6 +125,13 @@ impl Run<'_> {
         } else {
             to.join(name)
         }
+    }
+
+    /// Whether an item of the server named `name` is taken by a download: it can be had here, and a move, which removes it
+    /// from the server, also holds to the names a server on Windows does not read as another item (`x.` is `x`, see
+    /// `check_server_target`). A copy removes nothing, so it keeps copying such a name.
+    fn usable_for_job(&self, name: &str) -> bool {
+        usable_here(name) && (!self.moving() || check_server_target(name).is_ok())
     }
 
     /// `error` from a call that waits on the server, as the step stops: a cancel, if that is why it was interrupted.

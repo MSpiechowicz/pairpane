@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use pretty_assertions::assert_eq;
 
 use crate::model::{ControlAction, OpKind, Outcome, SiteId};
-use crate::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath, RemoteReader};
+use crate::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath, RemoteReader, RemoteWriter};
 
 use super::super::Request;
 use super::super::testing::{Ended, Rig, long_ago, read, set_times, temp, tree};
@@ -122,10 +122,17 @@ fn a_cancel_right_after_a_removal_that_went_to_another_folder_still_reports_it()
 /// What a server answers to a batch of looks.
 type Looks = Box<dyn Fn(&Fake, &[RemotePath], &AtomicBool) -> Vec<io::Result<Option<RemoteMeta>>> + Send + Sync>;
 
+/// What runs with the path of a look at one item.
+pub(super) type Watch = Arc<dyn Fn(&RemotePath) + Send + Sync>;
+
 /// A server whose batches of looks are answered by `looks`; all else is the answer of `inner`.
-struct Meddled {
+pub(super) struct Meddled {
     inner: Arc<Fake>,
     looks: Looks,
+    /// Run right before the server is asked to remove a file.
+    before_removal: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Run with the path of each look at one item by its own name (not a batch), right before the server answers it.
+    before_lstat: Option<Watch>,
 }
 
 impl Meddled {
@@ -146,13 +153,34 @@ impl Meddled {
         })
     }
 
-    fn new(
+    pub(super) fn new(
         inner: &Arc<Fake>,
         looks: impl Fn(&Fake, &[RemotePath], &AtomicBool) -> Vec<io::Result<Option<RemoteMeta>>> + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Self::acting(inner, looks, None)
+    }
+
+    /// [`Meddled::new`] that also runs `before_removal` right before each removal of a file.
+    pub(super) fn acting(
+        inner: &Arc<Fake>,
+        looks: impl Fn(&Fake, &[RemotePath], &AtomicBool) -> Vec<io::Result<Option<RemoteMeta>>> + Send + Sync + 'static,
+        before_removal: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             inner: Arc::clone(inner),
             looks: Box::new(looks),
+            before_removal,
+            before_lstat: None,
+        })
+    }
+
+    /// A server that is `inner` in all but this: `before` runs with the path of each look at one item by its own name.
+    pub(super) fn watching(inner: &Arc<Fake>, before: Watch) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::clone(inner),
+            looks: Box::new(|fake, paths, cancel| fake.lstat_many(paths, cancel)),
+            before_removal: None,
+            before_lstat: Some(before),
         })
     }
 }
@@ -179,6 +207,10 @@ impl RemoteFs for Meddled {
     }
 
     fn lstat(&self, path: &RemotePath) -> io::Result<Option<RemoteMeta>> {
+        if let Some(before) = &self.before_lstat {
+            before(path);
+        }
+
         self.inner.lstat(path)
     }
 
@@ -195,11 +227,31 @@ impl RemoteFs for Meddled {
     }
 
     fn remove_file(&self, path: &RemotePath) -> io::Result<()> {
+        if let Some(act) = &self.before_removal {
+            act();
+        }
+
         self.inner.remove_file(path)
     }
 
     fn remove_dir(&self, path: &RemotePath) -> io::Result<()> {
         self.inner.remove_dir(path)
+    }
+
+    fn rename(&self, from: &RemotePath, to: &RemotePath) -> io::Result<()> {
+        self.inner.rename(from, to)
+    }
+
+    fn make_dir(&self, path: &RemotePath, mode: u32) -> io::Result<()> {
+        self.inner.make_dir(path, mode)
+    }
+
+    fn create_new(&self, path: &RemotePath, mode: u32) -> io::Result<Box<dyn RemoteWriter>> {
+        self.inner.create_new(path, mode)
+    }
+
+    fn set_folder_meta(&self, path: &RemotePath, mode: u32, modified_s: Option<u32>) -> io::Result<()> {
+        self.inner.set_folder_meta(path, mode, modified_s)
     }
 }
 
@@ -252,25 +304,35 @@ fn a_server_that_answers_fewer_looks_than_asked_before_a_removal_has_it_kept() {
     assert_eq!(read(&server.at("sub.real/s.txt")), b"s", "so does the original");
 }
 
-/// Moves `a.txt` from the root of `server` through `meddled`, and cancels the job right after the server removed it (when
+/// A server whose batches of looks, from the moment `removed` is raised, wait for the flag they are given (as a real one waits
+/// for its reply), up to 4 s.
+pub(super) fn stalling_after_removal(server: &Arc<Fake>, removed: &Arc<AtomicBool>) -> Arc<Meddled> {
+    let removed = Arc::clone(removed);
+
+    Meddled::new(server, move |fake, paths, cancel| {
+        let from = Instant::now();
+
+        while removed.load(Ordering::SeqCst)
+            && !cancel.load(Ordering::Acquire)
+            && from.elapsed() < Duration::from_secs(4)
+        {
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        fake.lstat_many(paths, cancel)
+    })
+}
+
+/// Runs `request`, which removes one file from `server`, and cancels the job right after the server removed it (when
 /// `removed` is raised), with the check after the removal given `grace` once cancelled. Returns how the job ended and how
 /// long it took from the cancel.
 fn cancelled_after_removal(
     server: &Arc<Fake>,
-    meddled: Arc<Meddled>,
+    request: Request,
     removed: Arc<AtomicBool>,
     grace: Duration,
 ) -> (Ended, Duration) {
-    let local = temp();
     let mut rig = Rig::hooked(|hooks| hooks.check_grace = Some(grace));
-    let request = Request::download(
-        OpKind::Move,
-        meddled,
-        RemotePath::root(),
-        vec!["a.txt".to_owned()],
-        local.path().to_owned(),
-        false,
-    );
     let (held, stopped, go) = gate();
     let hook = Arc::new(move || {
         removed.store(true, Ordering::SeqCst);
@@ -289,35 +351,33 @@ fn cancelled_after_removal(
     (ended, cancelled.elapsed())
 }
 
-#[test]
-fn a_server_that_stalls_the_check_after_a_removal_does_not_hold_a_cancelled_job_beyond_the_grace() {
-    let server = Fake::new();
-    let removed = Arc::new(AtomicBool::new(false));
-    // From the removal on, a batch of looks waits for the flag it is given (as a real one waits for its reply), up to 4 s.
-    let meddled = Meddled::new(&server, {
-        let removed = Arc::clone(&removed);
-
-        move |fake, paths, cancel| {
-            let from = Instant::now();
-
-            while removed.load(Ordering::SeqCst)
-                && !cancel.load(Ordering::Acquire)
-                && from.elapsed() < Duration::from_secs(4)
-            {
-                thread::sleep(Duration::from_millis(10));
-            }
-
-            fake.lstat_many(paths, cancel)
-        }
-    });
-
-    server.put("a.txt", b"a");
-
-    let (ended, took) = cancelled_after_removal(&server, meddled, removed, Duration::from_millis(300));
+/// Cancels `request`, a removal of `a.txt` from `server` through a server that stalls the looks after it (see
+/// [`stalling_after_removal`]), and asserts that the job is given up at the grace, reporting the removal as unchecked.
+pub(super) fn is_given_up_at_the_grace(server: &Arc<Fake>, request: Request, removed: Arc<AtomicBool>) {
+    let (ended, took) = cancelled_after_removal(server, request, removed, Duration::from_millis(300));
 
     assert_eq!(ended.outcome, Outcome::Cancelled);
     assert_eq!(said(&ended), [UNCHECKED]);
     assert!(took < Duration::from_secs(2), "the cancel took {took:?}");
+}
+
+#[test]
+fn a_server_that_stalls_the_check_after_a_removal_does_not_hold_a_cancelled_job_beyond_the_grace() {
+    let server = Fake::new();
+    let removed = Arc::new(AtomicBool::new(false));
+    let local = temp();
+    let request = Request::download(
+        OpKind::Move,
+        stalling_after_removal(&server, &removed),
+        RemotePath::root(),
+        vec!["a.txt".to_owned()],
+        local.path().to_owned(),
+        false,
+    );
+
+    server.put("a.txt", b"a");
+
+    is_given_up_at_the_grace(&server, request, removed);
 }
 
 #[test]

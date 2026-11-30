@@ -10,7 +10,10 @@ mod key_files;
 mod limits;
 mod questions;
 #[cfg(unix)]
+mod real_change;
+#[cfg(unix)]
 mod real_sftp;
+mod remote_change;
 mod secrets;
 mod ssh_batch;
 mod ssh_config;

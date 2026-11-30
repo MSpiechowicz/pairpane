@@ -29,6 +29,7 @@ const answers = {
     secret === null
       ? { kind: 'secretNeeded', reason: null, secret: 'password', wrong: false }
       : { kind: 'connected', site: 3, label: 'ann@work', home: '/home/ann' },
+  ops_remote_mkdir: () => 'a',
 };
 
 beforeEach(() => {
@@ -88,10 +89,10 @@ describe('connecting to a server', () => {
 });
 
 describe('a pane on a server', () => {
-  it('refuses the file keys with a card and no dialog', async () => {
+  it('refuses the keys that are not offered on a server with a card and no dialog', async () => {
     await connected();
 
-    await key(listbox('Left'), 'F7');
+    await key(listbox('Left'), 'F4', { shiftKey: true });
 
     expect(await screen.findByText(REMOTE_NOTICE)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -214,6 +215,83 @@ describe('a pane on a server', () => {
   });
 });
 
+describe('changing a folder on a server', () => {
+  it('F7 asks for the folder names, makes them on the server, and lists the folder again', async () => {
+    const backend = await connected();
+
+    await key(listbox('Left'), 'F7');
+    expect(screen.getByRole('dialog', { name: 'New folder' })).toBeInTheDocument();
+    const field = screen.getByRole('textbox', { name: 'Folder name' });
+    await fireEvent.input(field, { target: { value: 'a/b' } });
+    await key(field, 'Enter');
+
+    await vi.waitFor(() => expect(backend.sent('ops_remote_mkdir')).toEqual([{ site: 3, dir: '/home/ann', name: 'a/b' }]));
+    expect(backend.sent('ops_mkdir')).toEqual([]);
+    await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(2));
+    expect(screen.queryByText(REMOTE_NOTICE)).not.toBeInTheDocument();
+  });
+
+  it('F2 renames in the row on the server, and lists the folder again', async () => {
+    const backend = await connected();
+    await key(listbox('Left'), 'ArrowDown');
+
+    await key(listbox('Left'), 'F2');
+    const field = screen.getByRole('textbox', { name: 'New name' });
+    await fireEvent.input(field, { target: { value: 'todo.txt' } });
+    await key(field, 'Enter');
+
+    await vi.waitFor(() => expect(backend.sent('ops_remote_rename')).toEqual([{ site: 3, dir: '/home/ann', from: 'notes.txt', to: 'todo.txt' }]));
+    expect(backend.sent('ops_rename')).toEqual([]);
+    await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(2));
+  });
+
+  it('Shift+F6 renames in a dialog on the server', async () => {
+    const backend = await connected();
+    await key(listbox('Left'), 'ArrowDown');
+
+    await key(listbox('Left'), 'F6', { shiftKey: true });
+    const field = screen.getByRole('textbox', { name: 'New name' });
+    await fireEvent.input(field, { target: { value: 'todo.txt' } });
+    await key(field, 'Enter');
+
+    await vi.waitFor(() => expect(backend.sent('ops_remote_rename')).toHaveLength(1));
+    expect(backend.sent('ops_rename')).toEqual([]);
+  });
+
+  it.each([
+    ['F8', {}],
+    ['Delete', {}],
+    ['F8', { shiftKey: true }],
+    ['Delete', { shiftKey: true }],
+  ])('%s %o asks to delete for good, whatever the Trash setting says, and Delete queues a job', async (name, init) => {
+    preferences.set({ confirmTrash: false });
+    const backend = await connected();
+    await key(listbox('Left'), 'ArrowDown');
+
+    await key(listbox('Left'), name, init);
+
+    expect(screen.getByRole('dialog', { name: 'Delete “notes.txt” permanently?' })).toBeInTheDocument();
+    expect(screen.getByText('Files on a server cannot be moved to the Trash. This cannot be undone.')).toBeInTheDocument();
+    expect(backend.sent('ops_trash')).toEqual([]);
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await vi.waitFor(() => expect(backend.sent('ops_remote_delete')).toEqual([{ site: 3, dir: '/home/ann', names: ['notes.txt'] }]));
+    expect(backend.sent('ops_delete')).toEqual([]);
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('Cancel in the delete question deletes nothing', async () => {
+    const backend = await connected();
+    await key(listbox('Left'), 'ArrowDown');
+
+    await key(listbox('Left'), 'F8');
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(backend.sent('ops_remote_delete')).toEqual([]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
 describe('a transfer that used a server ends', () => {
   const ended = { kind: 'ended' as const, id: 1, outcome: { kind: 'done' as const }, skipped: 0, errors: [], moreErrors: 0 };
 
@@ -226,6 +304,14 @@ describe('a transfer that used a server ends', () => {
     await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(2));
     expect(backend.sent('remote_open')[1]).toMatchObject({ pane: 'left', site: 3, dir: '/home/ann', child: null });
     expect(backend.sent('pane_open')).toHaveLength(opened);
+  });
+
+  it('a delete job lists the folder again', async () => {
+    const backend = await connected();
+
+    backend.ops({ kind: 'added', job: job(1, { kind: 'delete', to: '', remote: { site: 3, dir: '/home/ann' } }) }, ended);
+
+    await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(2));
   });
 
   it('leaves a pane on another folder or another server, and a job with no server, alone', async () => {

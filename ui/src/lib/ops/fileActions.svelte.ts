@@ -8,7 +8,10 @@ import { archiveName } from '$lib/panes/archive';
 import { focusActiveList } from '$lib/panes/focus';
 import { InlineRename } from '$lib/panes/inlineRename.svelte';
 import type { PaneTabs } from '$lib/panes/tabs.svelte';
+import type { RemotePlace } from '$lib/panes/remote';
 import type { PaneView } from '$lib/panes/view.svelte';
+import { deleteOnServer } from '$lib/remote/change';
+import { reloadRemote } from '$lib/remote/transfer';
 import { SyncReports } from '$lib/compare/undo';
 import { RenameReports } from '$lib/rename/undo';
 import { type Preferences, preferences } from '$lib/shell/preferences.svelte';
@@ -37,7 +40,8 @@ export interface OpenDialog {
 
 /**
  * The confirmation to move items to the Trash or to delete them for good. `results`: the items are search results,
- * `path` is the folder searched and the names are paths below it.
+ * `path` is the folder searched and the names are paths below it. `server`: the items are in that folder on a server,
+ * which has no Trash: they are always deleted for good, by a job.
  */
 export interface Removal {
   permanent: boolean;
@@ -45,6 +49,7 @@ export interface Removal {
   names: string[];
   source: PaneView;
   results?: true;
+  server?: RemotePlace;
 }
 
 /** Added to the card about a move to the Trash that took several requests (search results in several folders). */
@@ -100,7 +105,11 @@ export class FileActions {
     this.#panes = panes;
     this.#active = active;
     this.#preferences = prefs;
-    this.rename = new InlineRename(ipc, (text) => this.say(text, true));
+    this.rename = new InlineRename(
+      ipc,
+      (text) => this.say(text, true),
+      (remote) => reloadRemote(Object.values(this.#panes), remote),
+    );
     this.tools = new ItemTools(ipc, (text, error) => this.say(text, error));
   }
 
@@ -233,6 +242,23 @@ export class FileActions {
     }
   }
 
+  /** The dialog's rename or new folder on a server failed, and may have been done all the same: the panes list the folder again. */
+  dialogFailed() {
+    if (this.dialog !== undefined) {
+      this.#listAgain(this.dialog.request);
+    }
+  }
+
+  /** Lists again, in every pane that shows it, the folder on a server that `request` renames in or makes folders in; whether it is one. */
+  #listAgain(request: OpRequest): boolean {
+    if ((request.kind !== 'rename' && request.kind !== 'mkdir') || request.site === undefined) {
+      return false;
+    }
+
+    reloadRemote(Object.values(this.#panes), { site: request.site, dir: request.path });
+    return true;
+  }
+
   /** `dialog`'s work is done (it started a job, or made or changed an item named `name`): the selection and the cursor follow. */
   #finish({ request, source, other }: OpenDialog, name: string) {
     if (request.kind === 'copy' && request.results) {
@@ -243,6 +269,9 @@ export class FileActions {
       source.deselect(request.names.length > 0 ? request.names : request.archives.map(({ archive }) => archiveName(archive)));
     } else if (request.kind === 'symlink' || request.kind === 'hardlink') {
       other.pointAt(name);
+    } else if (this.#listAgain(request)) {
+      // Every pane on that folder lists it again, this one included: the new name is pointed at once it is listed.
+      source.pointAt(name);
     } else if (request.kind !== 'combine') {
       source.pointAt(name);
     }
@@ -250,14 +279,17 @@ export class FileActions {
     this.#settle();
   }
 
-  /** The Delete key: asks first, but for a move to the Trash when the setting says not to (Undo is in the card that tells it). */
+  /**
+   * The Delete key: asks first, but for a move to the Trash when the setting says not to (Undo is in the card that
+   * tells it). On a server both keys delete for good, and that is always asked.
+   */
   #ask(permanent: boolean) {
     const removal = this.#toRemove(permanent);
     if (removal === undefined) {
       return;
     }
 
-    if (permanent || this.#preferences.value.confirmTrash) {
+    if (removal.permanent || this.#preferences.value.confirmTrash) {
       this.removal = removal;
     } else {
       void this.#trashStraight(removal);
@@ -267,7 +299,12 @@ export class FileActions {
   /** What the active pane's selection (or cursor) would remove; `undefined` when there is nothing to remove. */
   #toRemove(permanent: boolean): Removal | undefined {
     const source = this.#panes[this.#active()].view;
-    const { path, folder, results } = source.listing;
+    const { path, folder, results, remote } = source.listing;
+
+    if (remote !== undefined) {
+      const names = targets(source);
+      return names.length > 0 ? { permanent: true, path: remote.dir, names, source, server: remote } : undefined;
+    }
 
     if (results !== undefined) {
       const names = resultTargets(source);
@@ -316,7 +353,14 @@ export class FileActions {
 
   /** Removes what `removal` names (see {@link confirmRemoval}). */
   async #remove(removal: Removal) {
-    const { path, names } = removal;
+    const { path, names, server } = removal;
+
+    if (server !== undefined) {
+      await deleteOnServer(this.#ipc, server, names);
+      removal.source.deselect(names);
+      return;
+    }
+
     const groups: ResultGroup[] = removal.results ? groupResults(path, names) : [{ folder: path, dir: '', names, rels: names }];
     const within = (dir: string): Within | undefined => (removal.results ? { root: path, dir } : undefined);
     const gone: string[] = [];

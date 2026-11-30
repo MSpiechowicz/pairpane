@@ -6,7 +6,9 @@
 //! (`Probe`). Then what there is to copy is counted, and the items are walked by handle (see `tree`): a folder is made on
 //! the server (with its mode and time last) and each file handed to `up_file`. What fails is reported against its item; a
 //! server that is gone, or does not answer three items in a row, fails the job. A move removes a folder from this computer
-//! when it is empty.
+//! when it is empty. A folder of the server that is seen swapped, before a write to it or after, ends the job at once (see
+//! `Run::stopped_by_swap`): each further write would be another chance for the swap to win the race between the check and
+//! the server's call.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,14 +19,15 @@ use crate::vfs::{RemoteFs, RemoteKind, RemotePath, WriteEnd};
 use super::super::RemoteJob;
 use super::super::copy::in_context;
 use super::super::held::{Held, Node};
-use super::super::report::refusal;
+use super::super::report::{Why, is_marked, refusal};
 use super::super::transfer::{Run, Stop};
 use super::super::tree::{Spot, Visitor};
-use super::home::{Home, UPLOAD};
+use super::home::Home;
 use super::strikes::Strikes;
 use super::up_local::{holds, remove_folder, server_name};
 use super::up_own::{UpOwn, same_name};
 use super::up_send::{Discard, PRIVATE_MODE, create_unique};
+use super::words::{UPLOAD, UPLOAD_STOPPED};
 
 /// The permission bits of a folder that has none to give (this computer's own say none, on Windows).
 const DEFAULT_FOLDER_MODE: u32 = 0o755;
@@ -115,7 +118,7 @@ impl Visitor for Uploader<'_> {
 
     fn folder(&mut self, run: &mut Run<'_>, at: &Spot<'_>) -> Result<(), Stop> {
         let dir = self.dir();
-        let (path, created) = run.upload_folder(&mut self.up, &dir, at.node)?;
+        let (path, created) = run.upload_folder(&mut self.up, at.rel, &dir, at.node)?;
 
         self.frames.push(Frame { path, created });
         self.up.strikes.answered();
@@ -229,9 +232,15 @@ impl Run<'_> {
 
     /// Makes the folder for `node` in `dir` of the server, or finds the one that is there (the upload then merges into it,
     /// unless this job made it). Returns its path, and whether the job made it.
-    fn upload_folder(&mut self, up: &mut Up<'_>, dir: &RemotePath, node: &Node) -> Result<(RemotePath, bool), Stop> {
+    fn upload_folder(
+        &mut self,
+        up: &mut Up<'_>,
+        rel: &str,
+        dir: &RemotePath,
+        node: &Node,
+    ) -> Result<(RemotePath, bool), Stop> {
         let path = dir.join(server_name(&node.name)?)?;
-        let created = self.ensure_folder(up, dir, &path)?;
+        let created = self.ensure_folder(up, rel, (dir, &path))?;
 
         if created {
             up.own.add(&path);
@@ -246,8 +255,8 @@ impl Run<'_> {
     /// Makes the folder `path` of the folder `dir`, private to its owner until its contents are in. `false` when it was there
     /// already; an error when something else is there, a link included (nothing is written through a link). `dir` is
     /// checked to be where the walk went right before the folder is made: one swapped for a link would have it made where
-    /// the link leads.
-    fn ensure_folder(&self, up: &Up<'_>, dir: &RemotePath, path: &RemotePath) -> Result<bool, Stop> {
+    /// the link leads, and a swap that is seen ends the job (see [`Run::stopped_by_swap`]). `rel` is the folder for the report.
+    fn ensure_folder(&mut self, up: &Up<'_>, rel: &str, (dir, path): (&RemotePath, &RemotePath)) -> Result<bool, Stop> {
         let fs = up.fs;
         let mut seen = fs.lstat(path)?;
 
@@ -256,7 +265,7 @@ impl Run<'_> {
 
             up.home
                 .confirm(fs, dir, abort)
-                .map_err(|error| self.interrupted(error))?;
+                .map_err(|error| self.swapped_or_interrupted(rel, error, UPLOAD_STOPPED))?;
 
             match fs.make_dir(path, 0o700) {
                 Ok(()) => return Ok(true),
@@ -277,7 +286,7 @@ impl Run<'_> {
     }
 
     /// Gives the folder `path` that the walk made, and left, the mode and time of the folder `at` here. A failure is reported
-    /// against the folder, which is whole: only a cancel ends the job.
+    /// against the folder, which is whole: only a cancel, or a swap that is seen, ends the job.
     fn finish_folder(&mut self, up: &Up<'_>, at: &Spot<'_>, path: &RemotePath) -> Result<(), Stop> {
         let mode = if cfg!(windows) {
             DEFAULT_FOLDER_MODE
@@ -306,6 +315,9 @@ impl Run<'_> {
 
         match done {
             Ok(()) => Ok(()),
+            Err((context, error)) if is_marked(&error, Why::Moved) => {
+                Err(self.stopped_by_swap(at.rel, &in_context(context, &error), UPLOAD_STOPPED))
+            }
             Err((context, error)) => self.report(at.rel, in_context(context, &error)),
         }
     }

@@ -43,6 +43,7 @@
     rename: 'Rename',
     sync: 'Synchronize',
     syncUndo: 'Undo synchronize',
+    delete: 'Delete',
   } as const;
 
   /** The jobs that put things into a folder of their own: the row says where. */

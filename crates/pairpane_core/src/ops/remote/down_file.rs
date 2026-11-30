@@ -5,7 +5,8 @@
 //! [`CHUNK`] so a pause or a cancel is noticed. Its mode and time follow the rule of an extraction (`extract_write`). A move
 //! removes the original when the copy is committed and flushed (the folder too), and the file is the one that was read: the
 //! open handle and the name show the same size and time as at the start, and the server gave a time at all. Anything else
-//! keeps the original and reports the item.
+//! keeps the original and reports the item. A folder that is seen swapped, right before the removal or right after, ends the
+//! job (see `Run::stopped_by_swap`).
 //!
 //! What this cannot see: a file rewritten to the same size within the same second (SFTP times are whole seconds) shows
 //! the same size and time at the end as at the start, and the move then removes the newer original. A caller that cannot
@@ -30,6 +31,7 @@ use super::Source;
 use super::down::Down;
 use super::own::{Own, same_name};
 use super::walk::changed;
+use super::words::DOWNLOAD_STOPPED;
 
 /// Bytes asked of the server between two checkpoints.
 const CHUNK: u64 = 256 * 1024;
@@ -274,7 +276,7 @@ impl Run<'_> {
         if let Some(parent) = &parent {
             down.home
                 .confirm(down.fs, parent, abort)
-                .map_err(|error| self.interrupted(error))?;
+                .map_err(|error| self.swapped_or_interrupted(rel, error, DOWNLOAD_STOPPED))?;
         }
 
         down.fs.remove_file(remote).map_err(|error| {
@@ -291,7 +293,7 @@ impl Run<'_> {
         if let Some(parent) = &parent {
             down.home
                 .confirm_after(down.fs, parent, self.after_check())
-                .map_err(|error| self.removed_unchecked(rel, error))?;
+                .map_err(|error| self.swapped_or_unchecked(rel, error, DOWNLOAD_STOPPED))?;
         }
 
         Ok(())

@@ -121,5 +121,6 @@ pub(in crate::commands) fn without_pool() -> Remotes {
     Remotes {
         pool: None,
         connects: ThreadCap::default(),
+        changes: ThreadCap::default(),
     }
 }

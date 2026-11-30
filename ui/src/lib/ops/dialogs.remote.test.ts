@@ -62,6 +62,57 @@ describe('performing a transfer to a server', () => {
   });
 });
 
+describe('the dialogs for renaming and making folders on a server', () => {
+  const rename: OpRequest = { kind: 'rename', path: '/srv/in', name: 'a.txt', dir: false, site: 3 };
+  const mkdir: OpRequest = { kind: 'mkdir', path: '/srv/in', site: 3 };
+
+  it('look like the ones for this computer: the name starts as it is, a folder asks for names with `/` between them', () => {
+    expect(specOf(rename)).toMatchObject({ title: 'Rename', initial: 'a.txt', stem: 1 });
+    expect(specOf(mkdir)).toMatchObject({ title: 'New folder', initial: '', hint: 'Put / between names to make folders inside folders.' });
+  });
+
+  it('a rename asks ops_remote_rename for the server, its folder, the old and the new name; ops_rename is not asked', async () => {
+    const backend = opsBackend();
+
+    const done = await perform(backend.ipc, rename, 'b.txt', false);
+
+    expect(backend.calls('ops_remote_rename')).toEqual([{ site: 3, dir: '/srv/in', from: 'a.txt', to: 'b.txt' }]);
+    expect(backend.calls('ops_rename')).toEqual([]);
+    expect(done).toEqual({ name: 'b.txt' });
+  });
+
+  it('a new folder asks ops_remote_mkdir, and the cursor goes to the first folder it made', async () => {
+    const backend = opsBackend({ ops_remote_mkdir: () => 'a' });
+
+    const done = await perform(backend.ipc, mkdir, 'a/b/c', false);
+
+    expect(backend.calls('ops_remote_mkdir')).toEqual([{ site: 3, dir: '/srv/in', name: 'a/b/c' }]);
+    expect(backend.calls('ops_mkdir')).toEqual([]);
+    expect(done).toEqual({ name: 'a' });
+  });
+
+  it('this computer is still asked for a rename and a folder with no server', async () => {
+    const backend = opsBackend({ ops_mkdir: () => 'x' });
+
+    await perform(backend.ipc, { kind: 'rename', path: '/work', name: 'a', dir: false }, 'b', false);
+    await perform(backend.ipc, { kind: 'mkdir', path: '/work' }, 'x', false);
+
+    expect(backend.calls('ops_rename')).toEqual([{ path: '/work', from: 'a', to: 'b' }]);
+    expect(backend.calls('ops_mkdir')).toEqual([{ path: '/work', name: 'x' }]);
+    expect(backend.calls('ops_remote_rename')).toEqual([]);
+  });
+
+  it('lets a refusal of the server reject, for the dialog to show', async () => {
+    const backend = opsBackend({
+      ops_remote_rename: () => {
+        throw new Error('An item with that name already exists.');
+      },
+    });
+
+    await expect(perform(backend.ipc, rename, 'b.txt', false)).rejects.toThrow('An item with that name already exists.');
+  });
+});
+
 describe('performing a transfer out of a server', () => {
   it.each([
     [false, 'copy'],

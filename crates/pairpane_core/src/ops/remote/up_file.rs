@@ -19,13 +19,14 @@ use crate::vfs::{RemotePath, WriteEnd};
 
 use super::super::copy::in_context;
 use super::super::held::Node;
-use super::super::report::refusal;
+use super::super::report::{Why, is_marked, refusal};
 use super::super::transfer::{Run, Stop};
 use super::super::tree::Spot;
 use super::up::Up;
 use super::up_local::{remove_original, server_name};
 use super::up_place::Landing;
 use super::up_send::whole;
+use super::words::UPLOAD_STOPPED;
 
 /// The permission bits of a file that has none to give (this computer's own say none, on Windows).
 const DEFAULT_FILE_MODE: u32 = 0o644;
@@ -127,9 +128,15 @@ impl Run<'_> {
 
         // Where the file went, once more and as late as it can be: a folder swapped for a link meanwhile would have had it
         // put in another folder.
-        up.home
-            .confirm_after(up.fs, dir, self.after_check())
-            .map_err(|error| self.removed_unchecked(at.rel, in_context("Kept the original", &error)))?;
+        if let Err(error) = up.home.confirm_after(up.fs, dir, self.after_check()) {
+            let kept = in_context("Kept the original", &error);
+
+            return Err(if is_marked(&error, Why::Moved) {
+                self.stopped_by_swap(at.rel, &kept, UPLOAD_STOPPED)
+            } else {
+                self.removed_unchecked(at.rel, kept)
+            });
+        }
 
         remove_original(at.parent, at.node, (file, read))?;
 

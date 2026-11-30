@@ -389,11 +389,14 @@ pub mod extract;
 mod extractions;
 pub mod pack;
 pub mod remote;
+pub mod remote_change;
 mod rename_undo;
 mod sync;
 mod sync_undo;
 pub mod tasks;
 
+#[cfg(test)]
+mod remote_change_tests;
 #[cfg(test)]
 mod remote_tests;
 #[cfg(test)]

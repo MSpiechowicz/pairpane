@@ -25,7 +25,8 @@ use std::time::Duration;
 use crate::vfs::{RemoteFs, RemoteKind, RemoteMeta, RemotePath};
 
 use super::super::copy::in_context;
-use super::super::report::refusal;
+use super::super::report::{Why, marked, refusal};
+use super::words::{DOWNLOAD, Words};
 
 /// How long the check after a removal goes on once the job is cancelled, before it is given up and the removal is reported as
 /// not checked.
@@ -33,55 +34,6 @@ pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// How often the wait for a cancel looks at the flag (the flag has no way to wake a waiter).
 const CANCEL_POLL: Duration = Duration::from_millis(20);
-
-/// What a check says when it fails, in the words of the job it protects. A download says what happens to the original it
-/// would remove; an upload, what happens to the file it would put on the server.
-pub(super) struct Words {
-    /// The server cannot say where a folder is.
-    no_realpath: &'static str,
-    /// The folder is reached through a link that the server does not resolve.
-    linked: &'static str,
-    /// What is on the way to the folder is not a folder.
-    not_a_folder: &'static str,
-    /// The server cannot say where a link points.
-    no_read_link: &'static str,
-    /// Before the change: what is said when the folder is not where the walk went, and when that could not be told.
-    before: (&'static str, &'static str),
-    /// After the change: the same two.
-    after: (&'static str, &'static str),
-}
-
-/// The words of a move of items from the server.
-pub(super) const DOWNLOAD: Words = Words {
-    no_realpath: "this server cannot tell where a folder is, so its items cannot be moved",
-    linked: "this server does not say where a linked folder really is, so its items cannot be moved through a link",
-    not_a_folder: "the items are not in a folder on the server",
-    no_read_link: "this server cannot tell where a link points, so its items cannot be moved through one",
-    before: (
-        "Kept the original: the folder on the server changed while it was moved",
-        "Kept the original: it could not be checked after the copy",
-    ),
-    after: (
-        "the folder on the server changed during the removal; something in another folder may have been removed",
-        "It was removed, but the folder it was in could not be checked afterwards",
-    ),
-};
-
-/// The words of a copy or a move of files to the server.
-pub(super) const UPLOAD: Words = Words {
-    no_realpath: "this server cannot tell where a folder is, so files cannot be copied to it",
-    linked: "this server does not say where a linked folder really is, so files cannot be copied into it through a link",
-    not_a_folder: "the target is not a folder on the server",
-    no_read_link: "this server cannot tell where a link points, so files cannot be copied into a folder through one",
-    before: (
-        "The folder on the server changed while it was copied to, so the file was not put there",
-        "The folder on the server could not be checked before the file was put there",
-    ),
-    after: (
-        "the folder on the server changed while a file was put in it; the file may be in another folder",
-        "It was put on the server, but the folder it is in could not be checked afterwards",
-    ),
-};
 
 /// What a name on the way to the job's folder is at the start: its kind and, for a link, where it points as written.
 #[derive(Debug, PartialEq, Eq)]
@@ -268,7 +220,8 @@ impl Home {
         })
     }
 
-    /// Fails with the first words when `folder` is not where the walk went, and with the second when that cannot be told.
+    /// Fails with the first words when `folder` is not where the walk went (the error is marked [`Why::Moved`]), and with the
+    /// second when that cannot be told.
     fn settle(
         &self,
         fs: &dyn RemoteFs,
@@ -278,7 +231,7 @@ impl Home {
     ) -> io::Result<()> {
         match self.is_there(fs, folder, cancel) {
             Ok(true) => Ok(()),
-            Ok(false) => Err(refusal(io::ErrorKind::Other, moved)),
+            Ok(false) => Err(marked(io::ErrorKind::Other, Why::Moved, moved)),
             Err(error) => Err(in_context(unchecked, &error)),
         }
     }

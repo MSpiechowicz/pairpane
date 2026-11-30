@@ -160,9 +160,9 @@ pub struct RemoteEntry {
     pub meta: RemoteMeta,
 }
 
-/// A connected server, as far as browsing, downloading and uploading go. The implementation is blocking and may be
-/// called from several threads at once; every call ends (with `TimedOut` at the latest) even when the server stops
-/// answering.
+/// A connected server, as far as browsing, downloading, uploading, deleting and renaming go. The implementation is
+/// blocking and may be called from several threads at once; every call ends (with `TimedOut` at the latest) even when
+/// the server stops answering.
 ///
 /// Errors are `io::Error`s with a fixed message and no path, host, user or secret in it, whatever the cause: the
 /// caller shows them as they are, and they are logged. The kind says what happened (`NotFound`, `AlreadyExists`,
@@ -183,11 +183,21 @@ pub struct RemoteEntry {
 /// A server cannot be made to remove an item only if it is still where it was looked at: the calls that change it name
 /// a path, and a folder on that path may be swapped for a link between a check and the call. [`RemoteFs::realpath`]
 /// narrows that window (a caller checks the folder right before it removes or renames), it does not close it.
-/// An upload has the same window, and two more that SFTP leaves open:
+/// An upload has the same window, and two more that SFTP leaves open. A deletion, a rename and a new folder have it too
+/// (see `rename_on_server`, `make_server_folders` and `Request::remote_delete` of the engine), each checked right before
+/// and right after the call:
 ///
+/// - OpenSSH renames a link, a device, a socket or a fifo by looking at the new name with `stat`, which follows a link: a
+///   link that leads nowhere, put at the new name between the caller's `lstat` of it and the rename, is replaced. It renames
+///   a regular file with a hard link and an unlink, which never replaces, unless the link is refused (FAT or exFAT, some
+///   FUSE and network mounts, `fs.protected_hardlinks` for a file of someone else): it then looks and renames, and a
+///   dangling link, or anything else put at the new name in that window, is replaced. A folder can replace an empty folder,
+///   but not a non-folder (`rename(2)` fails with `ENOTDIR`). The `lstat` right before is all a caller has.
 /// - `rename` is meant never to replace its target (what a new file is put in place with, so that a file that
 ///   appeared meanwhile is not overwritten). A server that replaces on a plain rename (an old one, or one that maps
 ///   it to a replacing call) does overwrite it; the caller's lookup right before is all there is.
+/// - A deletion removes whatever has the chosen names in the folder when the job runs, not what the user saw: one that is
+///   queued behind a job that put another item at one of the names (an upload of the same name, say) removes that item.
 /// - Another user who may write to the folder the upload writes into can swap the temporary file for another file or a
 ///   link before the rename; the rename then puts that in place. A folder shared with writers is not safe to upload to.
 /// - A writer in the folder can swap the finished temporary file for another file of the same size (the upload checks
@@ -262,12 +272,14 @@ pub trait RemoteFs: Send + Sync {
         Err(unsupported())
     }
 
-    /// Removes the file `path` (never a folder). Not repeated on a new connection (see above).
+    /// Removes the file `path` (never a folder; a link is removed as the link, what it leads to stays). Not repeated on a
+    /// new connection (see above). Called by a move, an upload (a file it replaces or discards) and a deletion.
     fn remove_file(&self, _path: &RemotePath) -> io::Result<()> {
         Err(unsupported())
     }
 
-    /// Removes the folder `path` when it is empty. Not repeated on a new connection (see above).
+    /// Removes the folder `path` when it is empty. Not repeated on a new connection (see above). Called by a move and a
+    /// deletion, after what is in the folder.
     fn remove_dir(&self, _path: &RemotePath) -> io::Result<()> {
         Err(unsupported())
     }
@@ -286,14 +298,14 @@ pub trait RemoteFs: Send + Sync {
 
     /// Moves `from` to `to` without replacing: `AlreadyExists` when `to` exists (a file, a folder or a link), and
     /// `NotFound` when `from` does not. Never repeated on a new connection. A server that replaces on a rename is the
-    /// residual above.
+    /// residual above. Called by an upload (to put a file in place, and to move one aside) and by a rename.
     fn rename(&self, _from: &RemotePath, _to: &RemotePath) -> io::Result<()> {
         Err(unsupported())
     }
 
     /// Makes the folder `path` with the permission bits `mode`: `AlreadyExists` when anything is there already. Never
     /// repeated on a new connection. The server's own mask may take bits from `mode`; a caller that needs more sets
-    /// them with [`RemoteFs::set_folder_meta`].
+    /// them with [`RemoteFs::set_folder_meta`]. Called by an upload and a new folder.
     fn make_dir(&self, _path: &RemotePath, _mode: u32) -> io::Result<()> {
         Err(unsupported())
     }

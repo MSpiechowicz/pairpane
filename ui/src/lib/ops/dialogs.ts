@@ -1,8 +1,10 @@
 import { groupResults, type Within } from '$lib/find/results';
-import { IpcFailure, type Transport } from '$lib/ipc/transport';
+import type { CommandArgs, CommandName } from '$lib/ipc/commands';
+import { type InvokeOptions, IpcFailure, type Transport } from '$lib/ipc/transport';
 import { archiveName } from '$lib/panes/archive';
 import { displayName } from '$lib/panes/format';
 import { isWindowsPlatform } from '$lib/panes/keys';
+import { serverMkdir, serverRename } from '$lib/remote/change';
 
 import { type OpRequest, stemLength } from './targets';
 
@@ -168,6 +170,20 @@ function folders(request: Extract<OpRequest, { kind: 'copy' | 'move' }>): { fold
   return groupResults(request.from, request.names).map(({ folder, names, dir }) => ({ folder, names, within: { root: request.from, dir } }));
 }
 
+/**
+ * `ipc` that calls `onCall` once a command was handed to it. A call that throws before that (a refusal of the page's own)
+ * asked nothing of the backend.
+ */
+export function watched(ipc: Transport, onCall: () => void): Transport {
+  return {
+    invoke<K extends CommandName>(...call: [K, CommandArgs<K>, InvokeOptions?]) {
+      const answer = ipc.invoke(...call);
+      onCall();
+      return answer;
+    },
+  };
+}
+
 /** Asks the backend for what the dialog stands for; a refusal rejects. */
 export async function perform(ipc: Transport, request: OpRequest, value: string, verify: boolean): Promise<Done> {
   switch (request.kind) {
@@ -200,9 +216,16 @@ export async function perform(ipc: Transport, request: OpRequest, value: string,
       await ipc.invoke('ops_task', { from: request.from, names: [request.name], task: { kind: 'combine', to: value } });
       return { name: value };
     case 'rename':
-      await ipc.invoke('ops_rename', { path: request.path, from: request.name, to: value });
+      if (request.site === undefined) {
+        await ipc.invoke('ops_rename', { path: request.path, from: request.name, to: value });
+      } else {
+        await serverRename(ipc, { site: request.site, dir: request.path }, request.name, value);
+      }
       return { name: value };
     case 'mkdir':
+      if (request.site !== undefined) {
+        return { name: await serverMkdir(ipc, { site: request.site, dir: request.path }, value) };
+      }
       return { name: await ipc.invoke('ops_mkdir', { path: request.path, name: value }) };
     case 'mkfile':
       return makeFile(ipc, request.path, value);

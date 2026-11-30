@@ -9,7 +9,8 @@ use super::{IpcError, JobRemote};
 pub struct JobId(#[ts(type = "number")] pub u64);
 
 /// What a job does with its items. A move deletes a source item only after its copy is committed. The kinds after
-/// `move` work in place (the job's `to` is its own folder) or, for `split` and `combine`, write into the target folder.
+/// `move` work in place (the job's `to` is its own folder) or, for `split` and `combine`, write into the target folder;
+/// `delete` works on a server, and has no target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -38,6 +39,8 @@ pub enum OpKind {
     Sync,
     /// Puts back what a synchronization did to its folders.
     SyncUndo,
+    /// Deletes items of a server folder for good, folders with all that is in them (nothing a link leads to).
+    Delete,
 }
 
 /// Where a running job is. Runs in this order; `waiting` and `cancelling` can interrupt the later steps.
@@ -71,7 +74,8 @@ pub enum JobPhase {
     Extracting,
     /// Reading the items and writing them into a new archive (pack jobs) or into the rewritten one (add jobs).
     Packing,
-    /// Removing the items a synchronization mirrors away (to the Trash, or for good).
+    /// Removing items: those a synchronization mirrors away (to the Trash, or for good), or those a deletion on a server
+    /// removes.
     Removing,
     /// Stopped on a conflict question until [`Answer`] arrives (see [`OpsEvent::Conflict`]).
     Waiting,

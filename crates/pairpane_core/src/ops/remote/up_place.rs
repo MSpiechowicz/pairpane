@@ -16,11 +16,12 @@ use crate::vfs::{RemoteFs, RemoteKind, RemotePath};
 
 use super::super::conflict::{Decision, free_entry_name};
 use super::super::copy::in_context;
-use super::super::report::refusal;
+use super::super::report::{Why, is_marked, refusal};
 use super::super::transfer::{Run, Stop};
 use super::random_name;
 use super::up::Up;
 use super::up_own::same_name;
+use super::words::UPLOAD_STOPPED;
 
 /// How many times a name that was taken meanwhile is asked about again before the item fails.
 const MAX_TURNS: u32 = 10;
@@ -126,7 +127,7 @@ impl Run<'_> {
                 Landing::New(target) => {
                     up.home
                         .confirm(up.fs, dir, abort)
-                        .map_err(|error| self.interrupted(error))?;
+                        .map_err(|error| self.swapped_or_interrupted(rel, error, UPLOAD_STOPPED))?;
 
                     match up.fs.rename(temp, target) {
                         Ok(()) => return Ok(Some(target.clone())),
@@ -162,7 +163,7 @@ impl Run<'_> {
 
         up.home
             .confirm(up.fs, dir, abort)
-            .map_err(|error| self.interrupted(error))?;
+            .map_err(|error| self.swapped_or_interrupted(rel, error, UPLOAD_STOPPED))?;
         let Some(aside) = set_aside(up.fs, dir, target)? else {
             return Ok(Replaced::Gone);
         };
@@ -184,7 +185,8 @@ impl Run<'_> {
     }
 
     /// Renames the old file `aside` back to `target`, after `error` kept the new one from being put in place. Returns how the
-    /// item ends: with the error, or with the words that say where the old file is when it could not be put back.
+    /// item ends: with the error, or with the words that say where the old file is when it could not be put back. A folder
+    /// that was seen not to be where the walk went (`error`) ends the job, whether the old file was put back or not.
     fn put_old_back(
         &mut self,
         fs: &dyn RemoteFs,
@@ -192,12 +194,19 @@ impl Run<'_> {
         (aside, target): (&RemotePath, &RemotePath),
         error: io::Error,
     ) -> Stop {
-        match fs.rename(aside, target) {
-            Ok(()) => self.interrupted(in_context(
-                "Kept the old file: the new one could not be put in place",
-                &error,
-            )),
-            Err(_) => self.removed_unchecked(rel, refusal(error.kind(), OLD_KEPT)),
+        let put_back = fs.rename(aside, target).is_ok();
+        let told = if put_back {
+            in_context("Kept the old file: the new one could not be put in place", &error)
+        } else {
+            refusal(error.kind(), OLD_KEPT)
+        };
+
+        if is_marked(&error, Why::Moved) {
+            self.stopped_by_swap(rel, &told, UPLOAD_STOPPED)
+        } else if put_back {
+            self.interrupted(told)
+        } else {
+            self.removed_unchecked(rel, told)
         }
     }
 }
