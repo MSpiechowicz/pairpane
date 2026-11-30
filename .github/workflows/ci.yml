@@ -80,12 +80,22 @@ jobs:
       - run: cargo test -p pairpane_core
       # Pairs two endpoints on localhost; never the OS keychain, never the internet.
       - run: cargo test -p pairpane_link
+      # The real OpenSSH `sftp-server` for the upload tests (crates/pairpane_remote/src/tests/real_sftp.rs): the ubuntu runners
+      # have no `/usr/lib/openssh/sftp-server` until this package is installed; macOS has `/usr/libexec/sftp-server`.
+      - name: Install the OpenSSH SFTP server for the tests
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssh-sftp-server
       # An SSH server in this process on localhost, with a temporary home; never the real ~/.ssh, ssh-agent or network.
       # Host settings come from the runner's OpenSSH client (`ssh -G`, which connects nowhere); a runner without one
       # fails instead of skipping those tests.
+      # On Linux and macOS a missing sftp-server fails the real_sftp tests instead of skipping them; Windows runs none of them
+      # (an empty value counts as not set).
       - run: cargo test -p pairpane_remote
         env:
           PAIRPANE_REQUIRE_SSH: "1"
+          PAIRPANE_REQUIRE_SFTP_SERVER: ${{ runner.os != 'Windows' && '1' || '' }}
       # The tests regenerate the TypeScript bindings; stale or untracked output means the commit is missing them.
       - name: Generated TypeScript bindings are committed
         if: runner.os == 'Linux'

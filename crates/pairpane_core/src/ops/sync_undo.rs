@@ -168,13 +168,13 @@ fn put_back(_kept: &Held, old: &Node, _folder: &Held, node: &Node) -> io::Result
 
 /// Removes the folder `node` of `folder` when it is empty.
 #[cfg(unix)]
-fn remove_empty(folder: &Held, node: &Node) -> io::Result<()> {
+pub(super) fn remove_empty(folder: &Held, node: &Node) -> io::Result<()> {
     use rustix::fs::{AtFlags, unlinkat};
 
     unlinkat(&folder.dir, &node.name, AtFlags::REMOVEDIR).map_err(io::Error::from)
 }
 
 #[cfg(windows)]
-fn remove_empty(_folder: &Held, node: &Node) -> io::Result<()> {
+pub(super) fn remove_empty(_folder: &Held, node: &Node) -> io::Result<()> {
     std::fs::remove_dir(&node.path)
 }

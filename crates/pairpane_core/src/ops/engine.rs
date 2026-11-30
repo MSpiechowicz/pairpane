@@ -202,11 +202,12 @@ impl Inner {
     /// Looks up the volume of `job`, which the caller has marked as being resolved. A lookup that panics gives
     /// [`VolumeKey::Unknown`] instead of leaving the job marked for ever (and the worker dead).
     fn resolve(&self, job: &Arc<Job>) {
-        let key = panic::catch_unwind(AssertUnwindSafe(|| self.hooks.key_of(&job.request.to))).unwrap_or_else(|_| {
-            tracing::error!("looking up the volume of a transfer panicked");
+        let key =
+            panic::catch_unwind(AssertUnwindSafe(|| self.hooks.key_of_request(&job.request))).unwrap_or_else(|_| {
+                tracing::error!("looking up the volume of a transfer panicked");
 
-            VolumeKey::Unknown
-        });
+                VolumeKey::Unknown
+            });
 
         let mut state = self.state();
 

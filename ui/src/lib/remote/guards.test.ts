@@ -51,6 +51,16 @@ describe('what a pane on a server refuses', () => {
     expect(files.dialog?.request).toMatchObject({ kind: 'remote', move: false, names: ['a.txt'], shown: '/work' });
   });
 
+  it('copying to it from the folder on this computer opens a dialog for the job, with no card', async () => {
+    const { panes, backend } = await world();
+    const files = new FileActions(backend.ipc, panes, () => 'right');
+
+    files.run('copy');
+
+    expect(files.toast).toBeUndefined();
+    expect(files.dialog?.request).toMatchObject({ kind: 'remote', move: false, names: ['b.txt'], shown: 'me@host: /srv' });
+  });
+
   it('F4, with the same card', async () => {
     const { panes, backend } = await world();
     const files = new FileActions(backend.ipc, panes, () => 'left');
@@ -59,11 +69,11 @@ describe('what a pane on a server refuses', () => {
     expect(files.toast?.text).toBe(REMOTE_NOTICE);
   });
 
-  it('copying to the other pane when that one is the server', async () => {
+  it('linking into the pane that is the server', async () => {
     const { panes, backend } = await world();
     const files = new FileActions(backend.ipc, panes, () => 'right');
 
-    files.run('copy');
+    files.run('symlink');
 
     expect(files.toast).toMatchObject({ text: REMOTE_NOTICE, error: true });
     expect(files.dialog).toBeUndefined();

@@ -1,5 +1,10 @@
 //! Copying and moving between a server and this computer, through the same checks as a copy on the disk.
 //!
+//! An upload is the same the other way (see `up`): each file is written to a temporary file of the server's folder (made
+//! new, never opened if it exists), put in place by a rename that refuses to replace, and an existing target is replaced by
+//! moving it aside first (see `up_place`). A move removes a file from this computer only once the server has all of it,
+//! the way to its folder was seen unchanged before and after the rename, and the file here is seen unchanged.
+//!
 //! A download writes what the server sends to a temporary file next to its target, gives it the mode and time the server
 //! states, and puts it in place with a rename that refuses to replace (see `down`): a target that exists is never
 //! overwritten without the answer to its question, and one that is there is whole. A move removes an item from the
@@ -18,9 +23,18 @@ mod down;
 mod down_file;
 mod home;
 mod own;
+mod strikes;
 #[cfg(test)]
 mod testing;
+mod up;
+mod up_file;
+mod up_local;
+mod up_own;
+mod up_place;
+mod up_send;
 mod walk;
+
+pub use up_local::check_server_name;
 
 #[cfg(test)]
 mod down_chain_tests;
@@ -36,6 +50,18 @@ mod down_stop_tests;
 mod down_swap_tests;
 #[cfg(test)]
 mod down_tests;
+#[cfg(test)]
+mod up_conflict_tests;
+#[cfg(test)]
+mod up_move_tests;
+#[cfg(test)]
+mod up_safety_tests;
+#[cfg(test)]
+mod up_stop_tests;
+#[cfg(all(test, unix))]
+mod up_swap_tests;
+#[cfg(test)]
+mod up_tests;
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -53,7 +79,7 @@ impl Run<'_> {
     pub(super) fn remote(&mut self, job: &RemoteJob) -> Result<(), Stop> {
         match job.direction {
             Direction::Download => self.download(job),
-            Direction::Upload => Err(refusal(io::ErrorKind::InvalidInput, "uploads are not supported yet").into()),
+            Direction::Upload => self.upload(job),
         }
     }
 
@@ -91,6 +117,15 @@ impl Run<'_> {
 /// Whether this computer can have a file or folder of this name, as the server calls it.
 fn usable_here(name: &str) -> bool {
     is_remote_name(name) && platform::is_plain_name(name) && !platform::is_unsafe_name(name) && name_fits(name)
+}
+
+/// A name for a file this job lays on the server or on this computer, that says nothing of either: `.pairpane-`, sixteen
+/// random hex digits and `ending`.
+fn random_name(ending: &str) -> io::Result<String> {
+    let mut token = [0_u8; 8];
+    getrandom::fill(&mut token).map_err(|_| io::Error::other("no random name could be made"))?;
+
+    Ok(format!(".pairpane-{:016x}{ending}", u64::from_le_bytes(token)))
 }
 
 /// A file on a server as the copy loop reads it: what the server sends, until it says the end.

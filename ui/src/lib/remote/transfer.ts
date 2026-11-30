@@ -1,20 +1,26 @@
 import type { JobRemote } from '$lib/ipc/bindings/JobRemote';
 import type { OpKind } from '$lib/ipc/bindings/OpKind';
+import type { TransferPlace } from '$lib/ipc/bindings/TransferPlace';
 import type { PaneTabs } from '$lib/panes/tabs.svelte';
 import type { RemotePlace } from '$lib/panes/remote';
 
 import type { OpRequest } from '$lib/ops/targets';
 
+type Transfer = Extract<OpKind, 'copy' | 'move'>;
+
+/** The request to copy or move the `names` in the folder `from` into the folder `to`, one of them on a server; `shown` is `to` as the dialog says it. */
+function transferRequest(kind: Transfer, from: TransferPlace, to: TransferPlace, names: string[], shown: string): OpRequest {
+  return { kind: 'remote', move: kind === 'move', from, to, names, shown };
+}
+
 /** The request to copy or move the `names` in the folder of the server `from` into the folder `to` on this computer. */
-export function remoteRequest(kind: Extract<OpKind, 'copy' | 'move'>, from: RemotePlace, names: string[], to: string): OpRequest {
-  return {
-    kind: 'remote',
-    move: kind === 'move',
-    from: { kind: 'remote', site: from.site, dir: from.dir },
-    to: { kind: 'folder', path: to },
-    names,
-    shown: to,
-  };
+export function remoteRequest(kind: Transfer, from: RemotePlace, names: string[], to: string): OpRequest {
+  return transferRequest(kind, { kind: 'remote', site: from.site, dir: from.dir }, { kind: 'folder', path: to }, names, to);
+}
+
+/** The request to copy or move the `names` in the folder `from` on this computer into the folder of the server `to`, which the dialog names by its label. */
+export function uploadRequest(kind: Transfer, from: string, names: string[], to: RemotePlace): OpRequest {
+  return transferRequest(kind, { kind: 'folder', path: from }, { kind: 'remote', site: to.site, dir: to.dir }, names, `${to.label}: ${to.dir}`);
 }
 
 /** Whether `dir` is the folder `root` on a server or one below it (paths there are always `/`-separated). */

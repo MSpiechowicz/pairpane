@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pairpane_core::model::SiteId;
-use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader};
+use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader, RemoteWriter};
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
@@ -33,9 +33,10 @@ const TYPE_FILE: u32 = 0o100_000;
 const TYPE_LINK: u32 = 0o120_000;
 const PERMISSIONS: u32 = 0o7777;
 
-/// The browsing and downloading calls of one site. Blocking, and safe to call from several threads.
+/// The browsing, downloading and uploading calls of one site (the ones that change the server are in
+/// [`sftp_change`](crate::sftp_change)). Blocking, and safe to call from several threads.
 pub(crate) struct SftpFs {
-    site: Arc<Site>,
+    pub(crate) site: Arc<Site>,
 }
 
 impl SftpFs {
@@ -64,7 +65,7 @@ impl SftpFs {
     /// Runs `op` on the site's connection, once: a call that changes the server is never repeated on a new connection,
     /// because after a lost one nobody can tell whether it took effect. A connection found gone is forgotten, so that
     /// the next call opens a new one.
-    fn run_once<T>(&self, op: impl FnOnce(&Link) -> io::Result<T>) -> io::Result<T> {
+    pub(crate) fn run_once<T>(&self, op: impl FnOnce(&Arc<Link>) -> io::Result<T>) -> io::Result<T> {
         let _lease = self.site.lease();
         let link = self.link()?;
         let result = op(&link);
@@ -86,7 +87,7 @@ impl SftpFs {
     }
 
     /// One SFTP request, ended by the request limit at the latest.
-    fn request<T, F, Fut>(&self, link: &Link, op: F) -> io::Result<T>
+    pub(crate) fn request<T, F, Fut>(&self, link: &Link, op: F) -> io::Result<T>
     where
         T: Send + 'static,
         F: FnOnce(Arc<RawSftpSession>) -> Fut + Send + 'static,
@@ -284,6 +285,26 @@ impl RemoteFs for SftpFs {
                 )
             })
         })
+    }
+
+    fn create_new(&self, path: &RemotePath, mode: u32) -> io::Result<Box<dyn RemoteWriter>> {
+        self.create_file(path, mode)
+    }
+
+    fn rename(&self, from: &RemotePath, to: &RemotePath) -> io::Result<()> {
+        self.rename_without_replacing(from, to)
+    }
+
+    fn make_dir(&self, path: &RemotePath, mode: u32) -> io::Result<()> {
+        self.make_folder(path, mode)
+    }
+
+    fn set_folder_meta(&self, path: &RemotePath, mode: u32, modified_s: Option<u32>) -> io::Result<()> {
+        self.set_meta(path, mode, modified_s)
+    }
+
+    fn discard_file(&self, path: &RemotePath) -> io::Result<()> {
+        self.discard(path)
     }
 }
 

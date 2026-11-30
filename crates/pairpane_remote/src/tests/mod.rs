@@ -9,6 +9,8 @@ mod hostkeys;
 mod key_files;
 mod limits;
 mod questions;
+#[cfg(unix)]
+mod real_sftp;
 mod secrets;
 mod ssh_batch;
 mod ssh_config;
@@ -19,10 +21,15 @@ mod ssh_session;
 mod ssh_sites;
 #[cfg(windows)]
 mod ssh_windows;
+mod transfer_change;
 mod transfer_down;
 mod transfer_down_stop;
 mod transfer_edges;
 mod transfer_fs;
+mod transfer_up;
+mod transfer_up_stop;
+mod transfer_write;
+mod up_rig;
 
 use std::fs;
 use std::io;

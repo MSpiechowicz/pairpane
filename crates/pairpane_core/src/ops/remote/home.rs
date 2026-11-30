@@ -1,4 +1,5 @@
-//! Where the items of a move are on the server, and the check that a folder is still there before and after a removal.
+//! Where the items of a move (or the target of an upload) are on the server, and the check that a folder is still there
+//! before and after a removal (or a rename into it).
 //!
 //! A server is asked to remove a path, and a folder on that path may be swapped for a link between a look and the
 //! removal. So a move looks at every name on the way, from `/` down to the folder it removes from, right before and right
@@ -33,6 +34,55 @@ pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(5);
 /// How often the wait for a cancel looks at the flag (the flag has no way to wake a waiter).
 const CANCEL_POLL: Duration = Duration::from_millis(20);
 
+/// What a check says when it fails, in the words of the job it protects. A download says what happens to the original it
+/// would remove; an upload, what happens to the file it would put on the server.
+pub(super) struct Words {
+    /// The server cannot say where a folder is.
+    no_realpath: &'static str,
+    /// The folder is reached through a link that the server does not resolve.
+    linked: &'static str,
+    /// What is on the way to the folder is not a folder.
+    not_a_folder: &'static str,
+    /// The server cannot say where a link points.
+    no_read_link: &'static str,
+    /// Before the change: what is said when the folder is not where the walk went, and when that could not be told.
+    before: (&'static str, &'static str),
+    /// After the change: the same two.
+    after: (&'static str, &'static str),
+}
+
+/// The words of a move of items from the server.
+pub(super) const DOWNLOAD: Words = Words {
+    no_realpath: "this server cannot tell where a folder is, so its items cannot be moved",
+    linked: "this server does not say where a linked folder really is, so its items cannot be moved through a link",
+    not_a_folder: "the items are not in a folder on the server",
+    no_read_link: "this server cannot tell where a link points, so its items cannot be moved through one",
+    before: (
+        "Kept the original: the folder on the server changed while it was moved",
+        "Kept the original: it could not be checked after the copy",
+    ),
+    after: (
+        "the folder on the server changed during the removal; something in another folder may have been removed",
+        "It was removed, but the folder it was in could not be checked afterwards",
+    ),
+};
+
+/// The words of a copy or a move of files to the server.
+pub(super) const UPLOAD: Words = Words {
+    no_realpath: "this server cannot tell where a folder is, so files cannot be copied to it",
+    linked: "this server does not say where a linked folder really is, so files cannot be copied into it through a link",
+    not_a_folder: "the target is not a folder on the server",
+    no_read_link: "this server cannot tell where a link points, so files cannot be copied into a folder through one",
+    before: (
+        "The folder on the server changed while it was copied to, so the file was not put there",
+        "The folder on the server could not be checked before the file was put there",
+    ),
+    after: (
+        "the folder on the server changed while a file was put in it; the file may be in another folder",
+        "It was put on the server, but the folder it is in could not be checked afterwards",
+    ),
+};
+
 /// What a name on the way to the job's folder is at the start: its kind and, for a link, where it points as written.
 #[derive(Debug, PartialEq, Eq)]
 struct Step {
@@ -42,13 +92,19 @@ struct Step {
 
 impl Step {
     /// Whether `now` (what the server says of `path` itself) is what this was at the start.
-    fn holds(&self, fs: &dyn RemoteFs, path: &RemotePath, now: &RemoteMeta, cancel: &AtomicBool) -> io::Result<bool> {
+    fn holds(
+        &self,
+        fs: &dyn RemoteFs,
+        path: &RemotePath,
+        now: &RemoteMeta,
+        checking: (&Words, &AtomicBool),
+    ) -> io::Result<bool> {
         if now.kind != self.kind {
             return Ok(false);
         }
 
         match &self.target {
-            Some(target) => Ok(link_target(fs, path, cancel)? == *target),
+            Some(target) => Ok(link_target(fs, path, checking)? == *target),
             None => Ok(true),
         }
     }
@@ -71,26 +127,31 @@ pub(super) struct Home {
     dir: RemotePath,
     /// `None` for a copy, which changes nothing on the server.
     start: Option<Start>,
+    words: &'static Words,
 }
 
 impl Home {
-    /// Looks at `dir` once. A move needs a server that can say where a folder is and where a link points, and refuses one
-    /// that cannot.
-    pub(super) fn of(fs: &dyn RemoteFs, dir: &RemotePath, moving: bool, cancel: &AtomicBool) -> io::Result<Self> {
-        if !moving {
+    /// Looks at `dir` once, for a job that says its checks in `words` (`None` for a copy that changes nothing on the
+    /// server, which has no checks). A job with checks needs a server that can say where a folder is and where a link
+    /// points, and refuses one that cannot.
+    pub(super) fn of(
+        fs: &dyn RemoteFs,
+        dir: &RemotePath,
+        words: Option<&'static Words>,
+        cancel: &AtomicBool,
+    ) -> io::Result<Self> {
+        let Some(words) = words else {
             return Ok(Self {
                 dir: dir.clone(),
                 start: None,
+                words: &DOWNLOAD,
             });
-        }
+        };
 
         let resolved = match fs.realpath(dir) {
             Ok(resolved) => resolved,
             Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-                return Err(refusal(
-                    io::ErrorKind::Unsupported,
-                    "this server cannot tell where a folder is, so its items cannot be moved",
-                ));
+                return Err(refusal(io::ErrorKind::Unsupported, words.no_realpath));
             }
             Err(error) => return Err(error),
         };
@@ -118,17 +179,9 @@ impl Home {
             match meta.kind {
                 RemoteKind::Dir => {}
                 RemoteKind::Link => {
-                    return Err(refusal(
-                        io::ErrorKind::Unsupported,
-                        "this server does not say where a linked folder really is, so its items cannot be moved through a link",
-                    ));
+                    return Err(refusal(io::ErrorKind::Unsupported, words.linked));
                 }
-                _ => {
-                    return Err(refusal(
-                        io::ErrorKind::InvalidInput,
-                        "the items are not in a folder on the server",
-                    ));
-                }
+                _ => return Err(refusal(io::ErrorKind::InvalidInput, words.not_a_folder)),
             }
         }
 
@@ -136,14 +189,11 @@ impl Home {
 
         for (path, meta) in paths.iter().zip(&metas).take(ways) {
             if !matches!(meta.kind, RemoteKind::Dir | RemoteKind::Link) {
-                return Err(refusal(
-                    io::ErrorKind::InvalidInput,
-                    "the items are not in a folder on the server",
-                ));
+                return Err(refusal(io::ErrorKind::InvalidInput, words.not_a_folder));
             }
 
             let target = if meta.kind == RemoteKind::Link {
-                Some(link_target(fs, path, cancel)?)
+                Some(link_target(fs, path, (words, cancel))?)
             } else {
                 None
             };
@@ -165,6 +215,7 @@ impl Home {
                 real: paths.split_off(ways),
                 way,
             }),
+            words,
         })
     }
 
@@ -173,15 +224,7 @@ impl Home {
     /// swap between this and the removal itself goes unseen here; [`Home::confirm_after`] reports it. A call that is
     /// cancelled fails with `Interrupted`.
     pub(super) fn confirm(&self, fs: &dyn RemoteFs, folder: &RemotePath, cancel: &AtomicBool) -> io::Result<()> {
-        self.settle(
-            fs,
-            folder,
-            cancel,
-            (
-                "Kept the original: the folder on the server changed while it was moved",
-                "Kept the original: it could not be checked after the copy",
-            ),
-        )
+        self.settle(fs, folder, cancel, self.words.before)
     }
 
     /// Fails when `folder` is not where the walk went, after something was removed from it: the removal may have been
@@ -195,8 +238,7 @@ impl Home {
         folder: &RemotePath,
         (abort, grace): (&AtomicBool, Duration),
     ) -> io::Result<()> {
-        const UNCHECKED: &str = "It was removed, but the folder it was in could not be checked afterwards";
-
+        let (moved, unchecked) = self.words.after;
         let given_up = AtomicBool::new(false);
         let (finished, over) = mpsc::channel::<()>();
 
@@ -209,15 +251,7 @@ impl Home {
                 }
             });
 
-            let checked = self.settle(
-                fs,
-                folder,
-                given_up,
-                (
-                    "the folder on the server changed during the removal; something in another folder may have been removed",
-                    UNCHECKED,
-                ),
-            );
+            let checked = self.settle(fs, folder, given_up, (moved, unchecked));
             drop(finished);
 
             checked
@@ -226,7 +260,7 @@ impl Home {
         checked.map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 io::Error::other(format!(
-                    "{UNCHECKED}: the job was cancelled and the server did not answer in time"
+                    "{unchecked}: the job was cancelled and the server did not answer in time"
                 ))
             } else {
                 error
@@ -284,7 +318,7 @@ impl Home {
                 return Ok(false);
             };
             let holds = match start.way.get(index) {
-                Some((_, step)) => step.holds(fs, path, &meta, cancel)?,
+                Some((_, step)) => step.holds(fs, path, &meta, (self.words, cancel))?,
                 None => meta.kind == RemoteKind::Dir,
             };
 
@@ -345,17 +379,14 @@ fn prefixes(path: &RemotePath) -> io::Result<Vec<RemotePath>> {
 }
 
 /// Where the link `path` points, as written. A server that cannot say refuses the move: a link repointed could not be seen.
-fn link_target(fs: &dyn RemoteFs, path: &RemotePath, cancel: &AtomicBool) -> io::Result<String> {
+fn link_target(fs: &dyn RemoteFs, path: &RemotePath, (words, cancel): (&Words, &AtomicBool)) -> io::Result<String> {
     if cancel.load(Ordering::Acquire) {
         return Err(io::ErrorKind::Interrupted.into());
     }
 
     fs.read_link(path).map_err(|error| {
         if error.kind() == io::ErrorKind::Unsupported {
-            refusal(
-                io::ErrorKind::Unsupported,
-                "this server cannot tell where a link points, so its items cannot be moved through one",
-            )
+            refusal(io::ErrorKind::Unsupported, words.no_read_link)
         } else {
             error
         }

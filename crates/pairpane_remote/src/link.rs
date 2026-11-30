@@ -1,5 +1,6 @@
 //! One open connection to a server: the SSH session and the SFTP channel on it, and how one is made.
 
+use std::collections::HashMap;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,6 +10,7 @@ use russh::client::{self, Handle};
 use russh::keys::PublicKey;
 use russh::{ChannelMsg, Disconnect};
 use russh_sftp::client::RawSftpSession;
+use russh_sftp::extensions;
 use tokio::net::TcpStream;
 
 use crate::agent::AgentSource;
@@ -22,6 +24,9 @@ use crate::verify::{Outcome, Policy, Verifier};
 
 /// How long a goodbye may take.
 const GOODBYE: Duration = Duration::from_millis(500);
+
+/// The extension that sets the attributes of a path itself, not of what a link in its place leads to.
+pub(crate) const LSETSTAT: &str = "lsetstat@openssh.com";
 
 /// The most messages skipped while waiting for the answer to the SFTP request.
 const MAX_SKIPPED: usize = 16;
@@ -44,10 +49,32 @@ pub(crate) struct Target {
     pub(crate) agent: AgentSource,
 }
 
+/// The extensions of OpenSSH's SFTP server (version 1 of each) that the server said it has at the start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Extensions {
+    /// `fsync@openssh.com`: flush an open file to the server's disk.
+    pub(crate) fsync: bool,
+    /// `lsetstat@openssh.com`: set the attributes of a path without following a link in its place.
+    pub(crate) lsetstat: bool,
+}
+
+impl Extensions {
+    fn offered(names: &HashMap<String, String>) -> Self {
+        let has = |name: &str| names.get(name).is_some_and(|version| version == "1");
+
+        Self {
+            fsync: has(extensions::FSYNC),
+            lsetstat: has(LSETSTAT),
+        }
+    }
+}
+
 /// A connection that is open.
 pub(crate) struct Link {
     handle: Handle<Verifier>,
     pub(crate) sftp: Arc<RawSftpSession>,
+    /// What the server offered at the start.
+    pub(crate) extensions: Extensions,
     /// The key the server proved itself with.
     pub(crate) host_key: PublicKey,
 }
@@ -155,10 +182,15 @@ pub(crate) async fn open(
             }
             Ending::In => {
                 let host_key = outcome.key().ok_or_else(lost)?;
-                let (sftp, home) = start_sftp(&handle, config).await?;
+                let (sftp, home, extensions) = start_sftp(&handle, config).await?;
 
                 Ok(Opened::Open {
-                    link: Arc::new(Link { handle, sftp, host_key }),
+                    link: Arc::new(Link {
+                        handle,
+                        sftp,
+                        extensions,
+                        host_key,
+                    }),
                     home,
                 })
             }
@@ -182,8 +214,11 @@ fn after_the_question(outcome: &Outcome, error: io::Error) -> io::Error {
     error
 }
 
-/// The SFTP channel of a signed-in session, and the folder it starts in.
-async fn start_sftp(handle: &Handle<Verifier>, config: &PoolConfig) -> io::Result<(Arc<RawSftpSession>, String)> {
+/// The SFTP channel of a signed-in session, the folder it starts in, and the extensions the server offers.
+async fn start_sftp(
+    handle: &Handle<Verifier>,
+    config: &PoolConfig,
+) -> io::Result<(Arc<RawSftpSession>, String, Extensions)> {
     let mut channel = handle.channel_open_session().await.map_err(|_| lost())?;
 
     channel.request_subsystem(true, "sftp").await.map_err(|_| lost())?;
@@ -205,7 +240,8 @@ async fn start_sftp(handle: &Handle<Verifier>, config: &PoolConfig) -> io::Resul
 
     // The caller's own limit is the one that counts; this one only frees what a stalled request holds.
     sftp.set_timeout(config.timeouts.request.as_secs() + 2);
-    sftp.init().await.map_err(from_sftp)?;
+
+    let offered = Extensions::offered(&sftp.init().await.map_err(from_sftp)?.extensions);
 
     let home = sftp
         .realpath(".")
@@ -222,5 +258,5 @@ async fn start_sftp(handle: &Handle<Verifier>, config: &PoolConfig) -> io::Resul
             )
         })?;
 
-    Ok((Arc::new(sftp), home))
+    Ok((Arc::new(sftp), home, offered))
 }

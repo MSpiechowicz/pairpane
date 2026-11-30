@@ -232,8 +232,8 @@ fn validate_task(request: &Request) -> Result<(), Refused> {
         } => sync_acceptable(left, right, plans, removals, request.names.len()),
         // Only a synchronization that is over is undone, and the names are what its log looks at.
         Task::SyncUndo { log } => log.finished() && log.undoable() == request.names.len(),
-        // Only a download is carried out so far.
-        Task::Remote(job) => job.direction == Direction::Download,
+        // A download or an upload: the kind (a copy or a move) was checked above.
+        Task::Remote(_) => true,
     };
 
     if accepted { Ok(()) } else { Err(Refused::InvalidTask) }

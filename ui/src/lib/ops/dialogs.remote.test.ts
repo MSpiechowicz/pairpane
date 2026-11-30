@@ -20,6 +20,48 @@ describe('the dialog for copying or moving out of a server', () => {
   });
 });
 
+const upload = (move: boolean, names = ['a.txt']): Extract<OpRequest, { kind: 'remote' }> => ({
+  kind: 'remote',
+  move,
+  from: { kind: 'folder', path: '/work' },
+  to: { kind: 'remote', site: 3, dir: '/srv/in' },
+  names,
+  shown: 'ann@work: /srv/in',
+});
+
+describe('the dialog for copying or moving to a server', () => {
+  it('names the verb and the items, shows the server and its folder, cannot change it and offers verifying', () => {
+    expect(specOf(upload(false))).toMatchObject({
+      title: 'Copy “a.txt” to',
+      confirm: 'Copy',
+      initial: 'ann@work: /srv/in',
+      fixed: true,
+      verify: true,
+    });
+    expect(specOf(upload(true, ['a', 'b']))).toMatchObject({ title: 'Move 2 items to', confirm: 'Move', initial: 'ann@work: /srv/in', fixed: true });
+  });
+});
+
+describe('performing a transfer to a server', () => {
+  it('asks ops_remote for one job with the folder here, the folder on the server, the names and the verify choice', async () => {
+    const backend = opsBackend({ ops_remote: () => 7 });
+
+    const done = await perform(backend.ipc, upload(true, ['a.txt', 'sub']), 'ann@work: /srv/in', true);
+
+    expect(backend.calls('ops_remote')).toEqual([
+      {
+        kind: 'move',
+        from: { kind: 'folder', path: '/work' },
+        to: { kind: 'remote', site: 3, dir: '/srv/in' },
+        names: ['a.txt', 'sub'],
+        verify: true,
+      },
+    ]);
+    expect(backend.calls('ops_start')).toEqual([]);
+    expect(done).toEqual({ name: 'ann@work: /srv/in' });
+  });
+});
+
 describe('performing a transfer out of a server', () => {
   it.each([
     [false, 'copy'],

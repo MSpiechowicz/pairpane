@@ -342,7 +342,7 @@ fn make_link(node: &Child, destination: &Path, temp: &Path) -> io::Result<()> {
 
 /// Fails when the source of a move is no longer what was copied from it: the file open as `file` grew, shrank or was
 /// written since `meta` was read, or another file now has its name at `path`. The source is then kept.
-fn unchanged_since_read(file: &File, meta: &Metadata, path: &Path) -> io::Result<()> {
+pub(super) fn unchanged_since_read(file: &File, meta: &Metadata, path: &Path) -> io::Result<()> {
     let now = file.metadata()?;
     let same_content = now.len() == meta.len() && now.modified().ok() == meta.modified().ok();
     let same_name = match (FileId::of_file(file), FileId::of_path(path)) {

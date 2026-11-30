@@ -338,11 +338,23 @@ impl Run<'_> {
 
     /// Counts the files, links and bytes below `nodes` (in the folder `held`), so the progress has its total.
     pub(super) fn scan_nodes(&mut self, held: &Held, nodes: &[Node]) -> Result<(), Stop> {
+        self.scan_nodes_with(held, nodes, (None, true))
+    }
+
+    /// [`Run::scan_nodes`] for a job that copies the files and leaves the links (`count_links` is false): the count is of
+    /// what is copied. With a `probe`, the scan fails the job when a folder it walks holds a file of that name: the folder
+    /// the job writes into is one of them (see `remote::up`).
+    pub(super) fn scan_nodes_with(
+        &mut self,
+        held: &Held,
+        nodes: &[Node],
+        (probe, count_links): (Option<&str>, bool),
+    ) -> Result<(), Stop> {
         self.visited.clear();
 
         for node in nodes {
             self.checkpoint()?;
-            self.scan_held(held, node, 0)?;
+            self.scan_held(held, node, 0, (probe, count_links))?;
         }
 
         self.visited.clear();
@@ -350,10 +362,17 @@ impl Run<'_> {
         Ok(())
     }
 
-    fn scan_held(&mut self, held: &Held, node: &Node, depth: usize) -> Result<(), Stop> {
+    fn scan_held(
+        &mut self,
+        held: &Held,
+        node: &Node,
+        depth: usize,
+        (probe, count_links): (Option<&str>, bool),
+    ) -> Result<(), Stop> {
         match node.kind {
             Kind::File => self.found(node.size),
-            Kind::Link => self.found(0),
+            Kind::Link if count_links => self.found(0),
+            Kind::Link => {}
             Kind::Other => {}
             Kind::Dir => {
                 if depth >= MAX_DEPTH || !self.first_visit_node(node) {
@@ -368,9 +387,17 @@ impl Run<'_> {
                     return Ok(());
                 };
 
+                if probe.is_some_and(|probe| entries.nodes.iter().any(|child| child.name == probe)) {
+                    return Err(refusal(
+                        io::ErrorKind::InvalidInput,
+                        "a folder cannot be copied or moved into itself",
+                    )
+                    .into());
+                }
+
                 for child in &entries.nodes {
                     self.checkpoint()?;
-                    self.scan_held(&folder, child, depth + 1)?;
+                    self.scan_held(&folder, child, depth + 1, (probe, count_links))?;
                 }
             }
         }

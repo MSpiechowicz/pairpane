@@ -397,6 +397,8 @@ pub mod tasks;
 #[cfg(test)]
 mod remote_tests;
 #[cfg(test)]
+mod remote_up_tests;
+#[cfg(test)]
 mod rename_tests;
 #[cfg(test)]
 mod tasks_tests;

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use pairpane_core::model::{ControlAction, ItemError, JobId, OpKind, OpsEvent, Outcome, SiteId};
 use pairpane_core::ops::{Engine, Request};
 use pairpane_core::vfs::RemoteFs;
+use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
 use super::transfer_fs::wait_for_open;
@@ -181,6 +182,57 @@ impl Rig {
     /// The files the local folder holds, and that no handle of the server is left open.
     pub(super) fn local_tree(&self) -> Vec<String> {
         tree(self.local.path())
+    }
+
+    /// Cancels the job, which must end at once as cancelled.
+    pub(super) fn cancel_promptly(&mut self, job: JobId) -> Ended {
+        let started = Instant::now();
+
+        self.control(job, ControlAction::Cancel);
+
+        let ended = self.ended(job);
+
+        assert_eq!(ended.outcome, Outcome::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+
+        ended
+    }
+
+    /// Closes the site of the job, which must fail at once.
+    pub(super) fn close_site_promptly(&mut self, job: JobId) -> Ended {
+        let started = Instant::now();
+
+        self.h.pool.disconnect(self.site);
+
+        let ended = self.ended(job);
+
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(matches!(ended.outcome, Outcome::Failed { .. }), "{ended:?}");
+
+        ended
+    }
+
+    /// A job that was paused (its file open on the server) stays so for several times the idle time, with its file open and
+    /// the connection kept; then it is resumed, and its end is returned.
+    pub(super) fn resumed_after_a_long_pause(&mut self, job: JobId) -> Ended {
+        std::thread::sleep(Duration::from_millis(1_200));
+
+        assert!(!self.has_ended(job), "the job is paused");
+        assert_eq!(self.h.server.counts.open_handles.load(Ordering::Relaxed), 1);
+
+        self.control(job, ControlAction::Resume);
+
+        let ended = self.ended(job);
+
+        assert_eq!(ended.outcome, Outcome::Done);
+        assert_eq!(ended.errors.len(), 0, "{:?}", ended.errors);
+        assert_eq!(
+            self.h.server.counts.connections.load(Ordering::Relaxed),
+            1,
+            "the open file kept the connection"
+        );
+
+        ended
     }
 
     pub(super) fn no_handles_left(&self) {

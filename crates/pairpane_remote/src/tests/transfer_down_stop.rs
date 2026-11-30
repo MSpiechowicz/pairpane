@@ -3,9 +3,8 @@
 
 use std::fs;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 
-use pairpane_core::model::{ControlAction, JobId, OpKind, Outcome};
+use pairpane_core::model::{JobId, OpKind, Outcome};
 use pretty_assertions::assert_eq;
 
 use super::down_rig::{Rig, tree};
@@ -33,14 +32,8 @@ fn a_cancel_ends_a_download_the_server_does_not_answer_and_leaves_nothing() {
 
     rig.wait_for_reads(1);
 
-    let started = Instant::now();
+    rig.cancel_promptly(job);
 
-    rig.control(job, ControlAction::Cancel);
-
-    let ended = rig.ended(job);
-
-    assert_eq!(ended.outcome, Outcome::Cancelled);
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     assert_eq!(
         rig.local_tree(),
         Vec::<String>::new(),
@@ -92,14 +85,8 @@ fn a_connection_lost_in_the_middle_of_a_file_fails_that_item_and_the_next_one_re
 fn a_site_closed_in_the_middle_of_a_job_fails_it_promptly() {
     let mut rig = Rig::new(stalling());
     let job = stuck_in_the_first_of_two(&mut rig);
-    let started = Instant::now();
+    rig.close_site_promptly(job);
 
-    rig.h.pool.disconnect(rig.site);
-
-    let ended = rig.ended(job);
-
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    assert!(matches!(ended.outcome, Outcome::Failed { .. }), "{ended:?}");
     assert_eq!(rig.local_tree(), Vec::<String>::new());
     assert_eq!(
         tree(&rig.on_server("data")),
