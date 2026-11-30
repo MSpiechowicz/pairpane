@@ -1,3 +1,10 @@
+# [0.40.0](https://github.com/MSpiechowicz/pairpane/compare/v0.39.0...v0.40.0) (2026-11-30)
+
+
+### Features
+
+* **remote:** view and edit files on an SFTP server (#99) ([2f27787](https://github.com/MSpiechowicz/pairpane/commit/2f27787d8c814ffee830756bce876d8b84997afc))
+
 # [0.39.0](https://github.com/MSpiechowicz/pairpane/compare/v0.38.0...v0.39.0) (2026-11-30)
 
 
