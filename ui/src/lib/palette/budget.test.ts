@@ -17,7 +17,7 @@ const RUNS = 7;
 
 const names = Array.from({ length: MOST_NAMES }, (_, index) => `photo-${String(index).padStart(5, '0')}-holiday.jpeg`);
 const folders = Array.from({ length: 50 }, (_, index) => `/home/me/projects/folder-${index}`);
-const sources = { folders: () => folders, names: () => names };
+const sources = { folders: () => folders, names: () => names, sites: () => [] };
 
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sites-forget"
+description = "Enables the sites_forget command without any pre-configured scope."
+commands.allow = ["sites_forget"]
+
+[[permission]]
+identifier = "deny-sites-forget"
+description = "Denies the sites_forget command without any pre-configured scope."
+commands.deny = ["sites_forget"]

@@ -17,6 +17,7 @@ mod real_edit;
 mod real_sftp;
 mod remote_change;
 mod remote_edit;
+mod saved_connect;
 mod secrets;
 mod ssh_batch;
 mod ssh_config;

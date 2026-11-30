@@ -5,7 +5,7 @@ import { Palette as PaletteModel } from './model.svelte';
 import Palette from './Palette.svelte';
 
 function open() {
-  const palette = new PaletteModel({ folders: () => ['/srv/data'], names: () => ['notes.txt'] });
+  const palette = new PaletteModel({ folders: () => ['/srv/data'], names: () => ['notes.txt'], sites: () => [] });
   palette.show();
   const onTake = vi.fn();
   render(Palette, { palette, onTake });

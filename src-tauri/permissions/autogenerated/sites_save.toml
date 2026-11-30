@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sites-save"
+description = "Enables the sites_save command without any pre-configured scope."
+commands.allow = ["sites_save"]
+
+[[permission]]
+identifier = "deny-sites-save"
+description = "Denies the sites_save command without any pre-configured scope."
+commands.deny = ["sites_save"]

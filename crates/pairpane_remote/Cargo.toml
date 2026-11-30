@@ -16,6 +16,7 @@ test-server = ["dep:tempfile"]
 base64.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
+keyring.workspace = true
 pairpane_core = { path = "../pairpane_core" }
 russh.workspace = true
 russh-sftp.workspace = true

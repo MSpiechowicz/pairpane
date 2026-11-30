@@ -27,8 +27,25 @@ use super::items::blocking;
 use super::limit::{Permit, ThreadCap};
 use crate::error::{CommandError, CommandResult};
 
+pub mod saved;
+pub mod saved_connect;
+
 #[cfg(test)]
 pub(super) mod fixtures;
+#[cfg(test)]
+mod saved_connect_tests;
+#[cfg(test)]
+mod saved_file_tests;
+#[cfg(test)]
+mod saved_hosts_tests;
+#[cfg(test)]
+mod saved_keychain_tests;
+#[cfg(test)]
+mod saved_recheck_tests;
+#[cfg(test)]
+mod saved_tests;
+#[cfg(all(test, unix))]
+mod saved_write_tests;
 #[cfg(test)]
 mod tests;
 
@@ -122,6 +139,13 @@ impl Remotes {
         })
     }
 
+    /// A place for connecting, which is given back when the permit is dropped; busy when [`CONNECTS`] are outstanding.
+    pub(super) fn begin_connect(&self) -> CommandResult<Permit> {
+        self.connects
+            .acquire(CONNECTS)
+            .ok_or_else(|| CommandError::new(IpcErrorCode::Busy, "a connection is being made; try again shortly"))
+    }
+
     /// A place for a rename or a new folder on a server, which is given back when the permit is dropped; busy when
     /// [`CHANGES`] are outstanding.
     pub(super) fn begin_change(&self) -> CommandResult<Permit> {
@@ -159,27 +183,29 @@ impl Remotes {
         kind: Option<SecretKind>,
         prompt: Arc<dyn HostKeyPrompt>,
     ) -> CommandResult<ConnectOutcome> {
-        // First of all: from here the secret is zeroized when dropped, whatever refuses the command.
-        let secret = secret.map(Password::new);
-        let secret = match (secret, kind) {
-            (Some(value), Some(kind)) => Some(Secret { kind, value }),
-            (None, None) => None,
-            _ => {
-                return Err(CommandError::new(
-                    IpcErrorCode::InvalidInput,
-                    "a secret and what it answers are sent together",
-                ));
-            }
-        };
+        let secret = answer_of(secret, kind)?;
         let pool = self.pool()?;
-        let permit = self
-            .connects
-            .acquire(CONNECTS)
-            .ok_or_else(|| CommandError::new(IpcErrorCode::Busy, "a connection is being made; try again shortly"))?;
+        let permit = self.begin_connect()?;
 
         blocking(permit, move || pool.connect(&target, secret, prompt))
             .await?
             .map_err(|error| connect_error(&error))
+    }
+}
+
+/// The answer the page sent: `secret` (the text) and `kind` (what it answers) are sent together or not at all. The
+/// text is wrapped into a zeroized [`Password`] first of all, so that whatever refuses the command, it is zeroized when
+/// dropped; a passphrase only opens a key file and a password is only sent to the server, so the two must not be mixed up.
+pub(super) fn answer_of(secret: Option<String>, kind: Option<SecretKind>) -> CommandResult<Option<Secret>> {
+    let secret = secret.map(Password::new);
+
+    match (secret, kind) {
+        (Some(value), Some(kind)) => Ok(Some(Secret { kind, value })),
+        (None, None) => Ok(None),
+        _ => Err(CommandError::new(
+            IpcErrorCode::InvalidInput,
+            "a secret and what it answers are sent together",
+        )),
     }
 }
 

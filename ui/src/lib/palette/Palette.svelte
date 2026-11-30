@@ -10,7 +10,21 @@
   const listId = $props.id();
 
   /** What a row says it is, besides its name. */
-  const KIND_TEXT: Record<PaletteItem['kind'], string> = { command: '', folder: 'Folder', file: 'Here' };
+  const KIND_TEXT: Record<PaletteItem['kind'], string> = { command: '', site: 'Saved', folder: 'Folder', file: 'Here' };
+
+  /** What tells one row from another. */
+  function keyOf(item: PaletteItem): string {
+    switch (item.kind) {
+      case 'command':
+        return `command:${item.id}`;
+      case 'site':
+        return `site:${item.site.id}`;
+      case 'folder':
+        return `folder:${item.path}`;
+      case 'file':
+        return `file:${item.name}`;
+    }
+  }
 
   function take(index?: number) {
     const item = palette.take(index);
@@ -67,7 +81,7 @@
   />
   <ul class="items" id={listId} role="listbox" aria-label="Matches">
     <!-- svelte-ignore a11y_click_events_have_key_events (the field's arrows and Enter choose a row: the list is its combobox's) -->
-    {#each items as item, index (`${item.kind}:${item.kind === 'command' ? item.id : item.kind === 'folder' ? item.path : item.name}`)}
+    {#each items as item, index (keyOf(item))}
       <li
         id="{listId}-{index}"
         class="item"

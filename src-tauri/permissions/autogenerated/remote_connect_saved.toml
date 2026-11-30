@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-connect-saved"
+description = "Enables the remote_connect_saved command without any pre-configured scope."
+commands.allow = ["remote_connect_saved"]
+
+[[permission]]
+identifier = "deny-remote-connect-saved"
+description = "Denies the remote_connect_saved command without any pre-configured scope."
+commands.deny = ["remote_connect_saved"]

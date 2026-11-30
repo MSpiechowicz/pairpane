@@ -17,7 +17,7 @@
 //! - `edit_save` writes only a file that `edit_open` gave the page as text in this run ([`opened`]; a file that was
 //!   deleted since may be made again with `force`, a file never opened may not), so it is no way to write a file the user
 //!   did not open in the editor; it refuses a target in the app's config folder and one that is the same file as
-//!   `settings.json` or `state.json` (a hard link to either, kept anywhere, is found by device and inode), and the
+//!   `settings.json`, `state.json` or `sites.json` (a hard link to one, kept anywhere, is found by device and inode), and the
 //!   page never writes `settings.json` (it is the user's file): `settings_open` only creates it with the defaults when it
 //!   is missing and hands it to the system's own program, and only when it is a plain `.json` file.
 //! - The first start of a program with an argument template that was not allowed in this run is put to the user in a
@@ -296,7 +296,7 @@ fn inside(folder: &Path, config: &Path) -> bool {
 }
 
 /// Whether the file `name` of `folder` is off limits to a save: it is in the config folder, or it is the very file of
-/// the settings or of the saved state (by device and inode, so a hard link made elsewhere is found).
+/// the settings, the saved state or the saved connections (by device and inode, so a hard link made elsewhere is found).
 fn protected(folder: &Path, name: &str, config: &Path) -> bool {
     if inside(folder, config) {
         return true;
@@ -304,7 +304,7 @@ fn protected(folder: &Path, name: &str, config: &Path) -> bool {
 
     let target = folder.join(name);
 
-    [SETTINGS_FILE, STATE_FILE]
+    [SETTINGS_FILE, STATE_FILE, pairpane_remote::SITES_FILE]
         .iter()
         .any(|kept| edit::is_same_file(&target, &config.join(kept)))
 }

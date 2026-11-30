@@ -404,24 +404,27 @@ fn ends_with_newline(file: &mut fs::File) -> io::Result<bool> {
     Ok(last[0] == b'\n')
 }
 
+/// Makes `folder` and the folders above it that are missing; the app's own folders are private to the user (mode 0700 on
+/// Unix). Also used for the folder of the saved connections.
 #[cfg(unix)]
-fn create_folder(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_folder(folder: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
 
     DirBuilder::new().recursive(true).mode(0o700).create(folder)
 }
 
 #[cfg(not(unix))]
-fn create_folder(folder: &Path) -> io::Result<()> {
+pub(crate) fn create_folder(folder: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).create(folder)
 }
 
+/// Makes the file `options` creates private to the user (mode 0600 on Unix).
 #[cfg(unix)]
-fn private_file(options: &mut OpenOptions) {
+pub(crate) fn private_file(options: &mut OpenOptions) {
     use std::os::unix::fs::OpenOptionsExt;
 
     options.mode(0o600);
 }
 
 #[cfg(not(unix))]
-fn private_file(_options: &mut OpenOptions) {}
+pub(crate) fn private_file(_options: &mut OpenOptions) {}
