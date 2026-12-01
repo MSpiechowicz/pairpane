@@ -1,7 +1,7 @@
 //! One control connection of the scripted server ([`Script`]): reads commands, answers with the script's replies, and
 //! sends the script's data on a passive data connection.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::thread;
@@ -354,7 +354,7 @@ impl Session<'_> {
         let mut byte = [0u8; 1];
 
         while Instant::now() < deadline && !self.shared.stopping.load(Ordering::Acquire) {
-            if matches!(data.peek(&mut byte), Ok(0)) {
+            if closed_by_client(data, &mut byte) {
                 return;
             }
 
@@ -427,11 +427,20 @@ impl Session<'_> {
         let mut byte = [0u8; 1];
 
         while !self.shared.stopping.load(Ordering::Acquire) {
-            if matches!(data.peek(&mut byte), Ok(0)) {
+            if closed_by_client(data, &mut byte) {
                 return;
             }
 
             thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// Whether the client has closed `data` (which does not block): it says the end, or the connection failed (on Windows a
+/// connection the client closed with bytes unread is reset, and a look at it fails instead of ending).
+fn closed_by_client(data: &TcpStream, byte: &mut [u8; 1]) -> bool {
+    match data.peek(byte) {
+        Ok(count) => count == 0,
+        Err(error) => !matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted),
     }
 }

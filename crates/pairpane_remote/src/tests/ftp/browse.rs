@@ -25,7 +25,8 @@ fn session(hidden: &[&str]) -> (Ftp, Arc<dyn RemoteFs>) {
 }
 
 /// The names of files and folders that a command, a path or a pattern could mistake.
-const AWKWARD: [&str; 8] = [
+#[cfg(not(windows))]
+const AWKWARD: &[&str] = &[
     "a b.txt",
     "star*.txt",
     "br[ack]et.txt",
@@ -33,6 +34,19 @@ const AWKWARD: [&str; 8] = [
     "ünï-日本.txt",
     "semi;colon=eq.txt",
     "q?mark.txt",
+    "two  spaces.txt",
+];
+
+/// The same, without the characters that a Windows file system cannot hold in a name (`*` and `?`): the test server keeps
+/// its files in one.
+#[cfg(windows)]
+const AWKWARD: &[&str] = &[
+    "a b.txt",
+    "br[ack]et.txt",
+    "-dash.txt",
+    "ünï-日本.txt",
+    "semi;colon=eq.txt",
+    "per%cent{brace}.txt",
     "two  spaces.txt",
 ];
 

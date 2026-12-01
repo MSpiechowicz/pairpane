@@ -12,7 +12,7 @@ repository = "https://github.com/MSpiechowicz/pairpane"
 rust-version = "1.98"
 
 [workspace.lints.rust]
-# Denied, not forbidden: the few modules that call into the system (`pairpane_core::ops::win_attrs`, the stream listing of `pairpane_core::ops::win_streams`, the no-replace rename of `pairpane_core::ops::win_rename`, the ACL copy of `pairpane_core::ops::mac_acl`, the `ReplaceFileW`
+# Denied, not forbidden: the few modules that call into the system (`pairpane_core::ops::win_attrs`, the stream listing of `pairpane_core::ops::win_streams`, the no-replace rename of `pairpane_core::ops::win_rename`, the cancel of a blocked socket read of `pairpane_remote::ftp::win_cancel`, the ACL copy of `pairpane_core::ops::mac_acl`, the `ReplaceFileW`
 # call of `pairpane_core::edit::win_replace` and the HEIC decoders of `pairpane_core::view::heic`) allow it, each with a reason and a `SAFETY` comment on every block.
 unsafe_code = "deny"
 
@@ -80,8 +80,8 @@ winapi-util = "0.1.11"
 # `unsafe` block in pairpane_core::ops::win_attrs), the Job Object that holds the HEIC helper process
 # (pairpane_core::view::heic::job) and the AppContainer the thumbnail helper runs in (pairpane_core::view::thumb::
 # appcontainer: the container's profile and SID, the access list entry for it on the executable, `CreateProcessW` with an
-# attribute list and the pipes). Only the features those calls need; already in the lockfile through other dependencies.
-windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
+# attribute list and the pipes) and the cancel of the I/O pending on a socket that is shut down (`CancelIoEx`, pairpane_remote::ftp::win_cancel). Only the features those calls need; already in the lockfile through other dependencies.
+windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading"] }
 # Move to the Trash or Recycle Bin and put back (pairpane_core::ops::trash): the shell's IFileOperation on Windows,
 # Finder on macOS (which has no list or restore here, so no undo). A safe API. Not built on Linux and the BSDs, which
 # do the freedesktop Trash themselves (the crate follows links, copies across disks and panics on odd mount names).

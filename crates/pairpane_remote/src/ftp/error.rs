@@ -25,6 +25,14 @@ pub(super) fn secure() -> io::Error {
     fail(io::ErrorKind::Other, "the secure connection could not be set up")
 }
 
+/// What a reply that no other line here names says.
+const REFUSED: &str = "the server refused it";
+
+/// `error` is [`from_reply`]'s answer to a reply that was a plain refusal, whatever its code.
+pub(super) fn is_refusal(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Other && error.to_string() == REFUSED
+}
+
 /// What a failure of the socket of a connection says: a limit that ran out, a TLS failure, or a lost connection.
 pub(super) fn from_io(cause: &io::Error) -> io::Error {
     if cause.get_ref().is_some_and(|inner| inner.is::<ReplyTooLarge>()) {
@@ -56,7 +64,7 @@ pub(super) fn from_reply(code: u32, looks: bool) -> io::Error {
         530 => fail(io::ErrorKind::PermissionDenied, "permission denied"),
         500 | 502 | 504 => fail(io::ErrorKind::Unsupported, "the server does not support this"),
         553 => fail(io::ErrorKind::InvalidInput, "the server does not accept this name"),
-        _ => fail(io::ErrorKind::Other, "the server refused it"),
+        _ => fail(io::ErrorKind::Other, REFUSED),
     }
 }
 

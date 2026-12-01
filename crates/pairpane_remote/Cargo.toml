@@ -52,3 +52,8 @@ tokio-stream.workspace = true
 
 [lints]
 workspace = true
+
+# Windows only: a read that waits on a socket does not end when the socket is shut down from another thread; the I/O pending
+# on it is cancelled (`CancelIoEx`, pairpane_remote::ftp::win_cancel). The pinned version, in the lockfile already.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

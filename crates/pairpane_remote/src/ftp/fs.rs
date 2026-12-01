@@ -19,6 +19,7 @@ use suppaftp::Status;
 use crate::error::{fail, timed_out};
 use crate::held::site_identity;
 
+use super::error::is_refusal;
 use super::lease::Leased;
 use super::listing::{Format, Listing, Reading, read};
 use super::look::{self, wire};
@@ -107,9 +108,12 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
     }
 }
 
-/// `dir` could not be entered: say so when it is a file (or leads to one), and not that it is not there.
+/// `dir` could not be entered: say so when it is a file (or leads to one), and not that it is not there (or, for a server
+/// that answers `CWD` on a file with a code of its own, that it refused).
+///
+/// A refusal of a folder stays what it was: only a look that finds something that is not a folder changes the answer.
 fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Error) -> io::Error {
-    if error.kind() != io::ErrorKind::NotFound || lease.spoiled() {
+    if !(error.kind() == io::ErrorKind::NotFound || is_refusal(&error)) || lease.spoiled() {
         return error;
     }
 

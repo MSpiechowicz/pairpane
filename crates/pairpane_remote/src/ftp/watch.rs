@@ -4,8 +4,9 @@
 //! byte just before each one runs out keeps a reply, a greeting or a listing going for as long as it likes, and the library
 //! reads a reply byte by byte. So every wait that has an end in time (the opening of a connection, an exchange on the
 //! control connection, a listing) is watched: it gets a deadline, and when the deadline passes the connection is shut down
-//! from outside (`shutdown(Both)` on a copy of the socket), which makes what is blocked on it return at once. The call that
-//! was cut then says it timed out and the connection is not used again.
+//! from outside (`shutdown(Both)` on a copy of the socket), which makes what is blocked on it return at once; on Windows
+//! that does not end a read that already waits, so the I/O pending on the socket is cancelled too (see
+//! `win_cancel`). The call that was cut then says it timed out and the connection is not used again.
 //!
 //! One thread serves every watch of the process (started with the first one); it sleeps until the nearest deadline. A watch
 //! costs a lock, and a notification when it is the nearest one, not a thread.
@@ -44,6 +45,11 @@ impl Cut {
     /// Ends the connection at once: what waits on it fails.
     pub(super) fn shutdown(&self) {
         let _ = self.control.shutdown(Shutdown::Both);
+
+        // On Windows a read that already waits is not ended by the shutdown. The data connection does not block (see `poll`),
+        // so there is nothing pending on it to cancel.
+        #[cfg(windows)]
+        super::win_cancel::abort_io(&self.control);
 
         if let Some(data) = self.data().as_ref() {
             let _ = data.shutdown(Shutdown::Both);

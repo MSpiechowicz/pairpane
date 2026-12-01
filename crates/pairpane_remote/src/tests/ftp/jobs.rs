@@ -1,5 +1,6 @@
 //! What the tests of downloads share: an engine whose events are kept, and the folder downloads go to.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -136,9 +137,25 @@ pub(super) fn stalling_server() -> ScriptServer {
         .start()
 }
 
-/// Waits until a job is in the middle of the file of [`stalling_server`]: some of it is on this computer.
+/// Waits until a job is in the middle of the file of [`stalling_server`]: the server was asked for the file, and some of it
+/// is on this computer.
+///
+/// Not by the number of data connections: the listing that the job asks for first is one too, and the file's is the second,
+/// so a wait for exactly one is satisfied (or missed) by where the job is in its first steps. The folder also holds the
+/// empty probe file the job makes first (see `down`): what counts is a file with bytes in it. Its size is asked of the file
+/// itself, as the entry of a listing of the folder may show an older size for a file that is open.
 pub(super) fn wait_in_the_file(server: &ScriptServer, jobs: &Jobs) {
     wait_until("the file to be on its way", || {
-        server.data_connections() == 1 && !jobs.local_tree().is_empty()
+        server.commands().iter().any(|command| command.starts_with("RETR")) && some_of_it_is_here(jobs.local.path())
     });
+}
+
+/// Whether `dir` holds a file (other than the probe of a job) that has bytes in it.
+fn some_of_it_is_here(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            !entry.file_name().to_string_lossy().ends_with("-probe")
+                && std::fs::metadata(entry.path()).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        })
+    })
 }

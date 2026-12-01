@@ -235,6 +235,33 @@ fn a_421_in_the_middle_of_a_session_is_a_lost_connection() {
 }
 
 #[test]
+fn a_folder_the_server_refuses_with_a_code_of_its_own_is_a_refusal_and_a_file_is_not_a_folder() {
+    // `CWD` on a file is answered with whatever code a server has for it (here `451`); the look at the path tells which.
+    let (_client, server, fs) = site(Script::new().reply("CWD", "451 not for you /secret"));
+    let error = list_error(&*fs, "/a.txt");
+
+    assert_eq!(
+        (error.kind(), error.to_string().as_str()),
+        (ErrorKind::NotADirectory, "this is not a folder")
+    );
+    clean(&error, &server);
+
+    let folder = "250-Listing\r\n type=dir;modify=20240102030405;UNIX.mode=0755; folder\r\n250 End";
+    let (_client, server, fs) = site(
+        Script::new()
+            .reply("CWD", "451 not for you /secret")
+            .reply("MLST", folder),
+    );
+    let error = list_error(&*fs, "/folder");
+
+    assert_eq!(
+        (error.kind(), error.to_string().as_str()),
+        (ErrorKind::Other, "the server refused it")
+    );
+    clean(&error, &server);
+}
+
+#[test]
 fn a_server_with_no_room_at_the_greeting_is_a_fixed_refusal() {
     let client = Client::new();
     let server = Script::new().greeting("421 too many users SECRET-WORD").start();

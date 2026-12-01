@@ -38,6 +38,8 @@ mod target;
 mod time;
 mod tls;
 mod watch;
+#[cfg(windows)]
+mod win_cancel;
 
 #[cfg(test)]
 mod error_tests;
