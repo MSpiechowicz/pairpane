@@ -72,11 +72,16 @@
     }
   });
 
-  /** The fields name the server and the user of `site` (the host in any case of letters), as the app compares them. */
+  /** The fields name the server and the user of `site` (the host in any case of the letters A to Z), as the app compares them. */
   function sameServer(site: SavedSite): boolean {
     const typed = port.trim();
 
-    return host.trim().toLowerCase() === site.host.toLowerCase() && (typed === '' ? null : Number(typed)) === site.port && (user.trim() || null) === site.user;
+    return asciiLower(host.trim()) === asciiLower(site.host) && (typed === '' ? null : Number(typed)) === site.port && (user.trim() || null) === site.user;
+  }
+
+  /** Only A to Z are lowercased, as the app compares hosts: another letter in another case is another host. */
+  function asciiLower(text: string): string {
+    return text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
   }
 
   /** Plain FTP is not tried before the user has accepted that it is not encrypted (Enter in a field comes here too). */

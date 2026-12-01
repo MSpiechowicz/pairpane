@@ -27,7 +27,7 @@
 //!   connection may also keep the certificate the user chose to trust although the system does not ([`CertPin`], the
 //!   SHA-256 of it): [`refused_certificate`] tells the app that the user may be asked ([`HostKeyPrompt::trust_certificate`]
 //!   is what asks), and the pin is given to [`Pool::connect_pinned`] or [`Pool::connect_saved`] from then on. A certificate
-//!   that is revoked, or not the pinned one, is never accepted.
+//!   the system reports as revoked is never accepted, nor is a different one that the system does not trust either.
 //!
 //! - FTP and FTPS (see the `ftp` module): FTPS is explicit (`AUTH TLS`, with the data connections encrypted too) and is what a
 //!   user gets by default; plain FTP is only used when it was chosen. A certificate the system does not trust is refused

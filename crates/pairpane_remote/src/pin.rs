@@ -3,8 +3,10 @@
 //! certificate tells the app that it may be asked about ([`refused_certificate`]).
 //!
 //! A pin is the user's decision about one certificate, in the way a line of `known_hosts` is about one host key: the server
-//! is trusted for that certificate although the system does not trust it. It is not a way round every check (see the
-//! `ftp` module): a revoked certificate is never trusted, and a certificate that is not the one pinned is refused.
+//! is trusted for that certificate although the system does not trust it. It adds trust and does not restrict: a
+//! certificate the system trusts is accepted whatever the pin is. It is not a way round every check (see the `ftp`
+//! module): a certificate the system reports as revoked is never trusted, and a different certificate that the system does
+//! not trust either is refused.
 
 use std::error::Error;
 use std::fmt;
@@ -95,6 +97,9 @@ pub struct UntrustedCertificate {
     pub problem: CertProblem,
     /// The SHA-256 of the certificate, as [`CertPin::fingerprint`] writes it.
     pub fingerprint: String,
+    /// Whether the connection has a saved password: it worked before without a certificate trusted by hand, and the
+    /// password is not sent when the user trusts this one.
+    pub has_password: bool,
 }
 
 /// What a refusal of a certificate that may be trusted carries: its [`CertProblem`] and the pin of the certificate. Its text

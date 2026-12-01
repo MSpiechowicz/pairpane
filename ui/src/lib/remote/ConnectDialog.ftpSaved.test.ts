@@ -180,6 +180,21 @@ describe('keeping a plain FTP connection', () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it('takes only the letters A to Z in any case for the same host, as the app does', async () => {
+    const { sent, edit, type, press } = await open([saved('Uni', { protocol: 'ftp', plainAccepted: true, host: 'münchen.example', user: 'ann', port: null })]);
+    await edit('Uni');
+
+    await type('Host', 'MüNCHEN.example');
+    await press('Save');
+    expect(sent()).toHaveLength(1);
+    expect(sent()[0]).toMatchObject({ acceptPlain: false });
+
+    await type('Host', 'MÜNCHEN.example');
+    await press('Save');
+    expect(screen.getByRole('alert')).toHaveTextContent('Tick Connect without encryption to save a plain FTP connection.');
+    expect(sent()).toHaveLength(1);
+  });
+
   it('asks for the tick again when an SFTP connection is changed to plain FTP', async () => {
     const { sent, edit, choose, press } = await open([saved('Work', { host: 'plain.example', port: null })]);
     await edit('Work');

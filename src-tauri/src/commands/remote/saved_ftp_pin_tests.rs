@@ -4,7 +4,11 @@
 //! one. The server's certificate is made by the test server, and the client trusts its test authority only, so a server
 //! whose certificate is not from it is one this computer does not trust.
 
-use pairpane_core::model::{ConnectOutcome, IpcErrorCode, RemoteProtocol, SavedSite, SavedSiteInput};
+use std::sync::Arc;
+
+use pairpane_core::model::{
+    ConnectOutcome, IpcErrorCode, RemoteProtocol, SavedConnectOutcome, SavedSite, SavedSiteInput,
+};
 use pairpane_remote::test_server::ftp::{CertKind, Tls};
 use pairpane_remote::{CertPin, CertProblem, SiteBook};
 use tauri::async_runtime::block_on;
@@ -48,6 +52,34 @@ fn certificate_of(kept: &Kept, site: &SavedSite) -> Option<String> {
     kept.book().get(&site.id).ok()?.certificate
 }
 
+/// The first connect of `site`, which the user answers Yes to: it asks for the password, says that the certificate is trusted
+/// and has kept it with the record.
+fn yes_first(ftp: &FtpFixture, kept: &Kept, site: &SavedSite, prompt: &Arc<CertAnswers>) -> SavedConnectOutcome {
+    let first = connect(kept, ftp, &site.id, None, false, prompt).expect("an outcome");
+
+    assert_asks(&first);
+    assert_eq!(first.note.as_deref(), Some(TRUSTED));
+    assert_eq!(certificate_of(kept, site), Some(pin_of(ftp).to_hex()));
+
+    first
+}
+
+/// `done` (a connection) is closed and connected again, as the list does: nothing is asked and the saved password is used.
+fn reconnect(ftp: &FtpFixture, kept: &Kept, site: &SavedSite, done: SavedConnectOutcome, prompt: &Arc<CertAnswers>) {
+    let ConnectOutcome::Connected { site: open, .. } = done.outcome else {
+        unreachable!("connected above");
+    };
+
+    block_on(ftp.remotes.disconnect(open)).expect("closed");
+
+    let again = connect(kept, ftp, &site.id, None, false, prompt).expect("an outcome");
+
+    assert_connected(&again);
+    assert_eq!(again.note, None);
+    assert_eq!(prompt.questions(), 1);
+    assert_eq!(ftp.server.passwords(), [PASSWORD, PASSWORD]);
+}
+
 #[test]
 fn a_certificate_that_is_not_trusted_is_asked_about_and_refused_when_the_user_says_no() {
     let kinds = [
@@ -89,13 +121,10 @@ fn yes_keeps_the_certificate_with_the_connection_and_the_next_connect_asks_nothi
     let (ftp, kept, site) = ftps(CertKind::SelfSigned);
     let prompt = CertAnswers::new(true);
 
-    let first = connect(&kept, &ftp, &site.id, None, false, &prompt).expect("an outcome");
+    let first = yes_first(&ftp, &kept, &site, &prompt);
 
-    assert_asks(&first);
-    assert_eq!(first.note.as_deref(), Some(TRUSTED));
     assert_clean(first.note.as_deref().unwrap_or_default(), &ftp, &kept);
     assert_eq!(prompt.questions(), 1);
-    assert_eq!(certificate_of(&kept, &site), Some(pin_of(&ftp).to_hex()));
     assert_eq!(first.site.expect("record").certificate, Some(pin_of(&ftp).to_hex()));
     assert_eq!(
         ftp.server.password_attempts(),
@@ -113,23 +142,13 @@ fn yes_keeps_the_certificate_with_the_connection_and_the_next_connect_asks_nothi
     );
     assert_eq!(prompt.questions(), 1, "not asked again");
 
-    // Closed and connected again, as the list does: the saved password is used and nothing is asked.
-    let ConnectOutcome::Connected { site: open, .. } = done.outcome else {
-        unreachable!("connected above");
-    };
-
-    block_on(ftp.remotes.disconnect(open)).expect("closed");
-
-    let again = connect(&kept, &ftp, &site.id, None, false, &prompt).expect("an outcome");
-
-    assert_connected(&again);
-    assert_eq!(again.note, None);
-    assert_eq!(prompt.questions(), 1);
-    assert_eq!(ftp.server.passwords(), [PASSWORD, PASSWORD]);
+    reconnect(&ftp, &kept, &site, done, &prompt);
 }
 
 #[test]
-fn a_saved_password_is_used_on_the_retry_after_yes_and_not_before() {
+fn a_saved_password_is_not_sent_to_a_certificate_that_was_just_trusted_and_is_used_once_it_is_kept() {
+    // A connection that used to pass the system's trust and has a saved password meets a certificate it does not trust (a
+    // server in the middle): one Yes must not hand it the password of the keychain.
     let (ftp, kept, site) = ftps(CertKind::SelfSigned);
     let remembered = SavedSite {
         has_password: true,
@@ -140,16 +159,65 @@ fn a_saved_password_is_used_on_the_retry_after_yes_and_not_before() {
     kept.book().put(remembered).expect("flagged");
 
     let prompt = CertAnswers::new(true);
-    let done = connect(&kept, &ftp, &site.id, None, false, &prompt).expect("an outcome");
+
+    yes_first(&ftp, &kept, &site, &prompt);
+
+    assert!(kept.passwords.calls().is_empty(), "the keychain was not read");
+    assert_eq!(ftp.server.password_attempts(), 0, "no password was sent");
+    assert!(
+        prompt.asked.lock().expect("questions")[0].has_password,
+        "the question is told that a saved password is not sent"
+    );
+
+    // The password typed once signs in over the certificate that is kept, and is kept again.
+    let done = connect(&kept, &ftp, &site.id, Some(PASSWORD), true, &prompt).expect("an outcome");
 
     assert_connected(&done);
-    assert_eq!(done.note.as_deref(), Some(TRUSTED));
     assert_eq!(
-        kept.passwords.calls(),
-        ["get"],
-        "read once, after the certificate was trusted"
+        done.note.as_deref(),
+        Some("The password was saved in the system keychain.")
     );
     assert_eq!(ftp.server.passwords(), [PASSWORD]);
+
+    // From then on the pin and the saved password go together, and nothing is asked.
+    reconnect(&ftp, &kept, &site, done, &prompt);
+
+    assert_eq!(kept.passwords.calls(), ["set", "get"]);
+}
+
+#[test]
+fn a_connect_that_fails_after_yes_still_says_that_the_certificate_is_trusted() {
+    let (ftp, kept, site) = ftps(CertKind::SelfSigned);
+    let pool = ftp.remotes.pool().expect("a pool");
+    // The pool goes away while the user decides, so the connect that Yes was for cannot be made.
+    let prompt = CertAnswers::doing(true, Some(Box::new(move || pool.shut_down())));
+    let failed = connect(&kept, &ftp, &site.id, None, false, &prompt);
+
+    assert_eq!(
+        fixed(failed, &ftp, &kept),
+        (IpcErrorCode::Io, format!("the connection is closed {TRUSTED}"))
+    );
+    assert_eq!(certificate_of(&kept, &site), Some(pin_of(&ftp).to_hex()));
+}
+
+#[test]
+fn a_connect_asked_the_same_goes_on_with_the_certificate_that_another_one_kept() {
+    let (ftp, kept, site) = ftps(CertKind::SelfSigned);
+    let (book, id, hex) = (kept.book(), site.id.clone(), pin_of(&ftp).to_hex());
+    let prompt = CertAnswers::doing(
+        true,
+        Some(Box::new(move || {
+            let mut site = book.get(&id).expect("record");
+
+            site.certificate = Some(hex.clone());
+            book.put(site).expect("another connect kept it");
+        })),
+    );
+    let done = connect(&kept, &ftp, &site.id, None, false, &prompt).expect("an outcome");
+
+    assert_asks(&done);
+    assert_eq!(done.note.as_deref(), Some(TRUSTED));
+    assert_eq!(certificate_of(&kept, &site), Some(pin_of(&ftp).to_hex()));
 }
 
 #[test]

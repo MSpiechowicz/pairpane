@@ -126,12 +126,15 @@ impl Saved {
             let mut trusted = None;
             let outcome = match attempt(pin.as_ref(), answer) {
                 // The certificate is not one the system trusts: a saved connection may be told to trust it (once, and
-                // only when no answer was typed, so that no question comes after a password was).
+                // only when no answer was typed, so that no question comes after a password was). The connect after Yes
+                // has no saved password (see `trust.rs`): the server that asks for one gets the question for it.
                 Err(error) if may_ask => match parts.trust(&start, &error, prompt.as_ref()) {
                     Some((pin, note)) => {
                         trusted = Some(note);
 
-                        attempt(Some(&pin), None).map_err(|error| connect_error(&error))?
+                        // Whatever it comes to, the user is told that the certificate is kept, also when it is an error.
+                        pool.connect_pinned(&target, None, Some(&pin), Arc::clone(&prompt))
+                            .map_err(|error| connect_error(&noted(&error, note)))?
                     }
                     None => return Err(connect_error(&error)),
                 },
@@ -162,6 +165,11 @@ impl Saved {
         })
         .await?
     }
+}
+
+/// `error` with `note` after its text, so that a connect that failed still says what was done before it.
+fn noted(error: &io::Error, note: &str) -> io::Error {
+    io::Error::new(error.kind(), format!("{error} {note}"))
 }
 
 /// The notes of one connect, as one text (each is a sentence), or `None` when there are none.

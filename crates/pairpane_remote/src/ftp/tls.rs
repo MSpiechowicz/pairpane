@@ -6,12 +6,15 @@
 //! reason is kept in a [`Slot`] the connection can ask. A refused certificate is final: there is no fallback to plain FTP and
 //! nothing is sent but the handshake.
 //!
-//! A saved connection may hold a pin ([`CertPin`]): the certificate the user chose to trust although the system does not. The
-//! system's verifier still judges first, and a certificate it accepts needs no pin. One it refuses is accepted when its
-//! SHA-256 is the pin, except a revoked one, which never is: the name, the dates and the chain are not looked at then (that
-//! is what the pin is for), but the signature of the handshake is checked against the certificate's key, as for any other,
-//! so the server must hold the key. A certificate that is not the pinned one is refused as changed. Without a pin, the
-//! refusal carries the certificate's pin, so that the app may ask the user about it.
+//! A saved connection may hold a pin ([`CertPin`]): the certificate the user chose to trust although the system does not.
+//! The system's verifier still judges first, and a certificate it accepts needs no pin (the pin adds trust and does not
+//! restrict: a certificate the system trusts passes whatever the pin is). One it refuses is accepted when its SHA-256 is
+//! the pin, but only for a problem the user may trust by hand (not trusted, another name, dates): never a revoked one, nor
+//! one whose check failed or could not be made (the revocation status is unknown, the certificate is not for this use, an
+//! error that is not about the certificate). The name, the dates and the chain are not looked at then (that is what the pin
+//! is for), but the signature of the handshake is checked against the certificate's key, as for any other, so the server
+//! must hold the key. A certificate that is not the pinned one is refused as changed. Without a pin, the refusal carries the
+//! certificate's pin, so that the app may ask the user about it.
 //!
 //! One [`Tls`] belongs to a site. Its connections share a session store: a server that requires the data connection to
 //! resume the session of the control connection (vsftpd's `require_ssl_reuse`) finds it there.
@@ -47,7 +50,7 @@ pub(super) enum Refused {
     Revoked,
     /// A certificate that is not the one trusted for the connection (its pin).
     Changed,
-    /// The check itself failed.
+    /// The check itself failed, or could not be made.
     Other,
 }
 
@@ -61,6 +64,12 @@ impl Refused {
                 | CertificateError::NotValidYet
                 | CertificateError::NotValidYetContext { .. } => Self::Expired,
                 CertificateError::Revoked => Self::Revoked,
+                // The check could not be made (the revocation status is unknown or out of date, the certificate is not for
+                // this use): nothing the user may trust by hand.
+                CertificateError::UnknownRevocationStatus
+                | CertificateError::ExpiredRevocationList
+                | CertificateError::InvalidPurpose
+                | CertificateError::InvalidPurposeContext { .. } => Self::Other,
                 _ => Self::NotTrusted,
             },
             _ => Self::Other,
@@ -179,7 +188,9 @@ impl ServerCertVerifier for CheckedVerifier {
         let reason = Refused::of(&error);
         let seen = CertPin::of_der(end_entity);
 
-        if reason == Refused::Revoked {
+        // Only a certificate that the user may trust by hand is accepted for its pin: not a revoked one, and not one whose
+        // check failed or could not be made.
+        if reason.problem().is_none() {
             self.slot.set(reason, seen);
 
             return Err(error);
@@ -293,7 +304,7 @@ mod tests {
 
     /// A verifier that judges every certificate the same way.
     #[derive(Debug)]
-    struct Fixed(Result<(), CertificateError>);
+    struct Fixed(Result<(), TlsError>);
 
     impl ServerCertVerifier for Fixed {
         fn verify_server_cert(
@@ -306,7 +317,7 @@ mod tests {
         ) -> Result<ServerCertVerified, TlsError> {
             match &self.0 {
                 Ok(()) => Ok(ServerCertVerified::assertion()),
-                Err(cause) => Err(TlsError::InvalidCertificate(cause.clone())),
+                Err(error) => Err(error.clone()),
             }
         }
 
@@ -338,6 +349,11 @@ mod tests {
     /// What a verifier that the system judges `judged` and that holds `pin` says of the certificate `DER`, with the slot it
     /// wrote to and whether the pin was what accepted it.
     fn verdict(judged: Result<(), CertificateError>, pin: Option<&[u8]>) -> (bool, Option<Refused>, bool) {
+        failure(judged.map_err(TlsError::InvalidCertificate), pin)
+    }
+
+    /// [`verdict`] for any error of the system's verifier.
+    fn failure(judged: Result<(), TlsError>, pin: Option<&[u8]>) -> (bool, Option<Refused>, bool) {
         let slot = Slot::default();
         let relied = Arc::new(AtomicBool::new(false));
         let verifier = CheckedVerifier {
@@ -404,6 +420,29 @@ mod tests {
             verdict(Err(CertificateError::Revoked), None),
             (false, Some(Refused::Revoked), false)
         );
+    }
+
+    #[test]
+    fn a_certificate_whose_check_failed_or_could_not_be_made_is_refused_whatever_the_pin_says() {
+        let cases = [
+            TlsError::InvalidCertificate(CertificateError::UnknownRevocationStatus),
+            TlsError::InvalidCertificate(CertificateError::ExpiredRevocationList),
+            TlsError::InvalidCertificate(CertificateError::InvalidPurpose),
+            TlsError::General("the check failed".to_owned()),
+        ];
+
+        for error in cases {
+            assert_eq!(
+                failure(Err(error.clone()), Some(DER)),
+                (false, Some(Refused::Other), false),
+                "{error:?}"
+            );
+            assert_eq!(
+                failure(Err(error.clone()), None),
+                (false, Some(Refused::Other), false),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]

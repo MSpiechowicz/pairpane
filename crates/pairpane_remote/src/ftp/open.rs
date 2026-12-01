@@ -128,5 +128,8 @@ fn open_site(
     let owned = Arc::clone(shared);
     let admitted = call(&handle, async move { owned.admit(site).await })?;
 
+    // A connect to the same server that was first holds the place: its site is handed over only as a held one is.
+    trusts(&admitted, pin)?;
+
     Ok(admitted.outcome())
 }
