@@ -2,7 +2,7 @@
 //! it needs a keychain that is unlocked).
 
 use pairpane_core::archive::Password;
-use pairpane_core::model::{SavedSite, server_binding};
+use pairpane_core::model::{RemoteProtocol, SavedSite, server_binding};
 use pretty_assertions::assert_eq;
 
 use crate::keychain::{account, keychain_error};
@@ -23,6 +23,9 @@ fn site(id: &str) -> SavedSite {
         key_file: None,
         path: None,
         has_password: true,
+        protocol: RemoteProtocol::Sftp,
+        certificate: None,
+        plain_accepted: false,
     }
 }
 

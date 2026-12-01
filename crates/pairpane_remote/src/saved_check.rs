@@ -2,7 +2,7 @@
 
 use std::io;
 
-use pairpane_core::model::{SavedSite, SavedSiteInput};
+use pairpane_core::model::{RemoteProtocol, SavedSite, SavedSiteInput};
 use pairpane_core::vfs::RemotePath;
 
 use crate::error::fail;
@@ -120,6 +120,9 @@ pub fn site_from(input: SavedSiteInput, id: String, has_password: bool) -> io::R
         key_file: key_file.map(str::to_owned),
         path: path.map(str::to_owned),
         has_password,
+        protocol: RemoteProtocol::Sftp,
+        certificate: None,
+        plain_accepted: false,
     })
 }
 
@@ -135,6 +138,9 @@ pub(crate) fn check_normal(site: &SavedSite) -> io::Result<()> {
         key_file: site.key_file.clone(),
         path: site.path.clone(),
         keep_password: site.has_password,
+        protocol: RemoteProtocol::Sftp,
+        accept_plain: false,
+        keep_certificate: false,
     };
 
     if site_from(input, site.id.clone(), site.has_password)? == *site {

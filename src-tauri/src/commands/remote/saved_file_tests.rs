@@ -15,7 +15,7 @@ use super::saved::Saved;
 
 #[test]
 fn a_file_that_cannot_be_used_is_told_in_the_list_and_never_changed() {
-    let newer = br#"{"version":2,"sites":[]}"#.to_vec();
+    let newer = br#"{"version":3,"sites":[]}"#.to_vec();
     let cases: [(&str, Vec<u8>); 4] = [
         ("damaged", b"not json".to_vec()),
         ("damaged", br#"{"version":1,"sites":[],"extra":1}"#.to_vec()),

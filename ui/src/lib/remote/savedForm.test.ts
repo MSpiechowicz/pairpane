@@ -16,6 +16,9 @@ describe('toSavedInput', () => {
       keyFile: null,
       path: '/srv/data',
       keepPassword: true,
+      protocol: 'sftp',
+      acceptPlain: false,
+      keepCertificate: false,
     });
     expect(toSavedInput({ ...FORM, user: '', port: '', path: ' ' }, 'a'.repeat(32), false)).toMatchObject({
       id: 'a'.repeat(32),

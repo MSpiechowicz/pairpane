@@ -87,5 +87,8 @@ export function toSavedInput(form: SavedForm, id: string | null, keepPassword: b
     keyFile: target.keyFile,
     path: path === '' ? null : path,
     keepPassword,
+    protocol: 'sftp',
+    acceptPlain: false,
+    keepCertificate: false,
   };
 }
