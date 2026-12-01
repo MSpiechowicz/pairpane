@@ -151,6 +151,21 @@ fn by_mlst(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
     }
 }
 
+/// The size of the file at `path` as the server says now: `MLST` when it has it, else (and for a link, which `MLST` tells only
+/// of itself) `SIZE`. Never the listing of the folder, which may be a look from before.
+pub(super) fn current_size(lease: &mut Leased, path: &RemotePath) -> io::Result<u64> {
+    if lease.conn().features.machine
+        && let Some(Found { meta, sized: true, .. }) = by_mlst(lease, path)?
+        && meta.kind == RemoteKind::File
+    {
+        return Ok(meta.size);
+    }
+
+    let wire = wire(path.as_str())?;
+
+    lease.ask(true, |conn| conn.stream.size(wire)).map(|size| size as u64)
+}
+
 /// What the listing of the folder of `path` says of it; `None` when there is no such folder or name in it.
 ///
 /// No call that looks at a path has a flag to cancel with, so the listing is not cancelled; it ends within

@@ -223,7 +223,7 @@ impl Drop for Watch {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::ftp) mod tests {
     use std::io::Read;
     use std::net::TcpListener;
     use std::time::Duration;
@@ -231,7 +231,7 @@ mod tests {
     use super::*;
 
     /// A connected pair of sockets, and the cut of the first.
-    fn pair() -> (TcpStream, TcpStream, Arc<Cut>) {
+    pub(in crate::ftp) fn pair() -> (TcpStream, TcpStream, Arc<Cut>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
         let client = TcpStream::connect(listener.local_addr().expect("an address")).expect("connected");
         let (server, _) = listener.accept().expect("accepted");

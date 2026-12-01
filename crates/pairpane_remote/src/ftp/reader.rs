@@ -23,8 +23,22 @@
 //! there. With a reply (`226`) the server says it was sent whole, and that is believed; with no reply such a file fails. A
 //! plain FTP stream has no integrity to lose, and keeps the rule as it was (see [`is_whole_without_reply`]). Listings rest
 //! on the server's reply alone (see [`listing`](super::listing)).
+//!
+//! The reply is not enough for the one case that remains: a secure stream that was `Cut` and a `226` that came. The server's
+//! reply says what it sent, not what arrived, and someone on the way who cut the data connection after a whole number of
+//! records (the file had grown since its size was announced, and the records add up to the old size) may relay the `226`
+//! too. So the server is asked for the size of the file once more, on the control connection (which is protected by its
+//! own TLS), and the file is taken only if that is the number of bytes that were read; a file that has another size by now
+//! (or whose size cannot be had) fails, with fixed words. That costs one more exchange for each file whose stream ends
+//! without the closing message; a plain stream, and one that ended with it, are not asked.
+//!
+//! A read is also watched on the clock (see [`watch`](super::watch)). The library's TLS keeps reading inside one call for
+//! as long as the socket gives bytes that make no data (a server may send tickets without end), and a call that does not
+//! return cannot look at the stop flag or at [`poll`]'s own limit. So the data connection gets a watch that lasts for one
+//! read (not for the time between two): when no data has come within the request limit the connection is shut down from
+//! outside, and the read ends with a timeout. During such a flood it is that limit, and not a stop, that ends the read.
 
-use std::io;
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -34,9 +48,14 @@ use super::conn::Transfer;
 use super::error::from_io;
 use super::fs::FtpFs;
 use super::lease::Leased;
-use super::look::{by_listing, follow, gone, look, mdtm, wire};
+use super::look::{by_listing, current_size, follow, gone, look, mdtm, wire};
 use super::poll;
-use crate::error::{cancelled, closed, fail};
+use super::watch::Watch;
+use crate::error::{cancelled, closed, fail, timed_out};
+
+/// For tests: the paths of the files whose data is taken to have ended [`Ended::Cut`], whatever way it did.
+#[cfg(test)]
+pub(crate) static FORCE_CUT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Opens `path`: what the server says of it, then `RETR`.
 pub(super) fn open(fs: &FtpFs, path: &RemotePath) -> io::Result<Box<dyn RemoteReader>> {
@@ -47,6 +66,7 @@ pub(super) fn open(fs: &FtpFs, path: &RemotePath) -> io::Result<Box<dyn RemoteRe
     Ok(Box::new(FtpReader {
         lease: Some(lease),
         transfer: Some(transfer),
+        path: path.clone(),
         meta,
         secure,
         wait,
@@ -110,6 +130,7 @@ struct FtpReader {
     /// Held until the transfer is over: the connection is not used for anything else meanwhile.
     lease: Option<Leased>,
     transfer: Option<Transfer>,
+    path: RemotePath,
     meta: RemoteMeta,
     /// The TLS of the data connection ends without its closing message when the server closes the socket (see
     /// [`Reading::secure`](super::listing::Reading)).
@@ -144,31 +165,62 @@ impl FtpReader {
 
     /// The data connection ended (`ended`: how): the server's reply says whether the whole file was sent, and the
     /// connection is put away. Without a reply (the control connection is lost or timed out) a file of exactly the announced
-    /// size is whole anyway if the stream's end can be trusted (see the module's words); the connection is not put away then.
+    /// size is whole anyway if the stream's end can be trusted (see the module's words); the connection is closed then. A
+    /// stream that cannot be trusted is checked with the size the server says now (see [`settle`]).
     fn finish(&mut self, ended: Ended) -> io::Result<usize> {
         let (Some(transfer), Some(lease)) = (self.transfer.take(), self.lease.as_mut()) else {
             return Ok(0);
         };
-
-        match lease.finish(transfer) {
-            Ok(()) => {
-                self.lease = None;
-
-                Ok(0)
-            }
-            Err(error) if is_whole_without_reply(self.secure, ended, self.received, self.meta.size, &error) => {
+        let reply = lease.finish(transfer);
+        let outcome = match settle(self.secure, ended, reply, self.received, self.meta.size) {
+            Ok(Settled::Whole) => Ok(()),
+            Ok(Settled::WholeWithoutReply) => {
                 lease.spoil();
-                self.lease = None;
 
-                Ok(0)
+                Ok(())
             }
+            Ok(Settled::Recheck) => recheck(current_size(lease, &self.path), self.received),
+            Err(error) => Err(error),
+        };
+
+        if outcome.is_err() {
+            lease.spoil();
+        }
+
+        self.lease = None;
+
+        match outcome {
+            Ok(()) => Ok(0),
             Err(error) => {
-                lease.spoil();
-                self.lease = None;
                 self.failed = Some((error.kind(), error.to_string()));
 
                 Err(error)
             }
+        }
+    }
+
+    /// How a data connection that gave the end of the data ended.
+    fn ended(&self) -> Ended {
+        #[cfg(test)]
+        if FORCE_CUT
+            .lock()
+            .is_ok_and(|paths| paths.iter().any(|path| path == self.path.as_str()))
+        {
+            return Ended::Cut;
+        }
+
+        Ended::Closed
+    }
+
+    /// A read failed with `error`: the reader fails (see [`fail`](Self::fail)), unless the user asked to stop, which is
+    /// what a read that gave up after the stop is.
+    fn read_failed(&mut self, error: io::Error, cancel: &AtomicBool) -> io::Error {
+        let error = self.fail(error);
+
+        if cancel.load(Ordering::Relaxed) {
+            cancelled()
+        } else {
+            error
         }
     }
 }
@@ -196,6 +248,55 @@ fn is_whole_without_reply(secure: bool, ended: Ended, received: u64, size: u64, 
     received == size && is_silent(error) && (!secure || ended == Ended::Closed)
 }
 
+/// What the end of the data of a file comes to, with the server's reply to go by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    /// The file is whole.
+    Whole,
+    /// The file is whole, though the reply is missing: the connection is closed.
+    WholeWithoutReply,
+    /// The reply says it was sent whole, but a secure stream that was cut may have been cut by someone on the way: the
+    /// size the server says now decides (see [`recheck`]).
+    Recheck,
+}
+
+/// Whether a file whose data ended (`ended`) and whose last `reply` is this one is whole: see the module's words.
+///
+/// # Errors
+///
+/// The reply, when it says that the transfer failed or the file does not add up without it.
+fn settle(secure: bool, ended: Ended, reply: io::Result<()>, received: u64, size: u64) -> io::Result<Settled> {
+    match reply {
+        Ok(()) if secure && ended == Ended::Cut => Ok(Settled::Recheck),
+        Ok(()) => Ok(Settled::Whole),
+        Err(error) if is_whole_without_reply(secure, ended, received, size, &error) => Ok(Settled::WholeWithoutReply),
+        Err(error) => Err(error),
+    }
+}
+
+/// The file is whole when its size now (`current`, or why it cannot be had) is the number of bytes that were read.
+fn recheck(current: io::Result<u64>, received: u64) -> io::Result<()> {
+    if current? == received {
+        Ok(())
+    } else {
+        Err(fail(io::ErrorKind::Other, "the file changed while it was being read"))
+    }
+}
+
+/// One read of the transfer within `wait` of no data, and whether the `watch` on the connection (which lasts for this
+/// read) fired: the connection was shut down from outside, and what the read gave is not to be used.
+fn read_watched(
+    source: &mut impl Read,
+    buf: &mut [u8],
+    cancel: &AtomicBool,
+    wait: Duration,
+    watch: Watch,
+) -> (io::Result<usize>, bool) {
+    let read = poll::read(source, buf, cancel, wait);
+
+    (read, watch.end())
+}
+
 impl RemoteReader for FtpReader {
     fn read(&mut self, buf: &mut [u8], cancel: &AtomicBool) -> io::Result<usize> {
         // A read of nothing says nothing of the end of the data: it must not end the transfer.
@@ -215,12 +316,18 @@ impl RemoteReader for FtpReader {
             return Err(self.fail(closed()));
         }
 
-        let Some(transfer) = self.transfer.as_mut() else {
+        let (Some(lease), Some(transfer)) = (self.lease.as_mut(), self.transfer.as_mut()) else {
             return Ok(0);
         };
+        let watch = lease.conn().watch(self.wait);
+        let (read, fired) = read_watched(transfer, buf, cancel, self.wait, watch);
 
-        match poll::read(transfer, buf, cancel, self.wait) {
-            Ok(0) => self.finish(Ended::Closed),
+        if fired {
+            return Err(self.read_failed(timed_out(), cancel));
+        }
+
+        match read {
+            Ok(0) => self.finish(self.ended()),
             Ok(count) => {
                 self.received += count as u64;
 
@@ -229,16 +336,7 @@ impl RemoteReader for FtpReader {
             // The stop came while the read waited for the server: nothing was lost, and the reader stays as it was.
             Err(error) if error.kind() == io::ErrorKind::Interrupted => Err(cancelled()),
             Err(error) if self.secure && error.kind() == io::ErrorKind::UnexpectedEof => self.finish(Ended::Cut),
-            Err(error) => {
-                let error = self.fail(from_io(&error));
-
-                // A read that gave up after the user asked to stop is the stop, not a failure.
-                Err(if cancel.load(Ordering::Relaxed) {
-                    cancelled()
-                } else {
-                    error
-                })
-            }
+            Err(error) => Err(self.read_failed(from_io(&error), cancel)),
         }
     }
 
@@ -254,67 +352,5 @@ impl Drop for FtpReader {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn error(kind: io::ErrorKind) -> io::Error {
-        io::Error::from(kind)
-    }
-
-    #[test]
-    fn a_secure_stream_cut_without_its_closing_message_is_not_whole_without_a_reply() {
-        for kind in [io::ErrorKind::ConnectionAborted, io::ErrorKind::TimedOut] {
-            assert!(
-                !is_whole_without_reply(true, Ended::Cut, 100, 100, &error(kind)),
-                "{kind:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_secure_stream_that_was_closed_in_order_is_whole_without_a_reply_when_the_size_adds_up() {
-        for kind in [io::ErrorKind::ConnectionAborted, io::ErrorKind::TimedOut] {
-            assert!(
-                is_whole_without_reply(true, Ended::Closed, 100, 100, &error(kind)),
-                "{kind:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_plain_stream_keeps_the_rule_however_it_ended() {
-        for ended in [Ended::Closed, Ended::Cut] {
-            assert!(
-                is_whole_without_reply(false, ended, 100, 100, &error(io::ErrorKind::ConnectionAborted)),
-                "{ended:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_size_that_does_not_add_up_is_never_whole() {
-        for (secure, ended) in [(true, Ended::Closed), (false, Ended::Closed), (false, Ended::Cut)] {
-            for received in [99, 101] {
-                let error = error(io::ErrorKind::ConnectionAborted);
-
-                assert!(!is_whole_without_reply(secure, ended, received, 100, &error));
-            }
-        }
-    }
-
-    #[test]
-    fn a_reply_that_says_no_is_never_taken_for_a_missing_one() {
-        for kind in [
-            io::ErrorKind::Other,
-            io::ErrorKind::NotFound,
-            io::ErrorKind::PermissionDenied,
-        ] {
-            for (secure, ended) in [(true, Ended::Closed), (false, Ended::Closed), (false, Ended::Cut)] {
-                assert!(
-                    !is_whole_without_reply(secure, ended, 100, 100, &error(kind)),
-                    "{kind:?}"
-                );
-            }
-        }
-    }
-}
+#[path = "reader_tests.rs"]
+mod tests;

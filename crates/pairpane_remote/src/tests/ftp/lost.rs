@@ -168,8 +168,16 @@ fn a_file_cut_in_the_middle_fails_its_item_and_leaves_nothing() {
 
     let ended = jobs.ended(job);
 
-    assert_eq!(ended.outcome, Outcome::Done);
-    assert_eq!(ended.failed(), ["big.bin"], "{ended:?}");
-    assert_clean(&std::io::Error::other(ended.errors[0].error.message.clone()), port, &[]);
+    // A server gone in the middle of the only item either fails that item, or (when the engine's next look already finds
+    // it unreachable) ends the job as failed: both are right, and neither leaves a partial file.
+    let message = match &ended.outcome {
+        Outcome::Done => {
+            assert_eq!(ended.failed(), ["big.bin"], "{ended:?}");
+            ended.errors[0].error.message.clone()
+        }
+        Outcome::Failed { error } => error.message.clone(),
+        other => panic!("the job ended as {other:?}"),
+    };
+    assert_clean(&std::io::Error::other(message), port, &[]);
     assert_eq!(jobs.local_tree(), Vec::<String>::new(), "no partial file is left");
 }

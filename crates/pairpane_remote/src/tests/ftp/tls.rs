@@ -2,12 +2,15 @@
 //! no password, and no plain FTP in place of FTPS.
 
 use std::io::ErrorKind;
+use std::sync::atomic::AtomicBool;
 
 use pairpane_core::model::{ConnectOutcome, RemoteProtocol};
 use pretty_assertions::assert_eq;
 
 use super::{Ftp, PASSWORD, list, names, read_file};
+use crate::ftp::FORCE_CUT;
 use crate::test_server::ftp::{CertKind, FtpSettings, Tls};
+use crate::tests::path;
 
 fn refused_for(cert: CertKind, message: &str) {
     let ftp = Ftp::new(FtpSettings {
@@ -112,4 +115,71 @@ fn the_certificate_is_checked_against_the_name_as_typed() {
     let connected = ftp.connect_target(&target, Some(PASSWORD)).expect("connected");
 
     assert!(matches!(connected, ConnectOutcome::Connected { .. }), "{connected:?}");
+}
+
+/// Takes the data of `name` to have ended without the closing message of TLS (what someone on the way makes of it).
+fn cut_data_of(name: &str) {
+    FORCE_CUT.lock().expect("the list").push(format!("/{name}"));
+}
+
+#[test]
+fn a_file_whose_secure_data_was_cut_is_whole_when_the_server_still_says_its_size() {
+    let ftp = Ftp::with_tls(Tls::Required);
+
+    ftp.server.put("cut-same.bin", b"ten bytes!!");
+    cut_data_of("cut-same.bin");
+
+    let fs = ftp.fs(RemoteProtocol::Ftps);
+
+    assert_eq!(read_file(&*fs, "/cut-same.bin").expect("a file"), b"ten bytes!!");
+
+    // The connection went back whole, and the next read is on it.
+    assert_eq!(read_file(&*fs, "/cut-same.bin").expect("a file"), b"ten bytes!!");
+    assert_eq!(ftp.server.connections(), 1);
+}
+
+#[test]
+fn a_file_whose_secure_data_was_cut_fails_when_it_has_another_size_by_now() {
+    let ftp = Ftp::with_tls(Tls::Required);
+
+    ftp.server.put("cut-grown.bin", b"ten bytes!!");
+    cut_data_of("cut-grown.bin");
+
+    let fs = ftp.fs(RemoteProtocol::Ftps);
+    let mut reader = fs.open_read(&path("/cut-grown.bin")).expect("a file");
+
+    let cancel = AtomicBool::new(false);
+    let mut buffer = [0_u8; 64];
+
+    // The server opened the file when the first bytes came. A longer file takes its place after that (the server goes on
+    // sending the one it opened), as a file that has grown does.
+    assert!(reader.read(&mut buffer[..4], &cancel).expect("the first bytes") > 0);
+
+    let root = ftp.server.root();
+
+    std::fs::write(root.join("cut-grown.new"), b"ten bytes!! and more").expect("written");
+    std::fs::rename(root.join("cut-grown.new"), root.join("cut-grown.bin")).expect("replaced");
+
+    let error = loop {
+        match reader.read(&mut buffer, &cancel) {
+            Ok(0) => panic!("the file was taken as whole"),
+            Ok(_) => {}
+            Err(error) => break error,
+        }
+    };
+
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert_eq!(error.to_string(), "the file changed while it was being read");
+    ftp.assert_clean(&error);
+
+    // The failure is the reader's for good, and the site opens a connection for the next call.
+    assert_eq!(
+        reader.read(&mut buffer, &cancel).expect_err("failed").to_string(),
+        "the file changed while it was being read"
+    );
+    assert_eq!(names(&*fs, "/"), ["cut-grown.bin"]);
+    assert_eq!(
+        read_file(&*fs, "/cut-grown.bin").expect("the new file"),
+        b"ten bytes!! and more"
+    );
 }

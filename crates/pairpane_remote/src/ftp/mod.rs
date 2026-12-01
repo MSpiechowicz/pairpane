@@ -51,6 +51,8 @@ mod target_tests;
 pub(crate) use fs::FtpFs;
 pub(crate) use hooks::Hooks;
 pub(crate) use open::connect;
+#[cfg(test)]
+pub(crate) use reader::FORCE_CUT;
 pub(crate) use site::FtpSite;
 pub(crate) use target::{FtpTarget, check};
 
