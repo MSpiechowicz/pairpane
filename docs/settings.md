@@ -86,24 +86,61 @@ and what cannot be read (no permission, a name that is not valid text) is left o
 100 000 files the list is cut. Ctrl+B or Esc stops a walk that takes long, and what was found so far is listed.
 
 
-## Saved SFTP connections
+## Saved connections (SFTP, FTPS, FTP)
 
-The Connect dialog (and the command palette, with "Connect to <name>") can keep a connection: its name, host, port, user,
-key file and start folder.
+The Connect dialog (and the command palette, with "Connect to <name>") can keep a connection: its name, protocol (SFTP,
+FTPS or FTP), host, port, user, key file (SFTP only) and start folder.
 
-- They are kept in `sites.json` in the same folder as `settings.json`, written only by Pairpane (do not edit it by hand).
-  A file Pairpane cannot read, or one written by a newer version, is left as it is: the list shows why and nothing is
-  saved until you move the file away.
+- They are kept in `sites.json` in the same folder as `settings.json`, written only by Pairpane (do not edit it by hand;
+  the built-in editor refuses it). The file may be at most 64 KiB and hold at most 200 connections, and it is written
+  atomically with owner-only permissions (0600). A file Pairpane cannot read, or one written by a newer version, is left
+  as it is: the list shows why and nothing is saved until you move the file away.
+- A list with only SFTP connections is written as `"version": 1`, as before. Saving an FTP or FTPS connection makes the
+  file `"version": 2`. An older version of Pairpane shows a version 2 file as "written by a newer version" and never
+  rewrites it, so after going back to an older version your saved connections are not listed (and none can be saved)
+  until you move `sites.json` away or use the newer version again.
 - `sites.json` never holds a password. A password is kept only in the system keychain (the macOS Keychain, the Windows
   Credential Manager or the Secret Service on Linux), under the service `com.mspiechowicz.pairpane` and the account
-  `sftp-password-<id>-<binding>` (the connection's id and a short code of its host, port and user), and only when you tick
-  **Remember password** and the server accepted it. It is sent only when the server asks for a password, after the SSH
-  agent and your key files were tried, and only to the server it was saved for: a connection whose host, port or user were
-  changed in `sites.json` by hand finds no saved password. On a system without a keychain a password is never saved, and
-  never put in a file instead. A password typed for a server that was connected already is not saved.
-- Host keys follow the same rules as any connection: an unknown key is asked about, a changed key is refused.
+  `sftp-password-<id>-<binding>` for SFTP or `ftps-password-<id>-<binding>` for FTPS (the connection's id and a short code
+  of its protocol, host, port and user), and only when you tick **Remember password** and the server accepted it. An SFTP
+  password is sent only when the server asks for a password, after the SSH agent and your key files were tried; every
+  password is sent only to the server it was saved for: a connection whose host, port or user were changed in
+  `sites.json` by hand finds no saved password. On a system without a keychain a password is never saved, and never put
+  in a file instead. A password typed for a server that was connected already is not saved.
+- The password of a plain FTP connection is never saved (**Remember password** is not offered): it would travel
+  unencrypted, so it is typed each time.
+- SFTP host keys follow the same rules as any connection: an unknown key is asked about, a changed key is refused.
 - Changing the host, port or user of a saved connection removes its saved password; forgetting a connection removes its
-  saved password first. A password whose connection had its host, port or user changed in `sites.json` by hand is not
-  found again by Pairpane: remove its `sftp-password-…` entry in your keychain app.
-- To remove everything by hand, quit Pairpane, delete `sites.json` and the `sftp-password-…` entries of the service
-  above in your keychain app.
+  saved password first.
+
+### Plain FTP
+
+Saving a plain FTP connection needs **Connect without encryption** to be ticked once, in the dialog. Connecting it from
+the list or the command palette then asks nothing more. The acceptance is kept only while the protocol, host, port and
+user stay the same; change one of them and tick it again. A plain FTP connection that has no acceptance in `sites.json`
+(a hand-edited file) is refused before anything is sent: change the saved connection and tick the box.
+
+### Trusted certificates (FTPS)
+
+A saved FTPS connection can keep a certificate you decide to trust. When the server's certificate is refused because it is
+not trusted, is for another name or has expired, and the connection has no certificate kept yet, Pairpane asks you in a
+dialog showing the server, the connection's name, the reason and the certificate's SHA-256 fingerprint. If you answer
+yes, the fingerprint is written to `sites.json` (as `certificate`) and the connection is tried again with it; if you
+answer no, nothing is written and the connection is refused. A revoked certificate is never offered and cannot be kept.
+
+- A kept certificate is checked like an SSH host key: the server must present exactly that end-entity certificate (its
+  SHA-256 fingerprint) and prove in the TLS handshake that it holds its key. The name, the dates and the chain are not
+  checked. It applies to the control and the data connections of that connection.
+- A different certificate than the one kept is refused without a question, and no password is sent.
+- To trust a different certificate, edit the connection and untick **Keep trusted certificate** (the editor shows the
+  fingerprint), or change its protocol, host, port or user: the certificate is removed and you are asked again at the
+  next connection. The page of the app cannot set a certificate; only the answer to the dialog does.
+- Connections that are not saved (the Connect dialog without saving) never keep a certificate: an untrusted one is
+  refused; save the connection to be able to trust it.
+
+### Removing by hand
+
+A password whose connection had its host, port or user changed in `sites.json` by hand is not found again by Pairpane:
+remove its `sftp-password-…` or `ftps-password-…` entry in your keychain app. To remove everything by hand, quit
+Pairpane, delete `sites.json` and the `sftp-password-…` and `ftps-password-…` entries of the service above in your
+keychain app.

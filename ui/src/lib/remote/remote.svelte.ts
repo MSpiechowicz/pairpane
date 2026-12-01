@@ -186,9 +186,12 @@ export class Remote {
     }
   }
 
-  /** Whether a `kind` of secret can be kept for the saved connection: `previous` if that was chosen already, else as the connection has one. */
+  /**
+   * Whether a `kind` of secret can be kept for the saved connection: `previous` if that was chosen already, else as the
+   * connection has one. The password of a plain FTP connection is never kept.
+   */
   #remember(kind: SecretKind, previous: boolean | null): boolean | null {
-    if (kind !== 'password' || this.site === undefined || !this.saved.keychain) {
+    if (kind !== 'password' || this.site === undefined || this.site.protocol === 'ftp' || !this.saved.keychain) {
       return null;
     }
 

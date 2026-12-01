@@ -7,6 +7,7 @@
 
   import ProtocolChoice from './ProtocolChoice.svelte';
   import type { Remote } from './remote.svelte';
+  import SavedEditing from './SavedEditing.svelte';
   import SavedList from './SavedList.svelte';
   import { formOf, toSavedInput } from './savedForm';
   import { defaultPort, toTarget } from './target';
@@ -14,6 +15,8 @@
 
   /** Said when Connect is tried over plain FTP before the warning is accepted. */
   const UNCONFIRMED = 'Tick Connect without encryption to connect over plain FTP.';
+  /** Said when a plain FTP connection is to be kept before the warning is accepted. */
+  const UNCONFIRMED_SAVE = 'Tick Connect without encryption to save a plain FTP connection.';
 
   let { remote }: { remote: Remote } = $props();
 
@@ -33,6 +36,8 @@
   /** The saved connection the fields change (Save keeps them as it), and whether its saved password stays. */
   let editing = $state.raw<SavedSite | undefined>();
   let keep = $state(true);
+  /** Whether the certificate trusted for the edited connection stays. */
+  let keepCertificate = $state(true);
   /** Why the fields cannot be sent or kept; the server's own refusal is `remote.failure`. */
   let problem = $state<string | undefined>();
   /** What Save did. */
@@ -44,8 +49,8 @@
   const named = $derived(remote.hosts.find((candidate) => candidate.alias === host.trim()));
   const saved = $derived(remote.saved);
   const sftp = $derived(protocol === 'sftp');
-  /** Why the connection cannot be kept; only SFTP connections can be yet. */
-  const unsaveable = $derived(sftp ? undefined : 'FTP connections cannot be saved yet.');
+  /** The connection that is changed is a plain FTP one that was accepted, and the fields still name its server and user. */
+  const acceptedBefore = $derived(editing?.protocol === 'ftp' && editing.plainAccepted && sameServer(editing));
 
   // What was accepted for one server, account and protocol is not for another.
   $effect(() => {
@@ -55,7 +60,7 @@
 
   // The reminder to tick the box goes once it is ticked, or when there is no box any more.
   $effect(() => {
-    if (problem === UNCONFIRMED && (confirmed || protocol !== 'ftp')) {
+    if ((problem === UNCONFIRMED || problem === UNCONFIRMED_SAVE) && (confirmed || protocol !== 'ftp')) {
       problem = undefined;
     }
   });
@@ -66,6 +71,13 @@
       editing = undefined;
     }
   });
+
+  /** The fields name the server and the user of `site` (the host in any case of letters), as the app compares them. */
+  function sameServer(site: SavedSite): boolean {
+    const typed = port.trim();
+
+    return host.trim().toLowerCase() === site.host.toLowerCase() && (typed === '' ? null : Number(typed)) === site.port && (user.trim() || null) === site.user;
+  }
 
   /** Plain FTP is not tried before the user has accepted that it is not encrypted (Enter in a field comes here too). */
   const unconfirmed = $derived(protocol === 'ftp' && !confirmed);
@@ -95,14 +107,22 @@
 
   async function save() {
     done = undefined;
-    problem = unsaveable ?? saved.problem;
+    problem = saved.problem;
     if (problem !== undefined) {
       return;
     }
 
-    const input = toSavedInput({ name, host, user, port, keyFile, path, protocol }, editing?.id ?? null, keep);
+    const choices = { keepPassword: keep, acceptPlain: confirmed, keepCertificate: editing?.certificate != null && keepCertificate };
+    const input = toSavedInput({ name, host, user, port, keyFile, path, protocol }, editing?.id ?? null, choices);
     if (typeof input === 'string') {
       problem = input;
+      return;
+    }
+
+    // A plain FTP connection is kept once it is accepted: now, or when it was, for this server and user.
+    if (protocol === 'ftp' && !confirmed && !acceptedBefore) {
+      problem = UNCONFIRMED_SAVE;
+      choice?.focus();
       return;
     }
 
@@ -114,14 +134,15 @@
 
     editing = kept;
     keep = true;
+    keepCertificate = true;
     done = `Saved “${displayName(kept.name)}”.`;
   }
 
   function edit(site: SavedSite) {
-    ({ name, host, user, port, keyFile, path } = formOf(site));
-    protocol = 'sftp';
+    ({ name, host, user, port, keyFile, path, protocol } = formOf(site));
     editing = site;
     keep = true;
+    keepCertificate = true;
     problem = undefined;
     done = undefined;
   }
@@ -198,17 +219,15 @@
     </label>
   </div>
   {#if editing}
-    <p class="hint">
-      Changing “{displayName(editing.name)}”.
-      <button class="link" type="button" onclick={stopEditing}>Save as a new connection instead</button>
-    </p>
-    {#if editing.hasPassword}
-      <label class="check"><input type="checkbox" bind:checked={keep} />Keep saved password</label>
-      <p class="hint">Changing the host, port or user removes the saved password.</p>
-    {/if}
+    <SavedEditing site={editing} bind:keep bind:keepCertificate onStop={stopEditing} />
   {/if}
   {#if !sftp}
-    <p class="hint">The port is {defaultPort(protocol)} when it is left empty. {unsaveable}</p>
+    <p class="hint">The port is {defaultPort(protocol)} when it is left empty.</p>
+  {/if}
+  {#if protocol === 'ftps'}
+    <p class="hint">A certificate the system does not trust is refused. Save the connection, then connect to it from the list to check its fingerprint and trust it.</p>
+  {:else if protocol === 'ftp'}
+    <p class="hint">The password of a plain FTP connection is never kept.</p>
   {/if}
   <p class="hint">
     The password or passphrase, if one is needed, is asked for next. It is kept in memory only, until you quit; the password of a saved connection can
@@ -227,7 +246,6 @@
     busy={remote.busy}
     confirm="Connect"
     alternate="Save"
-    alternateDisabled={!sftp}
     disabled={unconfirmed}
     onConfirm={submit}
     onAlternate={save}
@@ -248,14 +266,5 @@
 
   .labelled :global(.field) {
     min-width: 0;
-  }
-
-  .link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    cursor: pointer;
-    text-decoration: underline;
   }
 </style>

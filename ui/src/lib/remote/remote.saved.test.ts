@@ -241,4 +241,39 @@ describe('Remote and the saved connections', () => {
     remote.cancelSecret();
     expect(remote.modal).toBe(false);
   });
+
+  it('connects to a saved plain FTP connection by its id, as it does any other: nothing about encryption is asked', async () => {
+    const plain = saved('Plain', { protocol: 'ftp', plainAccepted: true, port: null });
+    const { remote, sent } = await world([answer(CONNECTED, plain)]);
+
+    await remote.connectSaved(plain);
+
+    expect(sent()).toEqual([{ id: plain.id, secret: null, kind: null, remember: false }]);
+    expect(sent('remote_connect')).toEqual([]);
+    expect(remote.prompt).toBeUndefined();
+  });
+
+  it('offers no choice to keep the password of a plain FTP connection, keychain or not', async () => {
+    const plain = saved('Plain', { protocol: 'ftp', plainAccepted: true });
+    const { remote, sent } = await world([answer(ASK, plain), answer(CONNECTED, plain)]);
+    await remote.show();
+
+    await remote.connectSaved(plain);
+    expect(remote.prompt).toMatchObject({ remember: null });
+    remote.setRemember(true);
+    expect(remote.prompt?.remember).toBeNull();
+    await remote.submitSecret('hunter2');
+
+    expect(sent()[1]).toEqual({ id: plain.id, secret: 'hunter2', kind: 'password', remember: false });
+  });
+
+  it('offers the choice to keep the password of an FTPS connection, as for an SFTP one', async () => {
+    const files = saved('Files', { protocol: 'ftps', hasPassword: true, certificate: 'ab'.repeat(32) });
+    const { remote } = await world([answer(ASK, files)]);
+    await remote.show();
+
+    await remote.connectSaved(files);
+
+    expect(remote.prompt).toMatchObject({ remember: true });
+  });
 });
