@@ -56,7 +56,7 @@ describe('the Connect dialog', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
 
-    expect(sent()).toEqual([{ target: { host: 'work', port: 2200, user: null, keyFile: null }, secret: null, kind: null }]);
+    expect(sent()).toEqual([{ target: { host: 'work', port: 2200, user: null, keyFile: null, protocol: 'sftp' }, secret: null, kind: null }]);
   });
 
   it('refuses a host left empty and a port that is none, without asking the server', async () => {

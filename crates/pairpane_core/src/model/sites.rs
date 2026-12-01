@@ -3,7 +3,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::remote::{ConnectOutcome, ConnectTarget};
+use super::remote::{ConnectOutcome, ConnectTarget, RemoteProtocol};
 
 /// A server connection the user saved: what the Connect dialog collects, under a name. A password is never part of it:
 /// it is kept in the system keychain, and `has_password` only says that there is one.
@@ -29,13 +29,14 @@ pub struct SavedSite {
 }
 
 impl SavedSite {
-    /// Where to connect: the four fields [`ConnectTarget`] holds.
+    /// Where to connect: the saved host, port, user and key file as a [`ConnectTarget`], over SFTP (the only protocol that is saved).
     pub fn target(&self) -> ConnectTarget {
         ConnectTarget {
             host: self.host.clone(),
             port: self.port,
             user: self.user.clone(),
             key_file: self.key_file.clone(),
+            protocol: RemoteProtocol::Sftp,
         }
     }
 }
@@ -228,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn target_has_the_four_fields_to_connect_with() {
+    fn target_is_an_sftp_connection_with_the_saved_fields() {
         assert_eq!(
             site().target(),
             ConnectTarget {
@@ -236,6 +237,7 @@ mod tests {
                 port: Some(2222),
                 user: Some("me".to_owned()),
                 key_file: Some("~/.ssh/id_work".to_owned()),
+                protocol: RemoteProtocol::Sftp,
             }
         );
     }

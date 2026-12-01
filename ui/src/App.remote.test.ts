@@ -35,8 +35,8 @@ describe('connecting to a server', () => {
     await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(1));
     expect(backend.sent('remote_open')[0]).toMatchObject({ pane: 'left', site: 3, dir: '/home/ann', child: null });
     expect(backend.sent('remote_connect')).toEqual([
-      { target: { host: 'work', port: null, user: null, keyFile: null }, secret: null, kind: null },
-      { target: { host: 'work', port: null, user: null, keyFile: null }, secret: 'pw', kind: 'password' },
+      { target: { host: 'work', port: null, user: null, keyFile: null, protocol: 'sftp' }, secret: null, kind: null },
+      { target: { host: 'work', port: null, user: null, keyFile: null, protocol: 'sftp' }, secret: 'pw', kind: 'password' },
     ]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

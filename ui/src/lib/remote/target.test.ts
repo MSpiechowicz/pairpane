@@ -6,7 +6,7 @@ const form = (extra: Partial<Parameters<typeof toTarget>[0]> = {}) => ({ host: '
 
 describe('toTarget', () => {
   it('sends only the host when the other fields are empty: the configuration decides the rest', () => {
-    expect(toTarget(form())).toEqual({ host: 'files.example.com', port: null, user: null, keyFile: null });
+    expect(toTarget(form())).toEqual({ host: 'files.example.com', port: null, user: null, keyFile: null, protocol: 'sftp' });
   });
 
   it('trims what was typed and reads the port as a number', () => {
@@ -15,6 +15,7 @@ describe('toTarget', () => {
       port: 2222,
       user: 'ann',
       keyFile: '~/.ssh/work',
+      protocol: 'sftp',
     });
   });
 

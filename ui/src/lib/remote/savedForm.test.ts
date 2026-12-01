@@ -61,7 +61,7 @@ describe('a saved connection in the form', () => {
   });
 
   it('is connected to as its host, port, user and key say', () => {
-    expect(targetOf(saved('Work', { keyFile: '/k' }))).toEqual({ host: 'work.example', port: 2222, user: 'ann', keyFile: '/k' });
+    expect(targetOf(saved('Work', { keyFile: '/k' }))).toEqual({ host: 'work.example', port: 2222, user: 'ann', keyFile: '/k', protocol: 'sftp' });
   });
 
   it('is described as user@host:port as far as it says them', () => {

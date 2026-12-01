@@ -6,6 +6,21 @@ use ts_rs::TS;
 #[ts(export)]
 pub struct SiteId(#[ts(type = "number")] pub u64);
 
+/// The protocol a connection speaks. SFTP runs over SSH; FTPS is FTP inside TLS (explicit, `AUTH TLS`); plain FTP is not
+/// encrypted, so it is only used when the user chose it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum RemoteProtocol {
+    /// SFTP over SSH, the default.
+    #[default]
+    Sftp,
+    /// FTP over TLS.
+    Ftps,
+    /// FTP without encryption.
+    Ftp,
+}
+
 /// Where to connect, as the Connect dialog collects it. Only what the user typed: a secret is sent apart from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +34,9 @@ pub struct ConnectTarget {
     pub user: Option<String>,
     /// The private key file to try first; `null` for the configured and the default keys.
     pub key_file: Option<String>,
+    /// The protocol to speak; SFTP when a request does not say (the field is always present in what the app sends).
+    #[serde(default)]
+    pub protocol: RemoteProtocol,
 }
 
 /// What kind of secret a server asks for.
@@ -124,21 +142,40 @@ mod tests {
             port: Some(2222),
             user: None,
             key_file: Some("/home/me/.ssh/id_work".to_owned()),
+            protocol: RemoteProtocol::Ftps,
         };
 
         assert_eq!(
             serde_json::to_value(&target).expect("serializable"),
-            json!({ "host": "files.example", "port": 2222, "user": null, "keyFile": "/home/me/.ssh/id_work" })
+            json!({
+                "host": "files.example", "port": 2222, "user": null, "keyFile": "/home/me/.ssh/id_work",
+                "protocol": "ftps"
+            })
         );
+
+        let plain = json!({ "host": "h", "port": null, "user": "u", "keyFile": null, "protocol": "ftp" });
+        let expected = ConnectTarget {
+            host: "h".to_owned(),
+            port: None,
+            user: Some("u".to_owned()),
+            key_file: None,
+            protocol: RemoteProtocol::Ftp,
+        };
         assert_eq!(
-            serde_json::from_value::<ConnectTarget>(json!({ "host": "h", "port": null, "user": "u", "keyFile": null }))
-                .expect("deserializable"),
-            ConnectTarget {
-                host: "h".to_owned(),
-                port: None,
-                user: Some("u".to_owned()),
-                key_file: None,
-            }
+            serde_json::from_value::<ConnectTarget>(plain).expect("deserializable"),
+            expected
+        );
+    }
+
+    #[test]
+    fn connect_target_without_a_protocol_is_sftp() {
+        let older = json!({ "host": "h", "port": null, "user": "u", "keyFile": null });
+
+        assert_eq!(
+            serde_json::from_value::<ConnectTarget>(older)
+                .expect("deserializable")
+                .protocol,
+            RemoteProtocol::Sftp
         );
     }
 

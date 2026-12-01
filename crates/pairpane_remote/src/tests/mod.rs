@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pairpane_core::archive::Password;
-use pairpane_core::model::{ConnectOutcome, ConnectTarget, SecretKind, SecretReason, SiteId};
+use pairpane_core::model::{ConnectOutcome, ConnectTarget, RemoteProtocol, SecretKind, SecretReason, SiteId};
 use pairpane_core::vfs::{RemoteFs, RemotePath};
 use russh::keys::PrivateKey;
 use tempfile::TempDir;
@@ -292,6 +292,7 @@ pub(super) fn target_of(addr: SocketAddr) -> ConnectTarget {
         port: Some(addr.port()),
         user: Some(USER.to_owned()),
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     }
 }
 

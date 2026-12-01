@@ -30,7 +30,7 @@ export function formOf(site: SavedSite): SavedForm {
 
 /** Where `site` is connected to, as the Connect dialog's fields would say it. */
 export function targetOf(site: SavedSite): ConnectTarget {
-  return { host: site.host, port: site.port, user: site.user, keyFile: site.keyFile };
+  return { host: site.host, port: site.port, user: site.user, keyFile: site.keyFile, protocol: 'sftp' };
 }
 
 /** `user@host:port`, as far as the connection says them. */
@@ -73,5 +73,14 @@ export function toSavedInput(form: SavedForm, id: string | null, keepPassword: b
     return 'The start folder must be an absolute path on the server.';
   }
 
-  return { id, name, ...target, path: path === '' ? null : path, keepPassword };
+  return {
+    id,
+    name,
+    host: target.host,
+    port: target.port,
+    user: target.user,
+    keyFile: target.keyFile,
+    path: path === '' ? null : path,
+    keepPassword,
+  };
 }

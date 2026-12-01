@@ -24,5 +24,5 @@ export function toTarget(form: ConnectForm): ConnectTarget | string {
     return `The port is a number from ${PORTS.min} to ${PORTS.max}.`;
   }
 
-  return { host, port, user: form.user.trim() || null, keyFile: form.keyFile.trim() || null };
+  return { host, port, user: form.user.trim() || null, keyFile: form.keyFile.trim() || null, protocol: 'sftp' };
 }

@@ -9,26 +9,39 @@ rust-version.workspace = true
 publish = false
 
 [features]
-# The in-process SSH and SFTP server the tests talk to; also for the app's tests that need a server to connect to.
-test-server = ["dep:tempfile"]
+# The in-process SSH, SFTP and FTP servers the tests talk to; also for the app's tests that need a server to connect to.
+test-server = ["dep:tempfile", "dep:libunftp", "dep:unftp-sbe-fs", "dep:rcgen", "dep:async-trait", "dep:unftp-core"]
 
 [dependencies]
+async-trait = { workspace = true, optional = true }
 base64.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 keyring.workspace = true
+libunftp = { workspace = true, optional = true }
 pairpane_core = { path = "../pairpane_core" }
+rcgen = { workspace = true, optional = true }
 russh.workspace = true
 russh-sftp.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
 sha1.workspace = true
+suppaftp.workspace = true
 tempfile = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["io-util", "net"] }
 tracing.workspace = true
+unftp-core = { workspace = true, optional = true }
+unftp-sbe-fs = { workspace = true, optional = true }
 zeroize.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+libunftp.workspace = true
 pretty_assertions.workspace = true
+rcgen.workspace = true
 tempfile.workspace = true
+unftp-core.workspace = true
+unftp-sbe-fs.workspace = true
 
 # Key files are opened without waiting (`O_NONBLOCK`), then checked on the open file; in the lockfile already.
 [target.'cfg(unix)'.dependencies]

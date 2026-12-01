@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{
-    ConnectOutcome, ConnectTarget, IpcErrorCode, SavedConnectOutcome, SavedSite, SavedSiteInput, SecretKind, SiteId,
+    ConnectOutcome, ConnectTarget, IpcErrorCode, RemoteProtocol, SavedConnectOutcome, SavedSite, SavedSiteInput,
+    SecretKind, SiteId,
 };
 use pairpane_core::ops::MAX_NAME_UNITS;
 use pairpane_remote::test_server::{Settings, TestServer, USER};
@@ -103,6 +104,7 @@ impl Fixture {
             port: Some(self.server.addr.port()),
             user: Some(USER.to_owned()),
             key_file: None,
+            protocol: RemoteProtocol::Sftp,
         }
     }
 

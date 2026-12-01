@@ -7,7 +7,7 @@ import { PaneTabs } from '$lib/panes/tabs.svelte';
 import { arrive, deliverRemote, entry, fakeBackend, remoteStart } from '../../../tests/panes';
 import { Remote } from './remote.svelte';
 
-const TARGET: ConnectTarget = { host: 'files', port: null, user: null, keyFile: null };
+const TARGET: ConnectTarget = { host: 'files', port: null, user: null, keyFile: null, protocol: 'sftp' };
 const CONNECTED: ConnectOutcome = { kind: 'connected', site: 5, label: 'ann@files', home: '/home/ann' };
 const ASK: ConnectOutcome = { kind: 'secretNeeded', reason: null, secret: 'password', wrong: false, other: null };
 

@@ -5,7 +5,7 @@
 use std::io;
 use std::sync::atomic::Ordering;
 
-use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId};
+use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, RemoteProtocol, SecretKind, SiteId};
 use pairpane_remote::UnknownHost;
 use tauri::async_runtime::block_on;
 
@@ -105,6 +105,7 @@ fn without_a_pool_the_commands_refuse_and_the_suggestions_are_empty() {
         port: None,
         user: None,
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     };
 
     let refused = block_on(remotes.connect(target, None, None, Answers::new(true))).expect_err("refused");
@@ -123,6 +124,7 @@ fn a_target_that_is_not_valid_is_refused_before_any_connection() {
         port: None,
         user: None,
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     };
 
     let refused = block_on(fixture.remotes.connect(target, None, None, Answers::new(true))).expect_err("refused");

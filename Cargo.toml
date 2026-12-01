@@ -199,6 +199,24 @@ russh-sftp = "4.0.0"
 # Dev only (pairpane_remote's tests): the stream of connections a fake ssh-agent on a Unix socket is served from; in the
 # lockfile already through russh.
 tokio-stream = { version = "0.1.19", default-features = false, features = ["net"] }
+# FTP and FTPS sites (pairpane_remote::ftp). `suppaftp` is the control channel and the data transfers only, with the `rustls-ring`
+# feature (rustls on the `ring` backend, never aws-lc-rs and no OpenSSL); no default features, so no async runtime of its own.
+# Listings are read through our own capped reader. `rustls` is named here for the client configuration and the certificate
+# checks (TLS 1.2 and 1.3, `ring` only) and `rustls-platform-verifier` decides who is trusted: the system's own certificate
+# store, as for the other connections of the app.
+suppaftp = { version = "13.1.0", default-features = false, features = ["rustls-ring"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+# Test servers only (pairpane_remote's `test-server` feature and its dev dependencies, never in a release build): an
+# in-process FTP and FTPS server over a temporary folder (`libunftp` with the `ring` backend: its default features pull in
+# aws-lc-rs, and a metrics endpoint nobody needs), a certificate authority and server certificates for the TLS tests
+# (`rcgen`, `ring` only), and `async-trait` and `unftp-core` (the `Authenticator` trait, which `libunftp` does not
+# re-export) for the authenticator that counts the password attempts.
+libunftp = { version = "0.25.1", default-features = false, features = ["ring"] }
+unftp-sbe-fs = "0.4.1"
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+async-trait = "0.1.92"
+unftp-core = "0.1.1"
 # Dev dependencies
 pretty_assertions = "1.4"
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
