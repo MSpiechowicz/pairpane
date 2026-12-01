@@ -3,6 +3,7 @@
 //! Its host key is made when it starts; nothing here is a real key, and nothing touches the user's files or agent.
 
 mod files;
+pub mod ftp;
 mod open;
 mod pump;
 mod real;

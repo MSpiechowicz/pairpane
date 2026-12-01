@@ -1,0 +1,74 @@
+//! A site the pool holds: an SSH site (SFTP) or an FTP site (FTPS and plain FTP). The pool asks the same of both; what
+//! differs is what a connection is.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use pairpane_core::model::{ConnectOutcome, SiteId};
+use pairpane_core::vfs::RemoteFs;
+
+use crate::ftp::{FtpFs, FtpSite};
+use crate::sftp::SftpFs;
+use crate::site::{Site, SiteKey};
+
+/// A connected site of the pool.
+#[derive(Clone)]
+pub(crate) enum Held {
+    Ssh(Arc<Site>),
+    Ftp(Arc<FtpSite>),
+}
+
+impl Held {
+    pub(crate) fn id(&self) -> SiteId {
+        match self {
+            Self::Ssh(site) => site.id,
+            Self::Ftp(site) => site.id,
+        }
+    }
+
+    pub(crate) fn key(&self) -> &SiteKey {
+        match self {
+            Self::Ssh(site) => &site.key,
+            Self::Ftp(site) => &site.key,
+        }
+    }
+
+    pub(crate) fn outcome(&self) -> ConnectOutcome {
+        match self {
+            Self::Ssh(site) => site.outcome(),
+            Self::Ftp(site) => site.outcome(),
+        }
+    }
+
+    /// The calls a pane's listing makes on the site.
+    pub(crate) fn fs(&self) -> Arc<dyn RemoteFs> {
+        match self {
+            Self::Ssh(site) => Arc::new(SftpFs::new(Arc::clone(site))),
+            Self::Ftp(site) => Arc::new(FtpFs::new(Arc::clone(site))),
+        }
+    }
+
+    /// Forgets that opening a connection failed, so that the next call tries it (the user asked to connect).
+    pub(crate) fn forgive(&self) {
+        match self {
+            Self::Ssh(site) => site.forgive(),
+            Self::Ftp(site) => site.forgive(),
+        }
+    }
+
+    /// Closes the site for good.
+    pub(crate) async fn close(&self) {
+        match self {
+            Self::Ssh(site) => site.close().await,
+            Self::Ftp(site) => site.close().await,
+        }
+    }
+
+    /// Closes the connections that were not used for `idle`; they open again when used.
+    pub(crate) async fn close_if_idle(&self, idle: Duration) {
+        match self {
+            Self::Ssh(site) => site.close_if_idle(idle).await,
+            Self::Ftp(site) => site.close_if_idle(idle).await,
+        }
+    }
+}

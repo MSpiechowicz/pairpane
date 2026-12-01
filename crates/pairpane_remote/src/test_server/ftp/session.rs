@@ -1,0 +1,344 @@
+//! One control connection of the scripted server ([`Script`]): reads commands, answers with the script's replies, and
+//! sends the script's data on a passive data connection.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use super::HOST;
+use super::script::{Payload, Script, Shared};
+
+/// The longest command line read; a longer one is read to its end and dropped, so a client cannot make the server hold it.
+const MAX_LINE: u64 = 8192;
+
+/// How long a data connection is waited for after `PASV`.
+const DATA_WAIT: Duration = Duration::from_secs(10);
+
+/// How much goes out in one write on a data connection.
+const CHUNK: usize = 16 * 1024;
+
+/// Serves one control connection until it ends or the server stops.
+pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared) {
+    let Ok(writer) = stream.try_clone() else { return };
+    let mut session = Session {
+        script,
+        shared,
+        writer,
+        data: None,
+    };
+    let mut reader = BufReader::new(stream);
+
+    session.say(&script.greeting);
+
+    while let Some(line) = read_command(&mut reader) {
+        if shared.stopping.load(Ordering::Acquire) {
+            return;
+        }
+
+        shared.commands.lock().expect("commands").push(line.clone());
+
+        let (verb, argument) = line.split_once(' ').unwrap_or((&line, ""));
+        let verb = verb.to_ascii_uppercase();
+
+        if let Some(text) = script.hang_ups.get(&verb) {
+            session.say(text);
+
+            let _ = session.writer.shutdown(Shutdown::Both);
+
+            return;
+        }
+
+        if !session.command(&verb, argument) {
+            let _ = session.writer.shutdown(Shutdown::Both);
+
+            return;
+        }
+    }
+}
+
+/// The next command line (without its end), or `None` at the end of the connection.
+fn read_command(reader: &mut BufReader<TcpStream>) -> Option<String> {
+    let mut line = Vec::new();
+
+    loop {
+        let before = line.len();
+        let read = reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut line).ok()?;
+
+        if read == 0 {
+            return None;
+        }
+
+        if line.ends_with(b"\n") {
+            break;
+        }
+
+        // Too long: keep reading to its end, and keep none of it.
+        if line.len() as u64 >= MAX_LINE {
+            line.clear();
+
+            let mut rest = Vec::new();
+
+            loop {
+                rest.clear();
+
+                match reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut rest) {
+                    Ok(0) | Err(_) => return None,
+                    Ok(_) if rest.ends_with(b"\n") => break,
+                    Ok(_) => {}
+                }
+            }
+
+            return Some(String::new());
+        }
+
+        if line.len() == before {
+            return None;
+        }
+    }
+
+    Some(String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']).to_owned())
+}
+
+struct Session<'a> {
+    script: &'a Script,
+    shared: &'a Shared,
+    writer: TcpStream,
+    /// The data listener opened by the last `PASV` or `EPSV`.
+    data: Option<TcpListener>,
+}
+
+impl Session<'_> {
+    /// Sends `text` (whole lines, with the script's sentinel on the lines that begin with a code).
+    fn say(&mut self, text: &str) {
+        let mut out = String::new();
+
+        for line in text.lines() {
+            out.push_str(line);
+
+            let coded = line.len() >= 4
+                && line.as_bytes()[..3].iter().all(u8::is_ascii_digit)
+                && matches!(line.as_bytes()[3], b' ' | b'-');
+
+            if let (Some(sentinel), true) = (&self.script.sentinel, coded) {
+                out.push(' ');
+                out.push_str(sentinel);
+            }
+
+            out.push_str("\r\n");
+        }
+
+        let _ = self.writer.write_all(out.as_bytes());
+    }
+
+    /// The script's reply to `verb`, or `default`.
+    fn reply(&mut self, verb: &str, default: &str) {
+        let text = self
+            .script
+            .replies
+            .get(verb)
+            .map_or_else(|| default.to_owned(), Clone::clone);
+
+        self.say(&text);
+    }
+
+    /// Answers one command; whether the connection goes on.
+    fn command(&mut self, verb: &str, argument: &str) -> bool {
+        match verb {
+            "QUIT" => {
+                self.reply(verb, "221 Goodbye");
+
+                return false;
+            }
+            "USER" => self.reply(verb, "331 Password required"),
+            "PASS" => self.reply(verb, "230 Signed in"),
+            "SYST" => self.reply(verb, "215 UNIX Type: L8"),
+            "FEAT" => {
+                let text = if self.script.features.is_empty() {
+                    "211 No features".to_owned()
+                } else {
+                    let lines: Vec<String> = self
+                        .script
+                        .features
+                        .iter()
+                        .map(|feature| format!(" {feature}"))
+                        .collect();
+
+                    format!("211-Features:\r\n{}\r\n211 End", lines.join("\r\n"))
+                };
+
+                self.reply(verb, &text);
+            }
+            "OPTS" | "TYPE" | "NOOP" => self.reply(verb, "200 Done"),
+            "PWD" => self.reply(verb, "257 \"/\" is the current folder"),
+            "CWD" | "CDUP" => self.reply(verb, "250 Done"),
+            "SIZE" => {
+                let size = self.script.size.unwrap_or_else(|| self.script.file.len());
+
+                self.reply(verb, &format!("213 {size}"));
+            }
+            "MDTM" => self.reply(verb, "213 20240102030405"),
+            "MLST" => {
+                let size = self.script.size.unwrap_or_else(|| self.script.file.len());
+
+                self.reply(
+                    verb,
+                    &format!(
+                        "250-Listing\r\n type=file;size={size};modify=20240102030405;UNIX.mode=0644; {argument}\r\n250 End"
+                    ),
+                );
+            }
+            "PASV" | "EPSV" => self.passive(verb),
+            "LIST" | "NLST" => self.transfer(verb, &self.script.listing.clone()),
+            "MLSD" => self.transfer(verb, &self.script.mlsd.clone()),
+            "RETR" => self.transfer(verb, &self.script.file.clone()),
+            _ => self.reply(verb, "502 Not implemented"),
+        }
+
+        true
+    }
+
+    /// Opens the data listener and says where it is.
+    fn passive(&mut self, verb: &str) {
+        let Ok(listener) = TcpListener::bind((HOST, 0)) else {
+            return self.say("425 No data port");
+        };
+        let port = listener.local_addr().map_or(0, |addr| addr.port());
+        let text = if verb == "EPSV" {
+            format!("229 Entering Extended Passive Mode (|||{port}|)")
+        } else {
+            let [a, b, c, d] = self.script.pasv_ip;
+
+            format!(
+                "227 Entering Passive Mode ({a},{b},{c},{d},{},{})",
+                port / 256,
+                port % 256
+            )
+        };
+
+        self.data = Some(listener);
+        self.reply(verb, &text);
+    }
+
+    /// The data command `verb`: the first reply, the payload on the data connection, the closing reply.
+    fn transfer(&mut self, verb: &str, payload: &Payload) {
+        let listener = self.data.take();
+
+        self.reply(verb, "150 Opening the data connection");
+
+        // A first reply other than `1xx` (set by the script) ends the command.
+        if !self.script.replies.get(verb).is_none_or(|text| text.starts_with('1')) {
+            return;
+        }
+
+        let Some(data) = listener.and_then(|listener| self.accept(&listener)) else {
+            return self.say("425 No data connection");
+        };
+
+        self.shared.data_connections.fetch_add(1, Ordering::Relaxed);
+
+        let finished = self.send(&data, payload);
+
+        let _ = data.shutdown(Shutdown::Both);
+
+        if finished {
+            let end = self.script.transfer_end.clone();
+
+            self.say(&end);
+        }
+    }
+
+    /// The client's data connection, waiting for it up to [`DATA_WAIT`].
+    fn accept(&self, listener: &TcpListener) -> Option<TcpStream> {
+        listener.set_nonblocking(true).ok()?;
+
+        let deadline = Instant::now() + DATA_WAIT;
+
+        while Instant::now() < deadline && !self.shared.stopping.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).ok()?;
+
+                    return Some(stream);
+                }
+                Err(_) => thread::sleep(Duration::from_millis(5)),
+            }
+        }
+
+        None
+    }
+
+    /// Writes the payload; whether it was all sent (not when the client hung up, the server stopped, or the script stalls).
+    fn send(&self, data: &TcpStream, payload: &Payload) -> bool {
+        let mut sent = 0u64;
+
+        match payload {
+            Payload::Bytes(bytes) => bytes.chunks(CHUNK).all(|piece| self.push(data, piece, &mut sent)),
+            Payload::Repeat { line, times } => {
+                if line.is_empty() {
+                    return true;
+                }
+
+                // A block of many lines: fewer writes.
+                let block: Vec<u8> = line.repeat((CHUNK / line.len()).max(1));
+                let mut left = (line.len() as u64).saturating_mul(*times);
+
+                while left > 0 {
+                    let piece = &block[..block.len().min(usize::try_from(left).unwrap_or(usize::MAX))];
+
+                    if !self.push(data, piece, &mut sent) {
+                        return false;
+                    }
+
+                    left -= piece.len() as u64;
+                }
+
+                true
+            }
+        }
+    }
+
+    /// Writes one piece, or the part of it that the script lets through before it stalls; whether to go on.
+    fn push(&self, mut data: &TcpStream, piece: &[u8], sent: &mut u64) -> bool {
+        if self.shared.stopping.load(Ordering::Acquire) {
+            return false;
+        }
+
+        let allowed = self
+            .script
+            .stall_after
+            .map_or(piece.len() as u64, |limit| limit.saturating_sub(*sent));
+        let stalls = allowed < piece.len() as u64;
+        let part = &piece[..usize::try_from(allowed).unwrap_or(usize::MAX).min(piece.len())];
+
+        if data.write_all(part).is_err() {
+            return false;
+        }
+
+        *sent += part.len() as u64;
+
+        if stalls {
+            self.stall(data);
+        }
+
+        !stalls
+    }
+
+    /// Holds the data connection open and silent until the client closes it or the server stops.
+    fn stall(&self, data: &TcpStream) {
+        if data.set_nonblocking(true).is_err() {
+            return;
+        }
+
+        let mut byte = [0u8; 1];
+
+        while !self.shared.stopping.load(Ordering::Acquire) {
+            if matches!(data.peek(&mut byte), Ok(0)) {
+                return;
+            }
+
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

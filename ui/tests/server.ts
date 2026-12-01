@@ -42,7 +42,7 @@ export async function connectToWork() {
  */
 export async function connectedServer(invoke: Mock, extra: Answers = {}) {
   const backend = await appShown(invoke, { ...serverAnswers, ...extra } as never);
-  await command('connect to sftp');
+  await command('connect to server');
   await connectToWork();
   await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(1));
   backend.listRemote('left', 3, 'ann@work', '/home/ann', [entry('notes.txt')]);

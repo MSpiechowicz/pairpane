@@ -29,7 +29,7 @@ describe('connecting to a server', () => {
   it('the palette’s entry asks for the server, then the password, and lists the home folder in the active pane', async () => {
     const backend = await appShown(invoke, serverAnswers as never);
 
-    await command('connect to sftp');
+    await command('connect to server');
     await connectToWork();
 
     await vi.waitFor(() => expect(backend.sent('remote_open')).toHaveLength(1));
@@ -45,9 +45,9 @@ describe('connecting to a server', () => {
     await appShown(invoke, serverAnswers as never);
 
     await openDrives();
-    await fireEvent.click(await screen.findByRole('button', { name: 'Connect to SFTP server…' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Connect to server…' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Connect to SFTP server' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Connect to server' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Disconnect/ })).not.toBeInTheDocument();
   });
 });

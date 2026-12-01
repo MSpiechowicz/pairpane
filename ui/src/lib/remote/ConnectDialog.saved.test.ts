@@ -64,8 +64,9 @@ describe('the Connect dialog and the saved connections', () => {
   it('shows the list above the fields when there are some, in the order the app gave', async () => {
     await open({ sites: [WORK, saved('Home')] });
 
-    expect(screen.getByRole('list', { name: 'Saved connections' })).toBeInTheDocument();
-    expect(screen.getAllByRole('group').map((row) => row.getAttribute('aria-label'))).toEqual(['Work', 'Home']);
+    const list = screen.getByRole('list', { name: 'Saved connections' });
+    expect(list).toBeInTheDocument();
+    expect(within(list).getAllByRole('group').map((row) => row.getAttribute('aria-label'))).toEqual(['Work', 'Home']);
   });
 
   it('connects to the one that is chosen, by its id', async () => {

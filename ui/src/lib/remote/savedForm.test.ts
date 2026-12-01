@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { saved } from '../../../tests/saved';
 import { describe as describeSite, formOf, MOST_NAME, targetOf, toSavedInput } from './savedForm';
 
-const FORM = { name: ' Work ', host: ' work.example ', user: ' ann ', port: ' 2222 ', keyFile: '', path: ' /srv/data ' };
+const FORM = { name: ' Work ', host: ' work.example ', user: ' ann ', port: ' 2222 ', keyFile: '', path: ' /srv/data ', protocol: 'sftp' as const };
 
 describe('toSavedInput', () => {
   it('trims the fields; what is left empty is the configuration’s, or the home folder', () => {
@@ -42,6 +42,11 @@ describe('toSavedInput', () => {
     expect(toSavedInput({ ...FORM, ...change }, null, true)).toBe(text);
   });
 
+  it.each(['ftps', 'ftp'] as const)('refuses to keep a %s connection, before anything else is checked', (protocol) => {
+    expect(toSavedInput({ ...FORM, protocol }, null, true)).toBe('FTP connections cannot be saved yet.');
+    expect(toSavedInput({ ...FORM, protocol, host: '', name: '' }, null, true)).toBe('FTP connections cannot be saved yet.');
+  });
+
   it('counts a name in characters, not in the units a string is made of', () => {
     expect(toSavedInput({ ...FORM, name: '😀'.repeat(MOST_NAME) }, null, true)).toMatchObject({ name: '😀'.repeat(MOST_NAME) });
     expect(toSavedInput({ ...FORM, name: '😀'.repeat(MOST_NAME + 1) }, null, true)).toBe('The name is longer than 100 characters.');
@@ -57,6 +62,7 @@ describe('a saved connection in the form', () => {
       port: '',
       keyFile: '/k',
       path: '/srv',
+      protocol: 'sftp',
     });
   });
 

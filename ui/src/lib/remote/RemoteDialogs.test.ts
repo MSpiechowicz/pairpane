@@ -32,7 +32,7 @@ describe('the Connect dialog', () => {
   it('has the host, user, port and key file fields, and suggests the hosts of the configuration', async () => {
     await open();
 
-    expect(screen.getByRole('dialog', { name: 'Connect to SFTP server' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Connect to server' })).toBeInTheDocument();
     for (const label of ['Host', 'User', 'Port', 'Key file']) {
       expect(screen.getByLabelText(label)).toBeInTheDocument();
     }

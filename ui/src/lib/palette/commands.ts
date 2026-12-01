@@ -65,7 +65,7 @@ export const COMMANDS: readonly { id: CommandId; label: string }[] = [
   { id: 'editSettings', label: 'Edit settings' },
   { id: 'keyboardShortcuts', label: 'Keyboard shortcuts…' },
   { id: 'devices', label: 'Devices…' },
-  { id: 'connectSftp', label: 'Connect to SFTP server…' },
+  { id: 'connectSftp', label: 'Connect to server…' },
   { id: 'disconnectSftp', label: 'Disconnect from the server' },
   { id: 'checkUpdates', label: 'Check for updates' },
   { id: 'quit', label: 'Quit Pairpane' },

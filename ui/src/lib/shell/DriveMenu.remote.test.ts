@@ -29,10 +29,10 @@ async function menu(onServer: boolean, withRemote = true) {
 }
 
 describe('DriveMenu and servers', () => {
-  it('offers to connect to an SFTP server, which opens the Connect dialog and closes the menu', async () => {
+  it('offers to connect to a server, which opens the Connect dialog and closes the menu', async () => {
     const { remote, onClose } = await menu(false);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Connect to SFTP server…' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect to server…' }));
 
     expect(remote?.shown).toBe(true);
     expect(onClose).toHaveBeenCalledWith(false);
@@ -60,6 +60,6 @@ describe('DriveMenu and servers', () => {
   it('offers neither without a way to connect', async () => {
     await menu(false, false);
 
-    expect(screen.queryByRole('button', { name: /SFTP|Disconnect/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Connect to server|Disconnect/ })).toBeNull();
   });
 });

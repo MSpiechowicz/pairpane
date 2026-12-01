@@ -1,4 +1,5 @@
 import type { ConnectTarget } from '$lib/ipc/bindings/ConnectTarget';
+import type { RemoteProtocol } from '$lib/ipc/bindings/RemoteProtocol';
 
 /** What the Connect dialog's fields hold, as typed. */
 export interface ConnectForm {
@@ -6,6 +7,13 @@ export interface ConnectForm {
   user: string;
   port: string;
   keyFile: string;
+  /** What the connection speaks; SFTP, FTP over TLS or plain FTP. */
+  protocol: RemoteProtocol;
+}
+
+/** The port a protocol listens on when the field is empty. */
+export function defaultPort(protocol: RemoteProtocol): number {
+  return protocol === 'sftp' ? 22 : 21;
 }
 
 /** The lowest and the highest port a server can listen on. */
@@ -24,5 +32,11 @@ export function toTarget(form: ConnectForm): ConnectTarget | string {
     return `The port is a number from ${PORTS.min} to ${PORTS.max}.`;
   }
 
-  return { host, port, user: form.user.trim() || null, keyFile: form.keyFile.trim() || null, protocol: 'sftp' };
+  const user = form.user.trim() || null;
+  if (form.protocol !== 'sftp') {
+    // An FTP server has no configuration to give a user, and no key.
+    return user === null ? 'Enter the user name; anonymous for a public server.' : { host, port, user, keyFile: null, protocol: form.protocol };
+  }
+
+  return { host, port, user, keyFile: form.keyFile.trim() || null, protocol: form.protocol };
 }

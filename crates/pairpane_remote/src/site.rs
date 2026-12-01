@@ -15,13 +15,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pairpane_core::model::{ConnectOutcome, SiteId};
+use pairpane_core::model::{ConnectOutcome, RemoteProtocol, SiteId};
 use russh::keys::PublicKey;
 use tokio::runtime::Handle;
 
 use crate::auth::Secrets;
 use crate::config::PoolConfig;
 use crate::error::{closed, fail};
+use crate::ftp::FtpTarget;
 use crate::link::{self, Link, Opened, Target};
 use crate::terms::Terms;
 use crate::verify::Policy;
@@ -29,17 +30,31 @@ use crate::verify::Policy;
 /// How long a failed reopening is remembered: callers within it get the failure without another attempt.
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
-/// Who a site is: the user, the host (in lower case) and the port. Two requests for the same one share a site.
+/// Who a site is: the protocol, the user, the host (in lower case) and the port. Two requests for the same one share a
+/// site; FTPS and FTP to the same server are two sites, as are SFTP and either.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SiteKey {
+    protocol: RemoteProtocol,
     user: String,
     host: String,
     port: u16,
 }
 
 impl SiteKey {
+    /// The key of an SFTP site.
     pub(crate) fn of(target: &Target) -> Self {
         Self {
+            protocol: RemoteProtocol::Sftp,
+            user: target.user.clone(),
+            host: target.host.to_lowercase(),
+            port: target.port,
+        }
+    }
+
+    /// The key of an FTPS or FTP site.
+    pub(crate) fn ftp(target: &FtpTarget) -> Self {
+        Self {
+            protocol: target.protocol,
             user: target.user.clone(),
             host: target.host.to_lowercase(),
             port: target.port,
@@ -287,14 +302,14 @@ impl Site {
 }
 
 /// Why opening a connection again failed, and when (the errors of this crate carry a fixed text, which is kept).
-struct Failure {
+pub(crate) struct Failure {
     kind: io::ErrorKind,
     message: String,
-    at: Instant,
+    pub(crate) at: Instant,
 }
 
 impl Failure {
-    fn of(error: &io::Error) -> Self {
+    pub(crate) fn of(error: &io::Error) -> Self {
         Self {
             kind: error.kind(),
             message: error.to_string(),
@@ -302,7 +317,7 @@ impl Failure {
         }
     }
 
-    fn error(&self) -> io::Error {
+    pub(crate) fn error(&self) -> io::Error {
         io::Error::new(self.kind, self.message.clone())
     }
 }
