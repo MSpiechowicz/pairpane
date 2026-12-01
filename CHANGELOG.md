@@ -1,3 +1,10 @@
+# [0.44.0](https://github.com/MSpiechowicz/pairpane/compare/v0.43.0...v0.44.0) (2026-12-01)
+
+
+### Features
+
+* **remote:** copy to FTP and FTPS servers, change files there, and move over FTPS (#103) ([d6a4cde](https://github.com/MSpiechowicz/pairpane/commit/d6a4cded3911820da968ad43633c3dce5d14d533)), closes [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96)
+
 # [0.43.0](https://github.com/MSpiechowicz/pairpane/compare/v0.42.0...v0.43.0) (2026-12-01)
 
 
