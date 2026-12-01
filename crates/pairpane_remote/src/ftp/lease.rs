@@ -2,12 +2,12 @@
 
 use std::io;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use suppaftp::types::FtpResult;
+use suppaftp::types::{FtpError, FtpResult};
 
 use super::conn::{FtpConn, Transfer};
-use super::error::in_step;
+use super::error::{code_of, from_reply, in_step};
 use super::site::FtpSite;
 use crate::error::{closed, timed_out};
 
@@ -90,6 +90,30 @@ impl Leased {
 
             transfer.finish()
         })
+    }
+
+    /// The data connection of `transfer` was closed by the server: its last reply, which may say why, waited for `limit` at the
+    /// most. `None` when the server says nothing in time, or says it was whole. The connection is not used again.
+    pub(super) fn reply_after_loss(&mut self, transfer: Transfer, limit: Duration) -> Option<io::Error> {
+        self.spoiled = true;
+
+        let conn = self.conn();
+        let cut = Arc::clone(&conn.cut);
+        let watch = conn.watch(limit.min(conn.request()));
+
+        cut.clear_data();
+
+        let reply = transfer.finish();
+        let fired = watch.end();
+
+        cut.shutdown();
+
+        match reply {
+            Err(FtpError::UnexpectedResponse(response)) if !fired && !self.site.is_closed() => {
+                Some(from_reply(code_of(&response), false))
+            }
+            _ => None,
+        }
     }
 
     /// `error` of a data connection, as it is: the refusal of a certificate takes its place, and the connection is spoiled

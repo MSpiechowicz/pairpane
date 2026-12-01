@@ -58,6 +58,37 @@ fn a_rename_onto_a_name_the_server_has_is_already_exists_and_nothing_is_sent() {
 }
 
 #[test]
+fn a_server_that_does_not_answer_the_look_for_a_name_is_no_answer_that_it_is_free() {
+    // Without `MLST` a name is looked for with `SIZE`, then `CWD`: only a `550` of each says it is not there. A server that does
+    // not do `SIZE` (or does not do `CWD` of a name that is not a folder) leaves it open, and nothing is replaced or overwritten.
+    let no_mlst = || Script::new().features(&["EPSV", "SIZE", "MDTM"]);
+
+    for (what, script) in [
+        ("SIZE 502", no_mlst().reply("SIZE", "502 Not implemented")),
+        ("SIZE 500", no_mlst().reply("SIZE", "500 Syntax error")),
+        ("SIZE 504", no_mlst().reply("SIZE", "504 Not implemented here")),
+        (
+            "CWD 502",
+            no_mlst()
+                .reply("SIZE", ABSENT)
+                .reply_sequence("CWD", &["250 Done", "502 Not implemented"]),
+        ),
+    ] {
+        let (_client, server, fs) = site(script);
+        let renamed = fs.rename(&path("/a"), &path("/b")).expect_err(what);
+
+        assert_eq!(renamed.kind(), ErrorKind::Unsupported, "{what}");
+        assert_clean(&renamed, server.port(), &["/a", "/b"]);
+        assert!(!changed(&server), "{what}: {:?}", server.commands());
+
+        let made = fs.create_new(&path("/c"), 0o600).map(|_| ()).expect_err(what);
+
+        assert_eq!(made.kind(), ErrorKind::Unsupported, "{what}");
+        assert!(!changed(&server), "{what}: {:?}", server.commands());
+    }
+}
+
+#[test]
 fn a_rename_is_one_rnfr_and_one_rnto_after_a_look_and_a_name_put_there_meanwhile_is_replaced() {
     // The residual of a protocol with no rename that refuses to replace: what is put at the new name between the look and
     // `RNTO` is replaced, and the call says it is done.

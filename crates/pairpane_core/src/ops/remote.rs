@@ -59,7 +59,7 @@ pub use fetch::{Fetched, fetch_server_file, server_revision};
 pub use save::{Expected, save_on_server};
 pub use steps::server_folder_steps;
 pub use up_local::{check_server_name, check_server_target};
-pub use words::MOVE_NEEDS_EXACT;
+pub use words::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 
 #[cfg(all(test, unix))]
 mod change_swap_tests;
@@ -109,6 +109,8 @@ mod steps_tests;
 mod up_conflict_tests;
 #[cfg(test)]
 mod up_move_tests;
+#[cfg(all(test, unix))]
+mod up_private_tests;
 #[cfg(test)]
 mod up_safety_tests;
 #[cfg(test)]

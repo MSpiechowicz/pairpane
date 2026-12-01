@@ -60,6 +60,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) after_remove: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The server does not tell the exact size and time of a file, so it takes copies but no move (`RemoteFs::can_move`).
     pub(in super::super) copy_only: bool,
+    /// With `copy_only`: the reason is that the server is reached without encryption (`RemoteFs::move_refusal`).
+    pub(in super::super) unencrypted: bool,
     /// A listing shows files as items of a kind that is neither a file nor a folder.
     pub(in super::super) files_as_other: bool,
     /// Run once, by the first read of a file.
@@ -81,6 +83,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) corrupt_writes: bool,
     /// Finishing a file fails with this kind (the file is not whole); not the probe an upload lays first.
     pub(in super::super) fail_finish: Option<io::ErrorKind>,
+    /// The server makes files with its own default permissions, not the ones asked (`RemoteFs::creates_private` is `false`).
+    pub(in super::super) open_files: bool,
     /// The server takes neither the mode nor the time of a file.
     pub(in super::super) refuse_setstat: bool,
     /// The server takes no mode or time of a folder.

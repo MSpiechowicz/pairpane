@@ -5,7 +5,7 @@ use std::io;
 use std::sync::atomic::AtomicBool;
 
 use pairpane_core::model::{IpcErrorCode, OpKind, Outcome, SiteId, TransferPlace};
-use pairpane_core::ops::MOVE_NEEDS_EXACT;
+use pairpane_core::ops::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath};
 use tauri::async_runtime::block_on;
 
@@ -197,6 +197,8 @@ fn a_download_move_removes_the_file_from_the_server() {
 /// A server in name only, which takes a move or not as it is told; nothing is ever read from it.
 struct Gate {
     moves: bool,
+    /// What a move that is not taken says.
+    says: &'static str,
 }
 
 impl RemoteFs for Gate {
@@ -210,6 +212,10 @@ impl RemoteFs for Gate {
 
     fn can_move(&self) -> bool {
         self.moves
+    }
+
+    fn move_refusal(&self) -> &'static str {
+        self.says
     }
 
     fn read_dir(&self, _dir: &RemotePath, _cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
@@ -261,7 +267,10 @@ fn announced(events: &Arc<Mutex<Vec<OpsEvent>>>) -> usize {
 fn a_move_is_refused_with_a_fixed_text_by_a_server_that_takes_copies_only() {
     let (ops, target, events) = running();
     let local = target.path().to_string_lossy().into_owned();
-    let copy_only: Arc<dyn RemoteFs> = Arc::new(Gate { moves: false });
+    let copy_only: Arc<dyn RemoteFs> = Arc::new(Gate {
+        moves: false,
+        says: MOVE_NEEDS_EXACT,
+    });
 
     for down in [true, false] {
         let error = ops
@@ -284,10 +293,36 @@ fn a_move_is_refused_with_a_fixed_text_by_a_server_that_takes_copies_only() {
 }
 
 #[test]
+fn a_move_is_refused_with_the_words_the_server_gives_for_it() {
+    let (ops, target, events) = running();
+    let local = target.path().to_string_lossy().into_owned();
+    let unencrypted: Arc<dyn RemoteFs> = Arc::new(Gate {
+        moves: false,
+        says: MOVE_NEEDS_SECURE,
+    });
+
+    for down in [true, false] {
+        let error = ops
+            .queue(OpKind::Move, plan(down, &local), Arc::clone(&unencrypted), false)
+            .expect_err("refused");
+
+        assert_eq!(error.code(), IpcErrorCode::CopyOnly, "down: {down}");
+        assert_eq!(
+            serde_json::to_value(&error).expect("serializable")["message"],
+            MOVE_NEEDS_SECURE
+        );
+    }
+    assert_eq!(announced(&events), 0, "nothing was queued");
+}
+
+#[test]
 fn a_move_is_queued_for_a_server_that_takes_moves() {
     let (ops, target, events) = running();
     let local = target.path().to_string_lossy().into_owned();
-    let exact: Arc<dyn RemoteFs> = Arc::new(Gate { moves: true });
+    let exact: Arc<dyn RemoteFs> = Arc::new(Gate {
+        moves: true,
+        says: MOVE_NEEDS_EXACT,
+    });
 
     for down in [true, false] {
         ops.queue(OpKind::Move, plan(down, &local), Arc::clone(&exact), false)

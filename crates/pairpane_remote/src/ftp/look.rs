@@ -212,7 +212,9 @@ pub(super) fn by_listing(lease: &mut Leased, path: &RemotePath) -> io::Result<Op
 }
 
 /// Whether something is at `path` that a listing did not show: `SIZE` (a file), else `CWD` (a folder). Each says no with a
-/// `550`; what is neither a file nor a folder (a link that leads nowhere) is not found by either.
+/// `550` (or `450`), and only that is taken for no: a server that does not do `SIZE` (`500`, `502`, `504`) or refuses it
+/// leaves the look unanswered (an error, as is a failed `CWD`). What is neither a file nor a folder (a link that leads
+/// nowhere) is not found by either.
 fn confirm_present(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
     let wire = wire(path.as_str())?;
 
@@ -231,9 +233,11 @@ fn confirm_present(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<F
                 sized: true,
             }));
         }
-        // Not understood, or not a file: the folder is asked for next. A failure of the connection ends the look.
-        Err(error) if lease.spoiled() => return Err(error),
-        Err(_) => {}
+        // Not a file (`550`, `450`): the folder is asked for next. Any other answer (a command the server does not do, a
+        // refusal, a failed connection) is no answer to whether something is there: the look fails, and so does what
+        // was about to change the server on its strength.
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !lease.spoiled() => {}
+        Err(error) => return Err(error),
     }
 
     match lease.ask(true, |conn| conn.stream.cwd(wire)) {

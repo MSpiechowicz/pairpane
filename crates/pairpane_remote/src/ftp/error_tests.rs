@@ -81,13 +81,13 @@ fn a_reply_says_what_its_code_says_and_never_what_the_server_wrote() {
         (
             552,
             false,
-            io::ErrorKind::QuotaExceeded,
+            io::ErrorKind::StorageFull,
             "the server's storage limit is used up",
         ),
         (
             552,
             true,
-            io::ErrorKind::QuotaExceeded,
+            io::ErrorKind::StorageFull,
             "the server's storage limit is used up",
         ),
     ];

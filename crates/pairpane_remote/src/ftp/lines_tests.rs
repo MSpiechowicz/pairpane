@@ -223,3 +223,34 @@ fn lines_that_are_not_entries_are_none() {
         assert_eq!(ls::parse(line), None, "{line:?}");
     }
 }
+
+#[test]
+fn a_server_that_refuses_the_choice_of_facts_is_exact_only_by_what_it_lists() {
+    for (chosen, feature, exact) in [
+        (true, Some("MLST type*;"), true),
+        (true, None, true),
+        (false, Some("MLST type*;size*;modify*;UNIX.mode;"), true),
+        (false, Some("MLST type*;size*;"), false),
+        (false, Some("MLST type*;modify*;"), false),
+        (false, Some("MLST"), true),
+        (false, None, false),
+    ] {
+        assert_eq!(mlsx::facts_in_use(chosen, feature), exact, "{chosen} {feature:?}");
+    }
+}
+
+#[test]
+fn the_facts_a_server_lists_for_mlst_must_include_the_size_and_the_time() {
+    for (line, expected) in [
+        ("MLST type*;size*;modify*;UNIX.mode;", true),
+        ("MLST Type;Size;Modify;", true),
+        ("MLST size;modify*;type", true),
+        ("MLST type*;size*;", false),
+        ("MLST type*;modify*;perm;", false),
+        ("MLST", true),
+        ("MLST ", true),
+        ("MLST type*;sizeof*;modify*;", false),
+    ] {
+        assert_eq!(mlsx::lists_size_and_time(line), expected, "{line}");
+    }
+}

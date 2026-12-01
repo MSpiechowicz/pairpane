@@ -1,8 +1,9 @@
 //! Tests of `ops_remote` against an FTP or FTPS server in this process: an upload over FTPS lands on the server byte for
-//! byte, and a move to or from a server that does not list `MLST` is refused before anything is queued or changed.
+//! byte, and a move to or from a server that does not list `MLST`, or is reached over plain FTP, is refused before anything
+//! is queued or changed (FTPS with `MLST` moves).
 
 use pairpane_core::model::{IpcErrorCode, OpKind, Outcome, RemoteProtocol, SiteId};
-use pairpane_core::ops::MOVE_NEEDS_EXACT;
+use pairpane_core::ops::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 use pairpane_remote::test_server::ftp::{CertKind, FtpSettings, Tls};
 
 use super::remote_tests::{folder, send, server};
@@ -40,6 +41,27 @@ fn plain(hidden: &[&str]) -> (FtpFixture, SiteId) {
     let fixture = FtpFixture::new(RemoteProtocol::Ftp, Tls::Off, CertKind::Trusted);
 
     fixture.hide(hidden);
+    fixture.server.put("data/a.txt", b"on the server");
+    std::fs::create_dir(fixture.server.root().join("up")).expect("the folder");
+
+    let site = fixture.site();
+
+    (fixture, site)
+}
+
+/// The same over FTPS, whose certificate is trusted: moves are only taken over it.
+fn secure() -> (FtpFixture, SiteId) {
+    let fixture = FtpFixture::with(
+        RemoteProtocol::Ftps,
+        FtpSettings {
+            tls: Tls::Required,
+            password: Some(PASSWORD.to_owned()),
+            cert: CertKind::Trusted,
+            chmod: true,
+        },
+    );
+
+    fixture.trust_root();
     fixture.server.put("data/a.txt", b"on the server");
     std::fs::create_dir(fixture.server.root().join("up")).expect("the folder");
 
@@ -118,22 +140,19 @@ fn an_upload_over_ftps_lands_on_the_server_byte_for_byte() {
     holds(std::path::Path::new(&from).join("big.bin"), &big);
 }
 
-#[test]
-fn a_move_is_refused_with_a_fixed_text_by_a_server_that_does_not_list_mlst_and_nothing_is_changed() {
-    let (fixture, site) = plain(NO_MLST);
+/// A move either way is refused with `text` and the code `copyOnly` by the server `site` of `fixture`, before anything is queued or
+/// changed; a copy is taken, and removes nothing.
+fn assert_copy_only(fixture: &FtpFixture, site: SiteId, text: &str) {
     let (ops, target, events) = running();
     let (_source, from) = folder_with(&[("up.txt", b"on this computer")]);
     let to = target.path().to_string_lossy().into_owned();
 
-    let down = send_down(&ops, &fixture, (OpKind::Move, site), &to).expect_err("refused");
-    let up = send_up(&ops, &fixture, (OpKind::Move, site), &from).expect_err("refused");
+    let down = send_down(&ops, fixture, (OpKind::Move, site), &to).expect_err("refused");
+    let up = send_up(&ops, fixture, (OpKind::Move, site), &from).expect_err("refused");
 
     for error in [&down, &up] {
         assert_eq!(error.code(), IpcErrorCode::CopyOnly);
-        assert_eq!(
-            serde_json::to_value(error).expect("serializable")["message"],
-            MOVE_NEEDS_EXACT
-        );
+        assert_eq!(serde_json::to_value(error).expect("serializable")["message"], text);
     }
     assert_eq!(announced(&events), 0, "nothing was queued");
     holds(fixture.server.root().join("data/a.txt"), b"on the server");
@@ -147,7 +166,7 @@ fn a_move_is_refused_with_a_fixed_text_by_a_server_that_does_not_list_mlst_and_n
     assert!(std::path::Path::new(&from).join("up.txt").exists());
 
     // A copy is taken: it removes nothing.
-    send_down(&ops, &fixture, (OpKind::Copy, site), &to).expect("queued");
+    send_down(&ops, fixture, (OpKind::Copy, site), &to).expect("queued");
 
     assert_eq!(wait_for_end(&events), Outcome::Done);
     holds(target.path().join("a.txt"), b"on the server");
@@ -155,8 +174,22 @@ fn a_move_is_refused_with_a_fixed_text_by_a_server_that_does_not_list_mlst_and_n
 }
 
 #[test]
-fn a_move_to_or_from_a_server_that_lists_mlst_is_queued_and_moves_the_files() {
+fn a_move_is_refused_with_a_fixed_text_by_a_server_that_does_not_list_mlst_and_nothing_is_changed() {
+    let (fixture, site) = plain(NO_MLST);
+
+    assert_copy_only(&fixture, site, MOVE_NEEDS_EXACT);
+}
+
+#[test]
+fn a_move_over_plain_ftp_is_refused_even_by_a_server_that_lists_mlst_and_nothing_is_changed() {
     let (fixture, site) = plain(&[]);
+
+    assert_copy_only(&fixture, site, MOVE_NEEDS_SECURE);
+}
+
+#[test]
+fn a_move_to_or_from_an_ftps_server_that_lists_mlst_is_queued_and_moves_the_files() {
+    let (fixture, site) = secure();
     let (ops, target, events) = running();
     let (_source, from) = folder_with(&[("up.txt", b"on this computer")]);
     let to = target.path().to_string_lossy().into_owned();

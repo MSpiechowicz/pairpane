@@ -27,7 +27,7 @@ use super::strikes::Strikes;
 use super::up_local::{holds, remove_folder, server_name};
 use super::up_own::{UpOwn, same_name};
 use super::up_send::{Discard, PRIVATE_MODE, create_unique};
-use super::words::{MOVE_NEEDS_EXACT, UPLOAD, UPLOAD_STOPPED};
+use super::words::{UPLOAD, UPLOAD_STOPPED};
 
 /// The permission bits of a folder that has none to give (this computer's own say none, on Windows).
 const DEFAULT_FOLDER_MODE: u32 = 0o755;
@@ -153,7 +153,7 @@ impl Run<'_> {
     pub(super) fn upload(&mut self, job: &RemoteJob) -> Result<(), Stop> {
         // Before anything is written to the server or removed here: a move needs what the server does not tell.
         if self.moving() && !job.fs.can_move() {
-            return Err(refusal(io::ErrorKind::Unsupported, MOVE_NEEDS_EXACT).into());
+            return Err(refusal(io::ErrorKind::Unsupported, job.fs.move_refusal()).into());
         }
 
         let from = self.open_folders(&[&self.job.request.from])?;

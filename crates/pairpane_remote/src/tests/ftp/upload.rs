@@ -267,6 +267,9 @@ mod modes {
         let jobs = Jobs::new();
 
         put_modes(&jobs);
+
+        // No file is private here: one that is has its own test.
+        set_mode(&jobs.local("tree/deep/empty.txt"), 0o644);
         upload_modes(&ftp, &jobs);
         assert_same(&ftp, &jobs);
         assert_ne!(

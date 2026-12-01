@@ -102,7 +102,7 @@ impl FtpSite {
             key: fresh.key,
             limits: fresh.dial.limits,
             lookups: Lookups::default(),
-            learned: Learned::new(fresh.conn.features.machine),
+            learned: Learned::new(fresh.conn.exact(), fresh.conn.secure),
             dial: fresh.dial,
             password: fresh.password,
             state: Mutex::new(State {
@@ -343,8 +343,8 @@ impl FtpSite {
             Ok(Opened::Open { conn, .. }) => {
                 tracing::debug!(site = self.id.0, "a connection to a site was opened");
 
-                if !conn.features.machine {
-                    self.learned.lacks_mlst();
+                if !conn.exact() {
+                    self.learned.lacks_exact();
                 }
 
                 Ok(*conn)

@@ -4,7 +4,7 @@
 use std::fs;
 
 use pairpane_core::model::{Answer, OpKind, Outcome, RemoteProtocol};
-use pairpane_core::ops::MOVE_NEEDS_EXACT;
+use pairpane_core::ops::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 use pretty_assertions::assert_eq;
 
 use super::jobs::{Jobs, assert_only_not_kept, binary, settled};
@@ -132,21 +132,23 @@ fn a_move_from_the_server_removes_the_originals_after_their_size_and_time_are_ch
     );
 }
 
-#[test]
-fn without_mlst_a_move_either_way_is_refused_before_anything_changes_and_a_copy_is_not() {
+/// A server that cannot be moved to or from (`protocol` and the `hidden` features make it so): a move either way is refused with
+/// `text` before anything changes, and a copy of the same items is done.
+fn assert_copy_only(protocol: RemoteProtocol, hidden: &[&str], text: &str) {
     let ftp = Ftp::offered();
     let jobs = Jobs::new();
 
-    ftp.pool.hide_ftp_features(&["MLST"]);
+    ftp.pool.hide_ftp_features(hidden);
     ftp.server.put("data/a.txt", b"alpha");
     ftp.server.put("data/dir/b.txt", b"b");
     jobs.put_local("up/c.txt", b"going up");
 
-    let fs = ftp.fs(RemoteProtocol::Ftps);
+    let fs = ftp.fs(protocol);
     let on_server = tree(ftp.server.root());
     let here = jobs.local_tree();
 
-    assert!(!fs.can_move());
+    assert!(!fs.can_move(), "{protocol:?} {hidden:?}");
+    assert_eq!(fs.move_refusal(), text, "{protocol:?} {hidden:?}");
 
     for (what, request) in [
         ("up", jobs.upload(OpKind::Move, &fs, "/data", &["up"])),
@@ -154,7 +156,7 @@ fn without_mlst_a_move_either_way_is_refused_before_anything_changes_and_a_copy_
     ] {
         let ended = jobs.run(request);
 
-        assert_eq!(ended.failure(), MOVE_NEEDS_EXACT, "{what}");
+        assert_eq!(ended.failure(), text, "{protocol:?} {hidden:?} {what}");
         assert_clean(
             &std::io::Error::other(ended.failure().to_owned()),
             ftp.server.port(),
@@ -176,4 +178,26 @@ fn without_mlst_a_move_either_way_is_refused_before_anything_changes_and_a_copy_
     );
     assert_eq!(jobs.local_tree(), here, "a copy leaves this computer as it was");
     settled(&ftp.server.root().join("data/up"), &["c.txt"]);
+}
+
+#[test]
+fn without_mlst_a_move_either_way_is_refused_before_anything_changes_and_a_copy_is_not() {
+    assert_copy_only(RemoteProtocol::Ftps, &["MLST"], MOVE_NEEDS_EXACT);
+}
+
+#[test]
+fn over_plain_ftp_a_move_either_way_is_refused_even_with_mlst_and_a_copy_is_not() {
+    // The facts a move compares are only as good as the connection that carries them: with `MLST`, but in the clear, the
+    // server is copy-only, in words of its own; without `MLST` too, it says that.
+    assert_copy_only(RemoteProtocol::Ftp, &[], MOVE_NEEDS_SECURE);
+    assert_copy_only(RemoteProtocol::Ftp, &["MLST"], MOVE_NEEDS_EXACT);
+}
+
+#[test]
+fn the_same_server_takes_a_move_over_ftps() {
+    let ftp = Ftp::offered();
+
+    assert!(ftp.fs(RemoteProtocol::Ftps).can_move());
+    // A second site on the same server over plain FTP is another site, and says no.
+    assert!(!ftp.fs(RemoteProtocol::Ftp).can_move());
 }

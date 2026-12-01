@@ -9,6 +9,11 @@
 //! why: a `550` of a removal is a name that is gone (`NotFound`, which the callers take as done) or a refusal, a `550` of a
 //! rename or a new folder is a name that is taken (`AlreadyExists`) or a refusal. The server's own words are never kept. The
 //! windows these leave open are the residuals in [`RemoteFs`](pairpane_core::vfs::RemoteFs).
+//!
+//! The look at the target of a rename costs a listing of the whole folder above it on a server with no `MLST` (the look
+//! cannot use the listing a pane read a moment ago: it must be fresh), and a rename of many items into one big folder lists
+//! it once for each. The listing is kept all the same: it is the check that finds a name the server hides from `SIZE` and
+//! `CWD` (a name it answers `550` for, hidden or not allowed), which the cheaper look does not.
 
 use std::io;
 use std::sync::Arc;

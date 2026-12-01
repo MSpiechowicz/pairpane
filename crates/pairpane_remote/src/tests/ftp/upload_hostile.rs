@@ -21,25 +21,25 @@ use crate::tests::path;
 use crate::tests::quick;
 
 /// The path every test writes to.
-const FILE: &str = "/f.bin";
+pub(super) const FILE: &str = "/f.bin";
 
 /// What a server that holds a file of `size` bytes with the mode `mode` answers to `MLST`.
 pub(super) fn present(size: u64, mode: &str) -> String {
     format!("250-Listing\r\n type=file;size={size};modify=20240102030405;UNIX.mode={mode}; f.bin\r\n250 End")
 }
 
-const ABSENT: &str = "550 No such file or folder";
+pub(super) const ABSENT: &str = "550 No such file or folder";
 
 /// A server that takes uploads of five bytes: a name is absent until a file was stored, then it is a file of five bytes with
 /// the mode `0644`. (`MLST` is the look at a name; see [`Script::reply_sequence`] for what changes per file.)
-fn taking() -> Script {
+pub(super) fn taking() -> Script {
     Script::new()
         .reply("MLST", ABSENT)
         .reply_after_store("MLST", &present(5, "0644"))
         .sentinel(SENTINEL)
 }
 
-fn end(mode: u32, modified_s: Option<u32>) -> WriteEnd {
+pub(super) fn end(mode: u32, modified_s: Option<u32>) -> WriteEnd {
     WriteEnd {
         mode,
         modified_s,
@@ -47,12 +47,12 @@ fn end(mode: u32, modified_s: Option<u32>) -> WriteEnd {
     }
 }
 
-fn never() -> AtomicBool {
+pub(super) fn never() -> AtomicBool {
     AtomicBool::new(false)
 }
 
 /// A writer of `FILE` that was given five bytes.
-fn written(fs: &dyn RemoteFs) -> Box<dyn RemoteWriter> {
+pub(super) fn written(fs: &dyn RemoteFs) -> Box<dyn RemoteWriter> {
     let mut writer = fs.create_new(&path(FILE), 0o600).expect("created");
 
     writer.write(b"hello", &never()).expect("written");
@@ -61,7 +61,7 @@ fn written(fs: &dyn RemoteFs) -> Box<dyn RemoteWriter> {
 }
 
 /// How many commands that begin with `verb` the server got.
-fn count(server: &ScriptServer, verb: &str) -> usize {
+pub(super) fn count(server: &ScriptServer, verb: &str) -> usize {
     server
         .commands()
         .iter()
@@ -70,7 +70,7 @@ fn count(server: &ScriptServer, verb: &str) -> usize {
 }
 
 /// Waits for a removal of `FILE` to be asked of the server (the writer that is dropped does it in the background).
-fn wait_for_removal(server: &ScriptServer) {
+pub(super) fn wait_for_removal(server: &ScriptServer) {
     wait_until("the removal of the file", || {
         server.commands().contains(&format!("DELE {FILE}"))
     });
@@ -87,7 +87,7 @@ fn a_stor_the_server_refuses_fails_the_call_in_fixed_words_and_the_connection_go
         ),
         (
             "552 Over the limit",
-            ErrorKind::QuotaExceeded,
+            ErrorKind::StorageFull,
             "the server's storage limit is used up",
         ),
     ] {

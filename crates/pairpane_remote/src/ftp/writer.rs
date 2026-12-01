@@ -13,6 +13,13 @@
 //! the control connection, which is encrypted as well; a server that lies about the size is only found by the read-back of
 //! an upload that verifies. Only then are the mode and the time set (see [`attrs`](super::attrs)); a part that was not
 //! applied is in [`Finished::meta_set`], and nothing is ever flushed to the disk ([`Finished::synced`] is `false`).
+//! A file that was asked to be private and was left readable (the server did not take the mode) is the caller's to refuse:
+//! [`RemoteFs::creates_private`](pairpane_core::vfs::RemoteFs::creates_private) is `false` here, and `meta.mode` says what the
+//! server holds.
+//!
+//! A write that fails because the server closed the data connection (reset, broken pipe) reads the server's reply on the
+//! control connection for [`REPLY_WAIT`], which may say why (`452`, `552`: no room); a server that says nothing is a lost
+//! connection.
 //!
 //! A writer that is dropped before it was finished whole, or whose finish gave no `meta`, ends the transfer if it is on its
 //! way (the control connection is cut first, so that nothing waits for the server's reply) and removes the file in the
@@ -38,6 +45,9 @@ use crate::sftp_write::Kept;
 
 /// The most bytes one watched write carries: a write that is given more is made in parts, each with the request limit.
 const CHUNK: usize = 32 * 1024;
+
+/// How long a failed write waits for the server to say why it closed the data connection.
+const REPLY_WAIT: Duration = Duration::from_secs(1);
 
 /// An open file; dropping it before it was finished whole removes the file.
 pub(super) struct FtpWriter {
@@ -77,11 +87,11 @@ impl FtpWriter {
 
     /// The write or the end failed with `error` of the data connection (a stop, a limit, the socket, the TLS): the
     /// connection is closed, and later calls fail the same way.
-    fn broke(&mut self, error: io::Error) -> io::Error {
-        let error = if error.kind() == io::ErrorKind::Interrupted {
+    fn broke(&mut self, cause: io::Error) -> io::Error {
+        let error = if cause.kind() == io::ErrorKind::Interrupted {
             cancelled()
         } else {
-            from_io(&error)
+            self.said(&cause).unwrap_or_else(|| from_io(&cause))
         };
         let error = match self.lease.as_mut() {
             Some(lease) => lease.data_failed(error),
@@ -92,6 +102,21 @@ impl FtpWriter {
         self.failed.get_or_insert_with(|| Kept::of(&error));
 
         error
+    }
+
+    /// What the server says of why it closed the data connection that `cause` (a reset, a broken pipe) found closed: its last
+    /// reply, waited for [`REPLY_WAIT`] at the most. `None` for any other failure, and for no reply.
+    fn said(&mut self, cause: &io::Error) -> Option<io::Error> {
+        if !matches!(
+            cause.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+        ) {
+            return None;
+        }
+
+        let transfer = self.transfer.take()?;
+
+        self.lease.as_mut()?.reply_after_loss(transfer, REPLY_WAIT)
     }
 
     fn abandon(&mut self) {

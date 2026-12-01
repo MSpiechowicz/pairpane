@@ -114,3 +114,31 @@ pub(super) fn parse(line: &str) -> Option<Parsed> {
 
     typed.then_some(parsed)
 }
+
+/// Whether the facts `MLST` gives include the size and the time of modification: the server took the choice of them
+/// (`chosen`, `OPTS MLST`), or its `MLST` line of `FEAT` (`feature`) lists both.
+pub(super) fn facts_in_use(chosen: bool, feature: Option<&str>) -> bool {
+    chosen || feature.is_some_and(lists_size_and_time)
+}
+
+/// Whether the `MLST` line of `FEAT` (`MLST type*;size*;modify*;UNIX.mode;`) lists the size and the time of modification
+/// among the facts the server has, selected (`*`) or not. A line with no list at all (a bare `MLST`, which RFC 3659 does not
+/// make of a server that has facts to choose from, and which servers that give a fixed set write) says nothing against them:
+/// that is the server's fixed set, and a fact missing from it shows in the answers.
+pub(super) fn lists_size_and_time(feature: &str) -> bool {
+    let facts = feature
+        .split_once(char::is_whitespace)
+        .map_or("", |(_, facts)| facts.trim());
+
+    if facts.is_empty() {
+        return true;
+    }
+
+    let has = |name: &str| {
+        facts
+            .split(';')
+            .any(|fact| fact.trim().trim_end_matches('*').eq_ignore_ascii_case(name))
+    };
+
+    has("size") && has("modify")
+}

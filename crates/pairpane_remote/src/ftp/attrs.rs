@@ -7,6 +7,11 @@
 //! [`Learned`](super::learned::Learned)), `MFMT` only when `FEAT` lists it. The time is never set by `MDTM` with two
 //! arguments, which only some servers take. A part that is not applied is an error to the caller, who reports it. Both
 //! commands follow a link at the path (the residual in [`RemoteFs`](pairpane_core::vfs::RemoteFs)).
+//!
+//! `SITE` is a command whose argument some servers read as more than a name (ProFTPD expands wildcards in the path of
+//! `SITE CHMOD` and folds runs of spaces), so a path with such a character is never sent to it: the mode is reported as not
+//! applied. A file that was asked to be private is then refused by the caller (see
+//! [`RemoteFs::creates_private`](pairpane_core::vfs::RemoteFs::creates_private)) instead of being left readable.
 
 use std::io;
 
@@ -37,13 +42,22 @@ fn mfmt_time(seconds: u32) -> String {
     )
 }
 
+/// Whether `path` can be given to `SITE CHMOD` as it is: no character a server may expand (`*`, `?`, `[`, `]`, `{`, `}`), no
+/// two spaces in a row (folded to one), and no name that begins or ends with white space (trimmed).
+fn chmod_safe(path: &str) -> bool {
+    !path.contains(['*', '?', '[', ']', '{', '}'])
+        && !path.contains("  ")
+        && path.split('/').all(|name| name.trim() == name)
+}
+
 /// Gives `path` the permission bits `mode` with `SITE CHMOD`.
 ///
 /// # Errors
 ///
-/// `Unsupported` when the server does not do it (or said so before), what the server's refusal says otherwise.
+/// `Unsupported` when the server does not do it (or said so before), or the path is one that `SITE` may misread (see the
+/// module's words), what the server's refusal says otherwise.
 pub(super) fn set_mode(lease: &mut Leased, path: &RemotePath, mode: u32) -> io::Result<()> {
-    if lease.site().learned.no_chmod() {
+    if lease.site().learned.no_chmod() || !chmod_safe(path.as_str()) {
         return Err(unsupported());
     }
 
@@ -61,8 +75,9 @@ pub(super) fn set_mode(lease: &mut Leased, path: &RemotePath, mode: u32) -> io::
         reply
     });
 
-    // The server does not know the command (and not that it refused this file): nothing is gained by asking again.
-    if matches!(code, 500 | 502 | 504) {
+    // The server does not implement the command (`502`, `504`): nothing is gained by asking again. A `500` can be a command it
+    // could not read (a path it did not like), so it only marks this file's mode as not kept.
+    if matches!(code, 502 | 504) {
         lease.site().learned.set_no_chmod();
     }
 
@@ -179,6 +194,25 @@ pub(super) fn apply(lease: &mut Leased, path: &RemotePath, meta: &mut RemoteMeta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_a_server_may_read_as_more_than_a_name_is_not_given_to_site() {
+        for (path, safe) in [
+            ("/a/b c/d.txt", true),
+            ("/a b/ü [", false),
+            ("/a/b*", false),
+            ("/a/what?", false),
+            ("/a/[x]", false),
+            ("/a/{x,y}", false),
+            ("/a/b  c", false),
+            ("/a/ b", false),
+            ("/a /b", false),
+            ("/a/b\u{a0}", false),
+            ("/", true),
+        ] {
+            assert_eq!(chmod_safe(path), safe, "{path:?}");
+        }
+    }
 
     #[test]
     fn a_time_is_written_as_the_fourteen_digits_of_its_utc_date_and_clock() {

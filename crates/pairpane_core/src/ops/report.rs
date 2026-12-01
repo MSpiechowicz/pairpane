@@ -121,6 +121,17 @@ mod tests {
     }
 
     #[test]
+    fn a_full_server_is_told_in_its_own_words_and_not_as_a_full_disk() {
+        // What a server's reply `452` and `552` say (see `pairpane_remote`): the kind is the disk's, the text is the server's.
+        for text in ["the server has no room for it", "the server's storage limit is used up"] {
+            let error = ipc_error(&refusal(ErrorKind::StorageFull, text));
+
+            assert_eq!(error.code, IpcErrorCode::Io);
+            assert_eq!(error.message, text);
+        }
+    }
+
+    #[test]
     fn a_missing_or_wrong_password_is_told_as_a_password_error() {
         let needed = ipc_error(&password_error(PasswordFault::Needed));
         let wrong = ipc_error(&password_error(PasswordFault::Wrong));

@@ -40,6 +40,8 @@ pub(super) struct Writes {
     pub(super) stor_end: Option<String>,
     /// The server reads this many bytes of a `STOR` and no more.
     pub(super) stop_after: Option<u64>,
+    /// The server reads this many bytes of a `STOR`, says the reply (when it is not empty) and closes the data connection.
+    pub(super) cut_after: Option<(u64, String)>,
     /// The replies to a verb in order of asking (the last goes on for every one after it).
     sequences: HashMap<String, Vec<String>>,
     /// The replies to a verb once a `STOR` has been received whole.
@@ -142,6 +144,15 @@ impl Script {
     /// fill the buffers and wait.
     pub fn stop_reading_after(mut self, bytes: u64) -> Self {
         self.writes.stop_after = Some(bytes);
+
+        self
+    }
+
+    /// Reads the first `bytes` of the data of a `STOR`, then says `reply` on the control connection (`552 …`; nothing when it
+    /// is empty) and closes the data connection with the rest unread: a server that runs out of room in the middle of an
+    /// upload, so that the client's writes fail with a reset.
+    pub fn stor_cut_after(mut self, bytes: u64, reply: &str) -> Self {
+        self.writes.cut_after = Some((bytes, reply.to_owned()));
 
         self
     }
@@ -368,6 +379,32 @@ mod tests {
         let mut byte = [0u8; 1];
 
         assert!(control.read(&mut byte).is_err());
+    }
+
+    #[test]
+    fn cuts_the_data_connection_after_the_bytes_it_was_told_to_read_and_says_why() {
+        let (server, mut control) = start(Script::new().stor_cut_after(10, "552 Over the limit"));
+        let mut upload = data(&mut control);
+
+        assert!(ask(&mut control, "STOR /a").starts_with("150 "));
+        upload.write_all(&[7u8; 10]).expect("sent");
+
+        let mut reply = String::new();
+
+        control.read_line(&mut reply).expect("a reply");
+
+        assert_eq!(reply.trim_end(), "552 Over the limit");
+
+        let stored = server.stored();
+
+        assert_eq!((stored[0].bytes, stored[0].complete), (10, false));
+
+        // The data connection is closed: what the client reads is the end of it.
+        upload.set_read_timeout(Some(Duration::from_secs(5))).expect("timeout");
+
+        let mut byte = [0u8; 1];
+
+        assert!(matches!(upload.read(&mut byte), Ok(0) | Err(_)));
     }
 
     #[test]

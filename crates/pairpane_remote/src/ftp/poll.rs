@@ -46,7 +46,14 @@ pub(super) fn run<T>(cancel: &AtomicBool, limit: Duration, mut op: impl FnMut() 
 
         match op() {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                // A source that is interrupted every time it is asked has no way out but the limit.
+                if started.elapsed() >= limit {
+                    return Err(timed_out());
+                }
+
+                continue;
+            }
             other => return other,
         }
 
@@ -158,6 +165,18 @@ mod tests {
 
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
         assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_source_that_is_always_interrupted_times_out_at_the_limit() {
+        let started = Instant::now();
+        let error = run(&AtomicBool::new(false), Duration::from_millis(60), || {
+            Err::<(), _>(io::ErrorKind::Interrupted.into())
+        })
+        .expect_err("a timeout");
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
 
     #[test]

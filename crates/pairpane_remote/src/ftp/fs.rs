@@ -9,12 +9,14 @@
 //! are let go of too: a server that dropped one has probably dropped them all). What changes the server (a new file, a
 //! rename, a folder, a removal, the mode and time of a folder) is never repeated: see [`change`](super::change), and
 //! [`writer`](super::writer) for a file that is being written. A move is only allowed to a server that tells a file's exact
-//! size and time ([`RemoteFs::can_move`]): one with `MLST`.
+//! size and time and is reached over FTPS ([`RemoteFs::can_move`]): one with `MLST` and its size and time facts. Plain FTP is
+//! copy-only, whatever the server tells: the facts a move compares before it removes the original can be changed on the way.
 
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use pairpane_core::ops::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader, RemoteWriter};
 use suppaftp::Status;
 
@@ -129,7 +131,20 @@ impl RemoteFs for FtpFs {
     site_identity!();
 
     fn can_move(&self) -> bool {
-        self.site.learned.exact()
+        self.site.learned.can_move()
+    }
+
+    /// `STOR` carries no mode: a file is made with the server's own defaults and is private only once the mode is set.
+    fn creates_private(&self) -> bool {
+        false
+    }
+
+    fn move_refusal(&self) -> &'static str {
+        if self.site.learned.exact() {
+            MOVE_NEEDS_SECURE
+        } else {
+            MOVE_NEEDS_EXACT
+        }
     }
 
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {

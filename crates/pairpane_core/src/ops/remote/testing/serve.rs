@@ -11,6 +11,7 @@ use crate::model::SiteId;
 use crate::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader, RemoteWriter};
 
 use super::super::super::testing::set_times;
+use super::super::words::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 use super::Fake;
 use super::reader::Reader;
 use super::writer::{Writer, make_folder, open_new, set_mode};
@@ -26,6 +27,18 @@ impl RemoteFs for Fake {
 
     fn can_move(&self) -> bool {
         !self.shared.switches().copy_only
+    }
+
+    fn creates_private(&self) -> bool {
+        !self.shared.switches().open_files
+    }
+
+    fn move_refusal(&self) -> &'static str {
+        if self.shared.switches().unencrypted {
+            MOVE_NEEDS_SECURE
+        } else {
+            MOVE_NEEDS_EXACT
+        }
     }
 
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
@@ -247,7 +260,8 @@ impl RemoteFs for Fake {
                 _ => None,
             }
         };
-        let file = open_new(&disk, mode)?;
+        let open = self.shared.switches().open_files;
+        let file = open_new(&disk, if open { 0o666 } else { mode })?;
 
         // The file is made, and the caller is told it was not.
         if let Some(kind) = lost {

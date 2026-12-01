@@ -199,3 +199,30 @@ fn a_writer_does_not_write_after_its_end() {
     assert!(writer.write(b"more", &free()).is_err());
     assert!(writer.finish(&end(0o644, None), &free()).meta.is_err());
 }
+
+#[test]
+fn the_end_of_a_file_does_not_wait_for_the_drain_when_the_server_has_closed_its_side() {
+    // The end reads what the server still sends for two seconds at the most; a server that ends its side of the data
+    // (libunftp sends its closing message) is not waited for any longer than it takes to say so.
+    for protocol in [RemoteProtocol::Ftps, RemoteProtocol::Ftp] {
+        let (_ftp, fs) = site(protocol);
+
+        for (name, size) in [("/empty.bin", 0), ("/small.bin", 1_000), ("/big.bin", 600_001)] {
+            let mut writer = fs.create_new(&path(name), 0o600).expect("created");
+
+            for part in pattern(size).chunks(10_000) {
+                writer.write(part, &free()).expect("written");
+            }
+
+            let started = Instant::now();
+            let finished = writer.finish(&end(0o644, None), &free());
+
+            assert_eq!(finished.meta.expect("whole").size, size as u64, "{protocol:?} {name}");
+            assert!(
+                started.elapsed() < Duration::from_millis(1200),
+                "{protocol:?} {name}: {:?}",
+                started.elapsed()
+            );
+        }
+    }
+}

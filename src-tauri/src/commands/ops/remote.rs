@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use pairpane_core::model::{IpcErrorCode, JobId, OpKind, SiteId, TransferPlace};
-use pairpane_core::ops::{MOVE_NEEDS_EXACT, Request, check_server_name};
+use pairpane_core::ops::{Request, check_server_name};
 use pairpane_core::vfs::{RemoteFs, RemotePath, is_remote_name};
 use tauri::State;
 
@@ -92,7 +92,7 @@ impl Ops {
 /// anything is queued: a move removes the original only after comparing them (`RemoteFs::can_move`). A copy is not asked.
 fn check_move(kind: OpKind, fs: &dyn RemoteFs) -> CommandResult<()> {
     if kind == OpKind::Move && !fs.can_move() {
-        return Err(CommandError::new(IpcErrorCode::CopyOnly, MOVE_NEEDS_EXACT));
+        return Err(CommandError::new(IpcErrorCode::CopyOnly, fs.move_refusal()));
     }
 
     Ok(())

@@ -19,8 +19,13 @@
 //!   server says it holds, and given its mode (`SITE CHMOD`) and time (`MFMT`) where the server has them. What the protocol
 //!   cannot do is a residual on [`RemoteFs`](pairpane_core::vfs::RemoteFs). `realpath` is `CWD` and `PWD` (see
 //!   [`realpath`]).
-//! - A move, to or from a server, is only allowed when the server has `MLST` (see [`learned`]): the original is removed after
-//!   the sizes and times are compared, which only `MLST` tells exactly. Without it a copy works and a move is refused.
+//! - A move, to or from a server, is only allowed when the server has `MLST` with its size and time facts and the site is FTPS
+//!   (see [`learned`]): the original is removed after the sizes and times are compared, which only `MLST` tells exactly,
+//!   and what is compared over a connection that is not encrypted can be changed on the way. Without either, a copy works and
+//!   a move is refused (with the words of the one that is missing).
+//! - A listing over FTPS must end with the closing message of the TLS of its data connection (`close_notify`): one that ends
+//!   without it may have been cut, and an entry that it ends with could be a name that was cut short, so it fails. A server that
+//!   closes its data connection without that message cannot be listed, which is a change from before uploads were supported.
 //! - A socket that timed out is never used again (on Windows a read that timed out may have left the socket in an unknown
 //!   state), and neither is a connection that left a transfer unfinished.
 //! - Errors have fixed texts (see [`error`]): never the server's own words, host, user, password or a path.

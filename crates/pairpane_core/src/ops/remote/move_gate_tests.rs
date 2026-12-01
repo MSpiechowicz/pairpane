@@ -7,7 +7,7 @@ use crate::model::OpKind;
 
 use super::super::testing::{Rig, has_no_partial_files, pattern, put, read, temp, tree};
 use super::testing::{Fake, failure, fetch, send};
-use super::words::MOVE_NEEDS_EXACT;
+use super::words::{MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE};
 
 #[test]
 fn a_move_from_a_server_that_is_copy_only_is_refused_and_nothing_changes() {
@@ -54,6 +54,30 @@ fn a_move_to_a_server_that_is_copy_only_is_refused_and_nothing_changes() {
     );
     assert_eq!((server.writers(), server.mkdirs(), server.renames()), (0, 0, 0));
     assert!(has_no_partial_files(local.path()));
+}
+
+#[test]
+fn a_server_that_is_reached_without_encryption_is_refused_a_move_in_its_own_words() {
+    let local = temp();
+    put(local.path(), "a.txt", b"alpha");
+    let server = Fake::new();
+    server.put("b.txt", b"beta");
+    server.switch(|switches| {
+        switches.copy_only = true;
+        switches.unencrypted = true;
+    });
+
+    let ended = send(&mut Rig::new(), OpKind::Move, &server, local.path(), &["a.txt"]);
+
+    assert_eq!(failure(&ended), MOVE_NEEDS_SECURE);
+    assert_eq!(tree(local.path()), ["a.txt"], "nothing was removed here");
+
+    let down = temp();
+    let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["b.txt"], down.path());
+
+    assert_eq!(failure(&ended), MOVE_NEEDS_SECURE);
+    assert_eq!(tree(down.path()), Vec::<String>::new());
+    assert!(server.at("b.txt").exists(), "nothing was removed there");
 }
 
 #[test]
