@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use pairpane_core::model::{EntryKind, PaneCapabilities, PaneLocation};
+use pairpane_core::model::{Entry, EntryKind, PaneCapabilities, PaneLocation};
 use pairpane_core::vfs::{RemoteEntry, RemoteMeta};
 use tauri::async_runtime::block_on;
 
@@ -78,6 +78,19 @@ fn listed(panes: &Panes, path: &str, lookup: Lookup) -> Vec<ListEvent> {
     events.lock().expect("not poisoned").clone()
 }
 
+/// What `pick` makes of each entry the listing sent, in the order it sent them.
+pub(super) fn batched<T>(events: &[ListEvent], pick: impl Fn(&Entry) -> T) -> Vec<T> {
+    let mut picked = Vec::new();
+
+    for event in events {
+        if let ListEvent::Batch { entries, .. } = event {
+            picked.extend(entries.iter().map(&pick));
+        }
+    }
+
+    picked
+}
+
 #[test]
 fn the_folder_is_a_path_of_the_server_and_the_child_one_plain_name() {
     assert_eq!(target("/", None).expect("root"), RemotePath::root());
@@ -140,14 +153,8 @@ fn a_server_folder_is_listed_in_its_place_read_only_and_with_the_servers_own_cru
         ["/", "/data"]
     );
 
-    let mut entries = Vec::new();
-    for event in &events {
-        if let ListEvent::Batch { entries: batch, .. } = event {
-            entries.extend(batch.iter().map(|entry| (entry.name.clone(), entry.kind)));
-        }
-    }
     assert_eq!(
-        entries,
+        batched(&events, |entry| (entry.name.clone(), entry.kind)),
         [
             ("sub".to_owned(), EntryKind::Dir),
             (".hidden".to_owned(), EntryKind::File),

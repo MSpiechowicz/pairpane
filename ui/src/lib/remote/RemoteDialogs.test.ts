@@ -32,7 +32,7 @@ describe('the Connect dialog', () => {
   it('has the host, user, port and key file fields, and suggests the hosts of the configuration', async () => {
     await open();
 
-    expect(screen.getByRole('dialog', { name: 'Connect to SFTP server' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Connect to server' })).toBeInTheDocument();
     for (const label of ['Host', 'User', 'Port', 'Key file']) {
       expect(screen.getByLabelText(label)).toBeInTheDocument();
     }
@@ -56,7 +56,7 @@ describe('the Connect dialog', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
 
-    expect(sent()).toEqual([{ target: { host: 'work', port: 2200, user: null, keyFile: null }, secret: null, kind: null }]);
+    expect(sent()).toEqual([{ target: { host: 'work', port: 2200, user: null, keyFile: null, protocol: 'sftp' }, secret: null, kind: null }]);
   });
 
   it('refuses a host left empty and a port that is none, without asking the server', async () => {

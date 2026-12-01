@@ -6,7 +6,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use pairpane_core::model::ConnectTarget;
+use pairpane_core::model::{ConnectTarget, RemoteProtocol};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -122,6 +122,7 @@ pub(super) fn typed(host: &str) -> ConnectTarget {
         port: None,
         user: None,
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     }
 }
 
@@ -165,6 +166,7 @@ fn what_the_configuration_says_is_applied_and_what_is_typed_wins() {
             port: Some(2200),
             user: Some("typed".to_owned()),
             key_file: None,
+            protocol: RemoteProtocol::Sftp,
         },
     )
     .expect("planned");

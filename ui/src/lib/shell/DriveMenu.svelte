@@ -68,7 +68,7 @@
 
   {#snippet footer()}
     {#if remote}
-      <button class="action" type="button" onclick={connect}>Connect to SFTP server…</button>
+      <button class="action" type="button" onclick={connect}>Connect to server…</button>
       {#if listing.remote !== undefined}
         <button class="action" type="button" onclick={disconnect}>Disconnect from {displayName(listing.remote.label)}</button>
       {/if}

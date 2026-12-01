@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use pairpane_core::model::SiteId;
 use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader, RemoteWriter};
 use russh_sftp::client::RawSftpSession;
 use russh_sftp::client::error::Error as SftpError;
@@ -15,6 +14,7 @@ use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::task::JoinSet;
 
 use crate::error::{cancelled, closed, fail, from_sftp, lost};
+use crate::held::site_identity;
 use crate::link::Link;
 use crate::names::{Collected, MAX_NAME_BYTES};
 use crate::runtime::{call, call_until, limited};
@@ -169,13 +169,7 @@ impl SftpFs {
 }
 
 impl RemoteFs for SftpFs {
-    fn site(&self) -> SiteId {
-        self.site.id
-    }
-
-    fn label(&self) -> &str {
-        &self.site.label
-    }
+    site_identity!();
 
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
         self.run(|link| self.list(link, dir, cancel))

@@ -36,7 +36,7 @@ export interface SecretPrompt {
 }
 
 /**
- * Connecting to a server (SFTP) and leaving it again. The Connect dialog collects where to connect; a server that
+ * Connecting to a server (SFTP, FTPS or FTP) and leaving it again. The Connect dialog collects where to connect; a server that
  * wants a password (or the passphrase of a key) is asked for it in the password dialog and the connection tried
  * again with it. The secret goes with the one call, together with the kind the server asked for (a password is
  * never sent as a passphrase, nor the other way round), and is not kept here. A connection that is made is opened in

@@ -4,7 +4,7 @@ import type { SavedSiteInput } from '$lib/ipc/bindings/SavedSiteInput';
 
 import { type ConnectForm, toTarget } from './target';
 
-/** What the Connect dialog's fields hold for a connection to keep: those of a connection, a name and the folder to start in. */
+/** What the Connect dialog's fields hold for a connection to keep: those of a connection, a name and the folder to start in (only SFTP can be kept yet). */
 export interface SavedForm extends ConnectForm {
   name: string;
   path: string;
@@ -19,6 +19,7 @@ const UNSHOWN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/u;
 /** The fields of a form for the saved connection `site`. */
 export function formOf(site: SavedSite): SavedForm {
   return {
+    protocol: 'sftp',
     name: site.name,
     host: site.host,
     user: site.user ?? '',
@@ -30,7 +31,7 @@ export function formOf(site: SavedSite): SavedForm {
 
 /** Where `site` is connected to, as the Connect dialog's fields would say it. */
 export function targetOf(site: SavedSite): ConnectTarget {
-  return { host: site.host, port: site.port, user: site.user, keyFile: site.keyFile };
+  return { host: site.host, port: site.port, user: site.user, keyFile: site.keyFile, protocol: 'sftp' };
 }
 
 /** `user@host:port`, as far as the connection says them. */
@@ -46,6 +47,10 @@ export function describe(site: SavedSite): string {
  * all of it again; this is for the words next to the field. `keepPassword` says whether a saved password stays.
  */
 export function toSavedInput(form: SavedForm, id: string | null, keepPassword: boolean): SavedSiteInput | string {
+  if (form.protocol !== 'sftp') {
+    return 'FTP connections cannot be saved yet.';
+  }
+
   const target = toTarget(form);
   if (typeof target === 'string') {
     return target;
@@ -73,5 +78,14 @@ export function toSavedInput(form: SavedForm, id: string | null, keepPassword: b
     return 'The start folder must be an absolute path on the server.';
   }
 
-  return { id, name, ...target, path: path === '' ? null : path, keepPassword };
+  return {
+    id,
+    name,
+    host: target.host,
+    port: target.port,
+    user: target.user,
+    keyFile: target.keyFile,
+    path: path === '' ? null : path,
+    keepPassword,
+  };
 }

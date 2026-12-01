@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-use pairpane_core::model::{ConnectOutcome, ConnectTarget};
+use pairpane_core::model::{ConnectOutcome, ConnectTarget, RemoteProtocol};
 use pretty_assertions::assert_eq;
 
 use super::ssh_config::says;
@@ -55,6 +55,7 @@ pub(super) fn files_target() -> ConnectTarget {
         port: None,
         user: None,
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     }
 }
 

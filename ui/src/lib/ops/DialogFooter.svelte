@@ -8,6 +8,7 @@
     confirm,
     cancel = 'Cancel',
     alternate,
+    alternateDisabled = false,
     danger = false,
     focus,
     onConfirm,
@@ -26,6 +27,8 @@
     cancel?: string;
     /** The label of a third button, between the two (`Don't save`). */
     alternate?: string;
+    /** The third button is off because what it does is not possible for what the dialog holds. */
+    alternateDisabled?: boolean;
     /** The action cannot be taken back. */
     danger?: boolean;
     /** The button that takes the focus when the dialog opens; none when a field does. */
@@ -42,7 +45,7 @@
 <div class="mt-3 flex justify-end gap-2">
   <button class="btn" type="button" disabled={busy} data-autofocus={focus === 'cancel' ? '' : undefined} onclick={onCancel}>{cancel}</button>
   {#if alternate}
-    <button class="btn" type="button" disabled={busy} onclick={onAlternate}>{alternate}</button>
+    <button class="btn" type="button" disabled={busy || alternateDisabled} onclick={onAlternate}>{alternate}</button>
   {/if}
   {#if confirm}
     <button

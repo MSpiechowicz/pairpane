@@ -16,6 +16,16 @@ pub(crate) fn timed_out() -> io::Error {
     fail(io::ErrorKind::TimedOut, "the server did not answer in time")
 }
 
+/// A connect waited for its turn (only a few connections are set up at once) and the others that were ahead of it did not
+/// finish in that time, because each is waiting on something else, such as the user's answer to a question. It is not a
+/// server that was slow, so it is not `TimedOut`: the kind is `QuotaExceeded`, which the app shows as busy.
+pub(crate) fn others_connecting() -> io::Error {
+    fail(
+        io::ErrorKind::QuotaExceeded,
+        "other connections are still being set up; try again",
+    )
+}
+
 /// The connection is gone: the next call may open it again.
 pub(crate) fn lost() -> io::Error {
     fail(

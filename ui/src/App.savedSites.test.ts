@@ -113,7 +113,7 @@ describe('saved connections in the Connect dialog', () => {
   it('lists them above the fields when the dialog is opened from the palette', async () => {
     await shown([]);
 
-    await command('connect to sftp');
+    await command('connect to server');
 
     expect(await screen.findByRole('group', { name: 'Work' })).toBeInTheDocument();
   });

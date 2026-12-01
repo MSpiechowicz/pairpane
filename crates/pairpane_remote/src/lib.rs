@@ -1,5 +1,5 @@
-//! Remote sites for Pairpane: browsing a server over SFTP, behind the file-system layer's [`RemoteFs`] trait. No Tauri
-//! dependency; the app (`src-tauri`) wires a [`Pool`] to its commands and to the question it asks about a new host key.
+//! Remote sites for Pairpane: browsing a server over SFTP, FTPS or FTP, behind the file-system layer's [`RemoteFs`] trait. No
+//! Tauri dependency; the app (`src-tauri`) wires a [`Pool`] to its commands and to the question it asks about a new host key.
 //!
 //! - [`Pool`]: connect (a user may have to give a password or a key's passphrase), the [`RemoteFs`] of a connected site,
 //!   disconnect, the hosts of `~/.ssh/config`, shut down.
@@ -25,6 +25,14 @@
 //!   system keychain ([`PasswordStore`]; never in a file, a log, an error or a `Debug` text). [`Pool::connect_saved`]
 //!   offers the saved password only when the server asks for a password.
 //!
+//! - FTP and FTPS (see the `ftp` module): FTPS is explicit (`AUTH TLS`, with the data connections encrypted too) and is what a
+//!   user gets by default; plain FTP is only used when it was chosen. A certificate the system does not trust is refused
+//!   (`PermissionDenied`), a server that cannot do TLS is never used in the clear in place of FTPS, and the password is only
+//!   sent after the TLS is up. Listings are read with limits of their own (a hostile server cannot hang the app or fill its
+//!   memory), through `MLSD` when the server has it and `LIST` when not. The password a user gave is kept (zeroized) by the
+//!   site to open its connections again, never written anywhere. This version browses and downloads only: what changes a
+//!   server is refused with `Unsupported`.
+//!
 //! Not supported yet: a proxy, a two-step sign-in, the Windows ssh-agents, and key certificates.
 
 mod agent;
@@ -32,6 +40,8 @@ mod allowed;
 mod auth;
 mod config;
 mod error;
+mod ftp;
+mod held;
 mod keychain;
 mod known_hosts;
 mod link;

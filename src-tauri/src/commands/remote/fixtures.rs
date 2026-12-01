@@ -3,13 +3,14 @@
 
 use std::fmt::Debug;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{
-    ConnectOutcome, ConnectTarget, IpcErrorCode, SavedConnectOutcome, SavedSite, SavedSiteInput, SecretKind, SiteId,
+    ConnectOutcome, ConnectTarget, IpcErrorCode, RemoteProtocol, SavedConnectOutcome, SavedSite, SavedSiteInput,
+    SecretKind, SiteId,
 };
 use pairpane_core::ops::MAX_NAME_UNITS;
 use pairpane_remote::test_server::{Settings, TestServer, USER};
@@ -49,6 +50,43 @@ impl HostKeyPrompt for Answers {
     }
 }
 
+/// A first connect without a password is asked for one, and a wrong one is asked for again.
+pub(in crate::commands) fn assert_asked_twice(first: &ConnectOutcome, wrong: &ConnectOutcome) {
+    assert_eq!(
+        *first,
+        ConnectOutcome::SecretNeeded {
+            secret: SecretKind::Password,
+            wrong: false,
+            other: None,
+            reason: None,
+        }
+    );
+    assert_eq!(
+        *wrong,
+        ConnectOutcome::SecretNeeded {
+            secret: SecretKind::Password,
+            wrong: true,
+            other: None,
+            reason: None,
+        }
+    );
+}
+
+/// A pool whose files are all below `home`, and that signs in as `default_user` when a target names no user.
+pub(in crate::commands) fn pool_in(home: &Path, default_user: Option<String>) -> Pool {
+    Pool::new(PoolConfig {
+        home: home.to_owned(),
+        system_known_hosts: None,
+        ssh_program: None,
+        search_ssh: false,
+        ssh_config_file: None,
+        agent: AgentSource::None,
+        default_user,
+        timeouts: Timeouts::default(),
+    })
+    .expect("a pool")
+}
+
 /// A running server and the remote state whose pool has its home in a temporary folder.
 pub(in crate::commands) struct Fixture {
     pub(in crate::commands) home: TempDir,
@@ -64,17 +102,7 @@ impl Fixture {
     /// A server made as `settings` say.
     pub(in crate::commands) fn with(settings: Settings) -> Self {
         let home = tempfile::tempdir().expect("temp home");
-        let pool = Pool::new(PoolConfig {
-            home: home.path().to_owned(),
-            system_known_hosts: None,
-            ssh_program: None,
-            search_ssh: false,
-            ssh_config_file: None,
-            agent: AgentSource::None,
-            default_user: Some(USER.to_owned()),
-            timeouts: Timeouts::default(),
-        })
-        .expect("a pool");
+        let pool = pool_in(home.path(), Some(USER.to_owned()));
 
         Self {
             home,
@@ -103,6 +131,7 @@ impl Fixture {
             port: Some(self.server.addr.port()),
             user: Some(USER.to_owned()),
             key_file: None,
+            protocol: RemoteProtocol::Sftp,
         }
     }
 

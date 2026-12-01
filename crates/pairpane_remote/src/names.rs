@@ -52,6 +52,17 @@ impl Collected {
         Ok(())
     }
 
+    /// Counts `bytes` of something that goes with the entries (where a link leads) in the same total as the names.
+    pub(crate) fn charge(&mut self, bytes: usize) -> io::Result<()> {
+        self.bytes = self.bytes.saturating_add(bytes);
+
+        if self.bytes > self.max_bytes {
+            return Err(fail(io::ErrorKind::Other, "the folder is too large to list"));
+        }
+
+        Ok(())
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -110,6 +121,18 @@ mod tests {
 
         assert_eq!(error.to_string(), "the folder is too large to list");
         assert_eq!(collected.len(), 2);
+    }
+
+    #[test]
+    fn what_goes_with_the_names_counts_in_the_same_total() {
+        let mut collected = Collected::new(10);
+
+        collected.add("1234".to_owned(), meta()).expect("within");
+        collected.charge(6).expect("exactly the most");
+
+        let error = collected.charge(1).expect_err("over");
+
+        assert_eq!(error.to_string(), "the folder is too large to list");
     }
 
     #[test]

@@ -16,7 +16,9 @@ const PAYLOAD_TARGETS: &[&str] = &["tauri::ipc", WEBVIEW_TARGET];
 
 /// Crates under the device link (iroh, its mDNS lookup, and the QUIC, DNS, netlink and async crates it uses) that log
 /// addresses of the user's devices and of the networks they are on, or their own state, and the SSH crates under the
-/// remote sites (they log through `log` and can name hosts, users and key files): nothing of them is logged.
+/// remote sites (they log through `log` and can name hosts, users and key files), and the FTP client with the certificate check
+/// under it (suppaftp logs every command, the password's included, at trace and the user and paths at debug; the platform
+/// verifier logs why it refused a certificate, where we tell the user a fixed text): nothing of them is logged.
 const NETWORK_TARGETS: &[&str] = &[
     "iroh",
     "iroh_base",
@@ -47,6 +49,8 @@ const NETWORK_TARGETS: &[&str] = &[
     "russh_sftp",
     "russh_cryptovec",
     "pageant",
+    "suppaftp",
+    "rustls_platform_verifier",
 ];
 
 /// Crates that the link shares with the updater and that log what a peer on the network sent while it is refused (the
@@ -139,8 +143,10 @@ mod tests {
         ];
         // The SSH crates under the remote sites: every crate of their tree that logs (`cargo tree -p pairpane_remote`).
         let ssh = ["russh", "russh_sftp", "russh_cryptovec", "pageant"];
+        // The FTP client (it logs commands, passwords included) and the certificate check of FTPS.
+        let ftp = ["suppaftp", "rustls_platform_verifier"];
 
-        for target in required.into_iter().chain(ssh) {
+        for target in required.into_iter().chain(ssh).chain(ftp) {
             assert!(NETWORK_TARGETS.contains(&target), "{target} is not silenced");
         }
         // Any host on the network can start a QUIC handshake with the link and so make the TLS stack warn.

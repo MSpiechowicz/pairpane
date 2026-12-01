@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ConnectOutcome } from '$lib/ipc/bindings/ConnectOutcome';
+import type { ConnectTarget } from '$lib/ipc/bindings/ConnectTarget';
 import type { SavedConnectOutcome } from '$lib/ipc/bindings/SavedConnectOutcome';
 import type { SavedSite } from '$lib/ipc/bindings/SavedSite';
 import { PaneTabs } from '$lib/panes/tabs.svelte';
@@ -150,7 +151,7 @@ describe('Remote and the saved connections', () => {
     const typed = await world([]);
     typed.backend.invoke.mockImplementation(async (name: string) => (name === 'remote_connect' ? ASK : null));
     await typed.remote.show();
-    await typed.remote.connect({ host: 'work', port: null, user: null, keyFile: null });
+    await typed.remote.connect({ host: 'work', port: null, user: null, keyFile: null, protocol: 'sftp' });
     expect(typed.remote.prompt).toMatchObject({ secret: 'password', remember: null });
 
     const bare = await world([answer(ASK, WORK)], false);
@@ -210,7 +211,7 @@ describe('Remote and the saved connections', () => {
     await remote.show();
     await remote.connectSaved(WORK);
     remote.cancelSecret();
-    const target = { host: 'other', port: null, user: null, keyFile: null };
+    const target: ConnectTarget = { host: 'other', port: null, user: null, keyFile: null, protocol: 'sftp' };
 
     await remote.connect(target);
 

@@ -15,13 +15,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pairpane_core::model::{ConnectOutcome, SiteId};
+use pairpane_core::model::{ConnectOutcome, RemoteProtocol, SiteId};
 use russh::keys::PublicKey;
 use tokio::runtime::Handle;
 
 use crate::auth::Secrets;
 use crate::config::PoolConfig;
 use crate::error::{closed, fail};
+use crate::ftp::FtpTarget;
 use crate::link::{self, Link, Opened, Target};
 use crate::terms::Terms;
 use crate::verify::Policy;
@@ -29,17 +30,31 @@ use crate::verify::Policy;
 /// How long a failed reopening is remembered: callers within it get the failure without another attempt.
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
-/// Who a site is: the user, the host (in lower case) and the port. Two requests for the same one share a site.
+/// Who a site is: the protocol, the user, the host (in lower case) and the port. Two requests for the same one share a
+/// site; FTPS and FTP to the same server are two sites, as are SFTP and either.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct SiteKey {
+    protocol: RemoteProtocol,
     user: String,
     host: String,
     port: u16,
 }
 
 impl SiteKey {
+    /// The key of an SFTP site.
     pub(crate) fn of(target: &Target) -> Self {
         Self {
+            protocol: RemoteProtocol::Sftp,
+            user: target.user.clone(),
+            host: target.host.to_lowercase(),
+            port: target.port,
+        }
+    }
+
+    /// The key of an FTPS or FTP site.
+    pub(crate) fn ftp(target: &FtpTarget) -> Self {
+        Self {
+            protocol: target.protocol,
             user: target.user.clone(),
             host: target.host.to_lowercase(),
             port: target.port,
@@ -65,7 +80,7 @@ pub(crate) struct Site {
     /// Held while a connection is opened again, so that callers that find it gone open it once.
     reopening: tokio::sync::Mutex<()>,
     /// The last time opening it again failed, and why.
-    failed: Mutex<Option<Failure>>,
+    failed: Failed,
     busy: AtomicUsize,
     idle_since: Mutex<Instant>,
     closed: AtomicBool,
@@ -94,7 +109,7 @@ impl Site {
             pinned: fresh.link.host_key.clone(),
             link: Mutex::new(Some(fresh.link)),
             reopening: tokio::sync::Mutex::new(()),
-            failed: Mutex::new(None),
+            failed: Failed::default(),
             busy: AtomicUsize::new(0),
             idle_since: Mutex::new(Instant::now()),
             closed: AtomicBool::new(false),
@@ -137,7 +152,7 @@ impl Site {
             return Ok(link);
         }
 
-        self.recent_failure()?;
+        self.failed.recent()?;
 
         let _turn = self.reopening.lock().await;
 
@@ -146,16 +161,16 @@ impl Site {
             return Ok(link);
         }
 
-        self.recent_failure()?;
+        self.failed.recent()?;
 
         match self.reopen().await {
             Ok(link) => {
-                *self.failed() = None;
+                self.failed.clear();
 
                 Ok(link)
             }
             Err(error) => {
-                *self.failed() = Some(Failure::of(&error));
+                self.failed.set(&error);
 
                 Err(error)
             }
@@ -164,7 +179,7 @@ impl Site {
 
     /// Forgets that opening the connection again failed, so that the next call tries it (the user asked to connect).
     pub(crate) fn forgive(&self) {
-        *self.failed() = None;
+        self.failed.clear();
     }
 
     async fn reopen(&self) -> io::Result<Arc<Link>> {
@@ -193,22 +208,6 @@ impl Site {
         }
 
         Ok(link)
-    }
-
-    /// The failure of an attempt that is too recent to try again, as an error.
-    fn recent_failure(&self) -> io::Result<()> {
-        match self
-            .failed()
-            .as_ref()
-            .filter(|failure| failure.at.elapsed() < RETRY_AFTER)
-        {
-            Some(failure) => Err(failure.error()),
-            None => Ok(()),
-        }
-    }
-
-    fn failed(&self) -> std::sync::MutexGuard<'_, Option<Failure>> {
-        self.failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn current(&self) -> io::Result<Option<Arc<Link>>> {
@@ -286,15 +285,45 @@ impl Site {
     }
 }
 
+/// The last time opening a connection failed, and why (none when the next call may try it).
+#[derive(Default)]
+pub(crate) struct Failed(Mutex<Option<Failure>>);
+
+impl Failed {
+    pub(crate) fn set(&self, error: &io::Error) {
+        *self.slot() = Some(Failure::of(error));
+    }
+
+    pub(crate) fn clear(&self) {
+        *self.slot() = None;
+    }
+
+    /// The failure of an attempt that is too recent to try again, as an error.
+    pub(crate) fn recent(&self) -> io::Result<()> {
+        match self
+            .slot()
+            .as_ref()
+            .filter(|failure| failure.at.elapsed() < RETRY_AFTER)
+        {
+            Some(failure) => Err(failure.error()),
+            None => Ok(()),
+        }
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Failure>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 /// Why opening a connection again failed, and when (the errors of this crate carry a fixed text, which is kept).
-struct Failure {
+pub(crate) struct Failure {
     kind: io::ErrorKind,
     message: String,
-    at: Instant,
+    pub(crate) at: Instant,
 }
 
 impl Failure {
-    fn of(error: &io::Error) -> Self {
+    pub(crate) fn of(error: &io::Error) -> Self {
         Self {
             kind: error.kind(),
             message: error.to_string(),
@@ -302,7 +331,7 @@ impl Failure {
         }
     }
 
-    fn error(&self) -> io::Error {
+    pub(crate) fn error(&self) -> io::Error {
         io::Error::new(self.kind, self.message.clone())
     }
 }

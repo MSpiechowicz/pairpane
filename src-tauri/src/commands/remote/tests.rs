@@ -5,11 +5,11 @@
 use std::io;
 use std::sync::atomic::Ordering;
 
-use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId};
+use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, RemoteProtocol, SecretKind, SiteId};
 use pairpane_remote::UnknownHost;
 use tauri::async_runtime::block_on;
 
-use super::fixtures::{Answers, Fixture, PASSWORD, without_pool};
+use super::fixtures::{Answers, Fixture, PASSWORD, assert_asked_twice, without_pool};
 use super::*;
 use crate::error::CommandResult;
 
@@ -38,7 +38,7 @@ fn every_kind_of_connect_error_has_its_code_and_keeps_the_fixed_text() {
         (io::ErrorKind::NotConnected, IpcErrorCode::Io),
         (io::ErrorKind::ConnectionAborted, IpcErrorCode::Io),
         (io::ErrorKind::Other, IpcErrorCode::Io),
-        // Too many sites are connected.
+        // Too many sites are connected, or an FTP server has no room for another connection.
         (io::ErrorKind::QuotaExceeded, IpcErrorCode::Busy),
     ];
 
@@ -105,6 +105,7 @@ fn without_a_pool_the_commands_refuse_and_the_suggestions_are_empty() {
         port: None,
         user: None,
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     };
 
     let refused = block_on(remotes.connect(target, None, None, Answers::new(true))).expect_err("refused");
@@ -123,6 +124,7 @@ fn a_target_that_is_not_valid_is_refused_before_any_connection() {
         port: None,
         user: None,
         key_file: None,
+        protocol: RemoteProtocol::Sftp,
     };
 
     let refused = block_on(fixture.remotes.connect(target, None, None, Answers::new(true))).expect_err("refused");
@@ -139,24 +141,7 @@ fn connecting_asks_for_the_password_again_when_it_is_wrong_and_then_connects() {
     let wrong = fixture.connect(Some("not it"), &prompt).expect("an outcome");
     let connected = fixture.connect(Some(PASSWORD), &prompt).expect("an outcome");
 
-    assert_eq!(
-        first,
-        ConnectOutcome::SecretNeeded {
-            secret: SecretKind::Password,
-            wrong: false,
-            other: None,
-            reason: None,
-        }
-    );
-    assert_eq!(
-        wrong,
-        ConnectOutcome::SecretNeeded {
-            secret: SecretKind::Password,
-            wrong: true,
-            other: None,
-            reason: None,
-        }
-    );
+    assert_asked_twice(&first, &wrong);
     assert!(matches!(connected, ConnectOutcome::Connected { .. }), "{connected:?}");
     assert_eq!(
         prompt.asked.load(Ordering::Relaxed),

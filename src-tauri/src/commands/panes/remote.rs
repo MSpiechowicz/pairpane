@@ -27,6 +27,8 @@ use crate::commands::remote::Remotes;
 use crate::error::{CommandError, CommandResult};
 
 #[cfg(test)]
+mod ftp_tests;
+#[cfg(test)]
 mod tests;
 
 /// Looks up the file system of the site on the listing's thread: it takes the pool's lock, which a command's thread does
