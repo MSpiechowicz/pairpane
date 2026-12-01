@@ -7,6 +7,7 @@ use suppaftp::{ReplyTooLarge, Status};
 
 use super::error::{code_of, from_ftp, from_io, from_reply, in_step};
 use super::tls::{Refused, Slot};
+use crate::{CertPin, CertProblem, refused_certificate};
 
 /// What a server wrote that must never be shown or logged.
 const SENTINEL: &str = "SECRET-FROM-THE-SERVER";
@@ -234,7 +235,7 @@ fn a_refused_certificate_is_told_apart_and_is_permission_denied() {
     for (cause, refused, text) in cases {
         assert_eq!(Refused::of(&cause), refused);
 
-        let error = refused.error();
+        let error = refused.plain();
 
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(error.to_string(), text);
@@ -243,8 +244,8 @@ fn a_refused_certificate_is_told_apart_and_is_permission_denied() {
     let other = Refused::of(&TlsError::General(SENTINEL.to_owned()));
 
     assert_eq!(other, Refused::Other);
-    assert_eq!(other.error().kind(), io::ErrorKind::Other);
-    assert_eq!(other.error().to_string(), "the secure connection could not be set up");
+    assert_eq!(other.plain().kind(), io::ErrorKind::Other);
+    assert_eq!(other.plain().to_string(), "the secure connection could not be set up");
 }
 
 #[test]
@@ -261,14 +262,53 @@ fn a_refusal_that_was_recorded_takes_the_place_of_the_error_the_read_failed_with
         io::ErrorKind::TimedOut
     );
 
-    slot.set(Refused::WrongName);
+    let pin = CertPin::of_der(b"a certificate");
+
+    slot.set(Refused::WrongName, pin.clone());
 
     let explained = slot.explain(&handshake, false);
 
     assert_eq!(explained.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(explained.to_string(), "the server's certificate is for another name");
     assert_eq!(
+        refused_certificate(&explained),
+        Some((CertProblem::WrongName, pin.clone()))
+    );
+    assert_eq!(
         slot.refine(io::ErrorKind::TimedOut.into()).kind(),
         io::ErrorKind::PermissionDenied
     );
+}
+
+#[test]
+fn only_a_certificate_that_is_not_trusted_may_be_trusted_by_the_user() {
+    let pin = CertPin::of_der(b"a certificate");
+
+    for (refused, problem) in [
+        (Refused::NotTrusted, Some(CertProblem::NotTrusted)),
+        (Refused::WrongName, Some(CertProblem::WrongName)),
+        (Refused::Expired, Some(CertProblem::Expired)),
+        (Refused::Revoked, None),
+        (Refused::Changed, None),
+        (Refused::Other, None),
+    ] {
+        let slot = Slot::default();
+
+        slot.set(refused, pin.clone());
+
+        let error = slot.explain(&FtpError::SecureError(String::new()), false);
+
+        assert_eq!(
+            refused_certificate(&error),
+            problem.map(|problem| (problem, pin.clone())),
+            "{refused:?}"
+        );
+        assert_eq!(error.to_string(), refused.plain().to_string(), "{refused:?}");
+    }
+
+    assert_eq!(
+        Refused::Changed.plain().to_string(),
+        "the server's certificate is not the one trusted for this connection; the connection was refused"
+    );
+    assert_eq!(Refused::Changed.plain().kind(), io::ErrorKind::PermissionDenied);
 }

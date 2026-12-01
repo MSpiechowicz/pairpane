@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -260,33 +260,29 @@ describe('plain FTP', () => {
   });
 });
 
-describe('keeping an FTP connection', () => {
-  it.each([FTPS, FTP])('is not possible with %s: Save is off and says why, and nothing is sent', async (name) => {
-    const { choose, type } = await open();
-    await choose(name);
-    await type('Host', 'files.example.com');
-    await type('User', 'ann');
-    await type('Name', 'Files');
-
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    expect(screen.getByText(/FTP connections cannot be saved yet\./)).toBeInTheDocument();
-  });
-
-  it('is possible again with SFTP', async () => {
+describe('keeping a connection of any protocol', () => {
+  it.each([FTPS, FTP])('leaves Save on with %s, and says nothing of it not being possible', async (name) => {
     const { choose } = await open();
-    await choose(FTP);
-    await choose('SFTP');
+    await choose(name);
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-    expect(screen.queryByText(/FTP connections cannot be saved yet\./)).toBeNull();
+    expect(screen.queryByText(/cannot be saved/)).toBeNull();
   });
 
-  it('is changed as an SFTP connection: choosing a saved one sets SFTP', async () => {
-    const { choose } = await open([saved('Work')]);
+  it('is changed with the protocol it has: choosing a saved FTPS or FTP connection sets it, and an SFTP one sets SFTP', async () => {
+    const { choose } = await open([saved('Files', { protocol: 'ftps', port: null }), saved('Plain', { protocol: 'ftp', plainAccepted: true }), saved('Work')]);
+    const edit = (name: string) => fireEvent.click(within(screen.getByRole('group', { name })).getByRole('button', { name: 'Edit' }));
+
+    await edit('Files');
+    expect(screen.getByRole('radio', { name: FTPS })).toBeChecked();
+    expect(screen.queryByLabelText('Key file')).toBeNull();
+
+    await edit('Plain');
+    expect(screen.getByRole('radio', { name: FTP })).toBeChecked();
+    expect(screen.getByLabelText('Port')).toHaveValue('2222');
+
     await choose(FTPS);
-
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-
+    await edit('Work');
     expect(screen.getByRole('radio', { name: 'SFTP' })).toBeChecked();
     expect(screen.getByLabelText('Key file')).toBeInTheDocument();
   });

@@ -73,6 +73,11 @@ export class Remote {
   #flight = 0;
   /** The servers an attempt of this one reached and opened in a pane: the pane may not list yet, but it is wanted. */
   readonly #claimed = new Set<SiteId>();
+  /**
+   * The saved connection had a password kept when this connect began. Trusting a certificate forgets it, so the record says
+   * it has none by the time the question for the password comes; the question still starts with Remember ticked then.
+   */
+  #hadPassword = false;
   /** The servers an abandoned attempt reached while another attempt was in flight: judged when none is. */
   readonly #orphans = new Set<SiteId>();
 
@@ -126,6 +131,7 @@ export class Remote {
     }
 
     this.site = undefined;
+    this.#hadPassword = false;
     this.target = target;
     await this.#try(null);
   }
@@ -137,6 +143,7 @@ export class Remote {
     }
 
     this.site = site;
+    this.#hadPassword = site.hasPassword;
     this.target = targetOf(site);
     await this.#try(null);
   }
@@ -186,13 +193,16 @@ export class Remote {
     }
   }
 
-  /** Whether a `kind` of secret can be kept for the saved connection: `previous` if that was chosen already, else as the connection has one. */
+  /**
+   * Whether a `kind` of secret can be kept for the saved connection: `previous` if that was chosen already, else as the
+   * connection has one (or had one when this connect began, see `#hadPassword`). The password of a plain FTP connection is never kept.
+   */
   #remember(kind: SecretKind, previous: boolean | null): boolean | null {
-    if (kind !== 'password' || this.site === undefined || !this.saved.keychain) {
+    if (kind !== 'password' || this.site === undefined || this.site.protocol === 'ftp' || !this.saved.keychain) {
       return null;
     }
 
-    return previous ?? this.site.hasPassword;
+    return previous ?? (this.site.hasPassword || this.#hadPassword);
   }
 
   async #try(secret: string | null) {

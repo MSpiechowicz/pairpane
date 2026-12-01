@@ -10,5 +10,5 @@ export function idOf(name: string): string {
 
 /** A saved connection `name`: `ann@<name>.example:2222`, no password, starting in the home folder. */
 export function saved(name: string, extra: Partial<SavedSite> = {}): SavedSite {
-  return { id: idOf(name), name, host: `${name.toLowerCase()}.example`, port: 2222, user: 'ann', keyFile: null, path: null, hasPassword: false, ...extra };
+  return { id: idOf(name), name, host: `${name.toLowerCase()}.example`, port: 2222, user: 'ann', keyFile: null, path: null, hasPassword: false, protocol: 'sftp', certificate: null, plainAccepted: false, ...extra };
 }

@@ -16,6 +16,7 @@ use russh::{Channel, ChannelOpenFailure, Preferred};
 
 use crate::error::fail;
 use crate::known_hosts::{self, KnownHosts, Name, Verdict};
+use crate::pin::UntrustedCertificate;
 
 /// A server key that `known_hosts` does not know, as the question shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,14 @@ pub trait HostKeyPrompt: Send + Sync {
     /// Whether to trust the key (and save it to `known_hosts` when `question.saved`). `false` also when the user closes the
     /// question.
     fn trust_new(&self, question: &UnknownHost) -> bool;
+
+    /// Whether to trust the certificate of an FTPS server that the system does not, for a saved connection (the answer is
+    /// kept with it, not by this crate). Called by the app after a connect was refused for that certificate (see
+    /// [`refused_certificate`](crate::refused_certificate)), never by the pool itself; on a thread that may block.
+    /// `false` when not implemented, and when the user closes the question.
+    fn trust_certificate(&self, _question: &UntrustedCertificate) -> bool {
+        false
+    }
 }
 
 /// Handler methods that turn down a channel the server opens towards this client. Browsing opens its own channels and

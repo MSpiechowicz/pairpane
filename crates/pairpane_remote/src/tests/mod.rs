@@ -5,6 +5,7 @@ mod connect;
 mod connect_turns;
 mod down_rig;
 mod ftp;
+mod ftp_pin;
 mod hardening;
 mod hostkeys;
 #[cfg(unix)]

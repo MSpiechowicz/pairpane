@@ -87,7 +87,7 @@ describe('the Connect dialog and the saved connections', () => {
     await press('Save');
 
     expect(sent('sites_save')).toEqual([
-      { site: { id: null, name: 'Work', host: 'work.example', port: 2200, user: null, keyFile: null, path: '/srv/data', keepPassword: true } },
+      { site: { id: null, name: 'Work', host: 'work.example', port: 2200, user: null, keyFile: null, path: '/srv/data', keepPassword: true, protocol: 'sftp', acceptPlain: false, keepCertificate: false } },
     ]);
     expect(await screen.findByText('Saved “Work”.')).toBeInTheDocument();
     expect(sent('remote_connect')).toEqual([]);
@@ -171,7 +171,7 @@ describe('the Connect dialog and the saved connections', () => {
     await press('Save');
 
     expect(sent('sites_save')).toEqual([
-      { site: { id: withPassword.id, name: 'Work 2', host: 'work.example', port: 2222, user: 'ann', keyFile: null, path: null, keepPassword: false } },
+      { site: { id: withPassword.id, name: 'Work 2', host: 'work.example', port: 2222, user: 'ann', keyFile: null, path: null, keepPassword: false, protocol: 'sftp', acceptPlain: false, keepCertificate: false } },
     ]);
   });
 

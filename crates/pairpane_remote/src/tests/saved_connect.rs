@@ -20,6 +20,7 @@ fn saved(h: &Harness, target: &ConnectTarget, saved: Option<&str>) -> (io::Resul
     let calls = AtomicUsize::new(0);
     let result = h.pool.connect_saved(
         target,
+        None,
         || {
             calls.fetch_add(1, Ordering::SeqCst);
 

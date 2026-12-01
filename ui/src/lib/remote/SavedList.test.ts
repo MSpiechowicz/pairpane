@@ -23,6 +23,19 @@ describe('the list of saved connections', () => {
     expect(within(row('Home')).queryByText('password saved')).not.toBeInTheDocument();
   });
 
+  it('says where an FTPS or a plain FTP connection goes with its scheme', () => {
+    render(SavedList, {
+      sites: [saved('Files', { protocol: 'ftps' }), saved('Plain', { protocol: 'ftp', user: null, port: null, plainAccepted: true })],
+      busy: false,
+      onConnect: vi.fn(),
+      onEdit: vi.fn(),
+      onForget: vi.fn(),
+    });
+
+    expect(within(row('Files')).getByText('ftps://ann@files.example:2222')).toBeInTheDocument();
+    expect(within(row('Plain')).getByText('ftp://plain.example')).toBeInTheDocument();
+  });
+
   it('connects and edits the connection of the row', async () => {
     const { onConnect, onEdit, sites } = open();
 

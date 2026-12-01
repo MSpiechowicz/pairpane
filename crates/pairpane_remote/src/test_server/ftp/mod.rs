@@ -266,6 +266,11 @@ impl FtpTestServer {
         self.certs.ca_der.clone()
     }
 
+    /// The server's own certificate (DER), which a pin is made of.
+    pub fn cert_der(&self) -> Vec<u8> {
+        self.certs.cert_der.clone()
+    }
+
     /// The counts of what the server saw.
     pub fn counts(&self) -> &Arc<FtpCounts> {
         &self.counts

@@ -7,7 +7,7 @@ import { fakeBackend } from '../../../tests/panes';
 import { saved } from '../../../tests/saved';
 import { Sites } from './saved.svelte';
 
-const INPUT: SavedSiteInput = { id: null, name: 'Work', host: 'work.example', port: null, user: null, keyFile: null, path: null, keepPassword: true };
+const INPUT: SavedSiteInput = { id: null, name: 'Work', host: 'work.example', port: null, user: null, keyFile: null, path: null, keepPassword: true, protocol: 'sftp', acceptPlain: false, keepCertificate: false };
 
 describe('Sites', () => {
   it('lists what the app keeps, with the keychain and the problem it reports', async () => {
@@ -128,6 +128,6 @@ describe('Sites', () => {
     const sites = new Sites(fakeBackend().ipc);
     sites.replace(record);
 
-    expect(Object.keys(sites.sites[0]).sort()).toEqual(['hasPassword', 'host', 'id', 'keyFile', 'name', 'path', 'port', 'user']);
+    expect(Object.keys(sites.sites[0]).sort()).toEqual(['certificate', 'hasPassword', 'host', 'id', 'keyFile', 'name', 'path', 'plainAccepted', 'port', 'protocol', 'user']);
   });
 });

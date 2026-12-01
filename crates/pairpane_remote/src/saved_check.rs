@@ -2,10 +2,12 @@
 
 use std::io;
 
-use pairpane_core::model::{SavedSite, SavedSiteInput};
+use pairpane_core::model::{ConnectTarget, RemoteProtocol, SavedSite, SavedSiteInput};
 use pairpane_core::vfs::RemotePath;
 
 use crate::error::fail;
+use crate::ftp;
+use crate::pin::CertPin;
 use crate::plan::{check_host, valid_user};
 use crate::saved::MAX_SAVED_NAME_CHARS;
 
@@ -57,15 +59,19 @@ pub(crate) fn random_hex(bytes: usize) -> io::Result<String> {
     Ok(bits.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
-/// Whether two connections lead to the same server for the same user: the host (ASCII case ignored), the port and the
-/// user. A password saved for one is not for the other.
+/// Whether two connections lead to the same server for the same user: the protocol, the host (ASCII case ignored), the port
+/// and the user. A password saved for one is not for the other, and neither is the certificate trusted for one.
 pub fn same_server(a: &SavedSite, b: &SavedSite) -> bool {
-    a.host.eq_ignore_ascii_case(&b.host) && a.port == b.port && a.user == b.user
+    a.protocol == b.protocol && a.host.eq_ignore_ascii_case(&b.host) && a.port == b.port && a.user == b.user
 }
 
 /// The record `input` stands for, as it is kept: every text trimmed, an empty user, key file or folder as `None`. Every
 /// refusal is an `InvalidInput` with a fixed text for the user. The `id` is the one the record keeps (see
 /// [`new_site_id`]), `has_password` whether the keychain holds a password for it.
+///
+/// An FTPS or FTP connection needs a user (one that may hold an `@`), has no key file, and its host must be one FTP can use.
+/// `plain_accepted` is the input's `accept_plain` for FTP and `false` for the others. The record has no certificate: that is
+/// the app's to give, never the page's.
 pub fn site_from(input: SavedSiteInput, id: String, has_password: bool) -> io::Result<SavedSite> {
     if !valid_site_id(&id) {
         return Err(invalid("This saved connection is not known."));
@@ -94,15 +100,24 @@ pub fn site_from(input: SavedSiteInput, id: String, has_password: bool) -> io::R
     }
 
     let user = non_empty(input.user.as_deref());
-
-    if user.is_some_and(|user| !valid_user(user)) {
-        return Err(invalid("the user name is not valid"));
-    }
-
     let key_file = non_empty(input.key_file.as_deref());
 
-    if key_file.is_some_and(|path| path.len() > MAX_PATH_BYTES || path.chars().any(char::is_control)) {
-        return Err(invalid("The key file path is not valid."));
+    if input.protocol == RemoteProtocol::Sftp {
+        if user.is_some_and(|user| !valid_user(user)) {
+            return Err(invalid("the user name is not valid"));
+        }
+
+        if key_file.is_some_and(|path| path.len() > MAX_PATH_BYTES || path.chars().any(char::is_control)) {
+            return Err(invalid("The key file path is not valid."));
+        }
+    } else {
+        ftp::check(&ConnectTarget {
+            host: host.to_owned(),
+            port: input.port,
+            user: user.map(str::to_owned),
+            key_file: key_file.map(str::to_owned),
+            protocol: input.protocol,
+        })?;
     }
 
     let path = non_empty(input.path.as_deref());
@@ -120,11 +135,15 @@ pub fn site_from(input: SavedSiteInput, id: String, has_password: bool) -> io::R
         key_file: key_file.map(str::to_owned),
         path: path.map(str::to_owned),
         has_password,
+        protocol: input.protocol,
+        certificate: None,
+        plain_accepted: input.protocol == RemoteProtocol::Ftp && input.accept_plain,
     })
 }
 
-/// Whether `site` is what [`site_from`] would make of it: a record that the app made, not an edited or foreign one.
-/// Otherwise `InvalidInput`, with the reason when [`site_from`] gives one.
+/// Whether `site` is what [`site_from`] would make of it: a record that the app made, not an edited or foreign one. Its
+/// certificate (which [`site_from`] never gives) must be one a pin can be made of and be of an FTPS connection, and an FTP
+/// connection has no password. Otherwise `InvalidInput`, with the reason when [`site_from`] gives one.
 pub(crate) fn check_normal(site: &SavedSite) -> io::Result<()> {
     let input = SavedSiteInput {
         id: Some(site.id.clone()),
@@ -135,9 +154,22 @@ pub(crate) fn check_normal(site: &SavedSite) -> io::Result<()> {
         key_file: site.key_file.clone(),
         path: site.path.clone(),
         keep_password: site.has_password,
+        protocol: site.protocol,
+        accept_plain: site.plain_accepted,
+        keep_certificate: false,
     };
+    let mut made = site_from(input, site.id.clone(), site.has_password)?;
 
-    if site_from(input, site.id.clone(), site.has_password)? == *site {
+    // The certificate is the one thing the app keeps that the input cannot say.
+    made.certificate.clone_from(&site.certificate);
+
+    let pin_ok = site
+        .certificate
+        .as_deref()
+        .is_none_or(|text| site.protocol == RemoteProtocol::Ftps && CertPin::parse(text).is_some());
+    let password_ok = site.protocol != RemoteProtocol::Ftp || !site.has_password;
+
+    if made == *site && pin_ok && password_ok {
         Ok(())
     } else {
         Err(invalid("The saved connection is not valid."))

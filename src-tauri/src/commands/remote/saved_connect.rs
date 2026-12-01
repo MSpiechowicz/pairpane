@@ -3,14 +3,22 @@
 //! It connects as `remote_connect` does (the agent, the key files, a typed answer), with the saved password offered only
 //! when the server asks for a password ([`Pool::connect_saved`]; a passphrase question never reads the keychain). A password
 //! the user typed is kept in the keychain only when they said so (`remember`) and the sign-in with it worked; one that was
-//! saved and is typed again without `remember` is removed. The page never gets a password and the keychain is never a reason
-//! to fail a connect: what it could not do is told in a fixed `note` of the outcome. Host keys are judged as for
-//! `remote_connect`, by the native dialog, and a key that changed is refused.
+//! saved and is typed again without `remember` is removed. The password of a plain FTP connection is never kept (nor is the
+//! keychain asked for one). The page never gets a password and the keychain is never a reason to fail a connect: what it
+//! could not do is told in a fixed `note` of the outcome. Host keys are judged as for `remote_connect`, by the native
+//! dialog, and a key that changed is refused.
+//!
+//! A plain FTP connection that the user did not accept (a hand-written record) is refused before anything is sent. An FTPS
+//! connection that has a trusted certificate is connected with it; one that has none and is refused for a certificate the user
+//! may trust is asked about in a native dialog, and the answer is kept with the record (see `trust.rs`).
 //!
 //! The record is read again, under the lock, wherever it matters after a connect that may have taken a long while (a dialog,
 //! a slow server): the saved password is read only for a record that still has one and still leads to the server the connect
 //! began with; one that is gone or leads elsewhere is left alone and a password is not kept for it. The record the page is
-//! given is the one that is there when the connect is done (`null` when it was forgotten meanwhile).
+//! given is the one that is there when the connect is done (`null` when it was forgotten meanwhile). A password typed is
+//! kept (or dropped) only for a record that still has the certificate the sign-in used (the one the record had when the
+//! connect began, none for a sign-in under a certificate kept in memory only), so that a connect that began before another
+//! trusted a certificate cannot leave a password for it: trusting forgets the saved password and none is kept after.
 //!
 //! A password goes to the keychain first and the record says so after: a crash between the two leaves an entry no record
 //! points to. It is under the account of the server it was for (see `PasswordStore`), so it is never given to another one,
@@ -21,14 +29,18 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use pairpane_core::archive::Password;
-use pairpane_core::model::{ConnectOutcome, SavedConnectOutcome, SavedSite, SecretKind};
-use pairpane_remote::{HostKeyPrompt, KeychainError, PasswordStore, Secret, SiteBook, same_server};
+use pairpane_core::model::{ConnectOutcome, IpcErrorCode, RemoteProtocol, SavedConnectOutcome, SavedSite, SecretKind};
+use pairpane_remote::{CertPin, HostKeyPrompt, KeychainError, PasswordStore, Secret, SiteBook, same_server};
 use tauri::{AppHandle, State};
 
 use super::saved::{Saved, check_id, failed, held};
 use super::{DialogPrompt, Remotes, answer_of, connect_error};
 use crate::commands::items::blocking;
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
+
+pub(super) mod trust;
+
+use trust::{Accepted, Trusting};
 
 /// The longest password kept in the keychain, in bytes.
 const MAX_KEPT_BYTES: usize = 1024;
@@ -43,6 +55,8 @@ const NOT_REMOVED: &str = "The saved password could not be removed from the syst
 const TOO_LONG: &str = "The password is too long to keep in the system keychain.";
 const CHANGED: &str = "The saved connection changed while connecting, so the password was not saved.";
 const OPEN: &str = "The password was not saved: this server was already connected.";
+const NOT_ENCRYPTED: &str = "The password of a connection that is not encrypted is never saved.";
+const NOT_ACCEPTED: &str = "Change this saved connection and tick Connect without encryption to use it.";
 
 /// What reading the saved password came to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +74,7 @@ struct Parts {
     book: Arc<SiteBook>,
     passwords: Arc<dyn PasswordStore>,
     lock: Arc<Mutex<()>>,
+    accepted: Arc<Accepted>,
 }
 
 impl Saved {
@@ -84,11 +99,28 @@ impl Saved {
             book,
             passwords: Arc::clone(&self.passwords),
             lock: Arc::clone(&self.lock),
+            accepted: Arc::clone(&self.accepted),
         };
 
         blocking(permit, move || {
             let start = parts.book.get(&id).map_err(|error| failed(&error))?;
+
+            // A plain connection nobody accepted (the file was written by hand) is not connected, however it is asked for.
+            if start.protocol == RemoteProtocol::Ftp && !start.plain_accepted {
+                return Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_ACCEPTED));
+            }
+
             let target = start.target();
+            let pin = start.certificate.as_deref().and_then(CertPin::parse);
+            let unpinned = start.protocol == RemoteProtocol::Ftps && pin.is_none();
+            let may_ask = unpinned && answer.is_none();
+            // A certificate the user trusted that the record could not keep: the answer to the question that followed signs
+            // in under it (once, see `trust.rs`).
+            let accepted = if unpinned && answer.is_some() {
+                parts.accepted.take(&start)
+            } else {
+                None
+            };
             let typed = answer
                 .as_ref()
                 .filter(|answer| answer.kind == SecretKind::Password)
@@ -99,12 +131,38 @@ impl Saved {
             let open = typed.is_some() && (remember || start.has_password) && pool.is_connected(&target);
 
             let read = Cell::new(Read::Not);
-            let outcome = if answer.is_none() && start.has_password {
-                pool.connect_saved(&target, || parts.read(&start, &read), prompt)
-            } else {
-                pool.connect(&target, answer, prompt)
+            let attempt = |pin: Option<&CertPin>, answer: Option<Secret>| {
+                if answer.is_none() && start.has_password {
+                    pool.connect_saved(&target, pin, || parts.read(&start, &read), Arc::clone(&prompt))
+                } else {
+                    pool.connect_pinned(&target, answer, pin, Arc::clone(&prompt))
+                }
+            };
+            let mut trusted = None;
+            let first = attempt(pin.as_ref().or(accepted.as_ref().map(|taken| &taken.pin)), answer);
+
+            // Asked for the password again (it was wrong): the answer after it is still under the certificate.
+            if let (Some(taken), Ok(ConnectOutcome::SecretNeeded { .. })) = (accepted, &first) {
+                parts.give_back(&start, taken);
             }
-            .map_err(|error| connect_error(&error))?;
+
+            let outcome = match first {
+                // The certificate is not one the system trusts: a saved connection may be told to trust it (once, and
+                // only when no answer was typed, so that no question comes after a password was). The connect after Yes
+                // has no saved password (see `trust.rs`): the server that asks for one gets the question for it.
+                Err(error) if may_ask => match parts.trust(&start, &error, prompt.as_ref()) {
+                    Trusting::Yes(pin, note) => {
+                        trusted = Some(note);
+
+                        // Whatever it comes to, the user is told that the certificate is kept, also when it is an error.
+                        pool.connect_pinned(&target, None, Some(&pin), Arc::clone(&prompt))
+                            .map_err(|error| connect_error(&noted(&error, note)))?
+                    }
+                    Trusting::Refused(note) => return Err(connect_error(&noted(&error, note))),
+                    Trusting::No => return Err(connect_error(&error)),
+                },
+                result => result.map_err(|error| connect_error(&error))?,
+            };
 
             let mut note = match read.get() {
                 Read::Missing => parts.forget_missing(&start),
@@ -113,7 +171,9 @@ impl Saved {
             };
 
             if let (ConnectOutcome::Connected { .. }, Some(password)) = (&outcome, typed) {
-                note = if open {
+                note = if start.protocol == RemoteProtocol::Ftp {
+                    remember.then_some(NOT_ENCRYPTED)
+                } else if open {
                     remember.then_some(OPEN)
                 } else {
                     parts.after_typed(&start, &password, remember)
@@ -123,10 +183,23 @@ impl Saved {
             Ok(SavedConnectOutcome {
                 outcome,
                 site: parts.current(&start),
-                note: note.map(str::to_owned),
+                note: join(trusted, note),
             })
         })
         .await?
+    }
+}
+
+/// `error` with `note` after its text, so that a connect that failed still says what was done before it.
+fn noted(error: &io::Error, note: &str) -> io::Error {
+    io::Error::new(error.kind(), format!("{error} {note}"))
+}
+
+/// The notes of one connect, as one text (each is a sentence), or `None` when there are none.
+fn join(first: Option<&str>, second: Option<&str>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first} {second}")),
+        (one, other) => one.or(other).map(str::to_owned),
     }
 }
 
@@ -171,8 +244,13 @@ impl Parts {
         }
 
         let _held = held(&self.lock);
-        let Some(current) = self.same_record(start) else {
-            // A record that is gone or leads elsewhere has no password of this connection to keep or drop.
+        // A record that is gone, leads elsewhere, or has another certificate than the sign-in used (another connect trusted
+        // one meanwhile: the record has `start`'s, which is none for a sign-in under a certificate that was only kept in
+        // memory) has no password of this connection to keep or drop.
+        let Some(current) = self
+            .same_record(start)
+            .filter(|current| current.certificate == start.certificate)
+        else {
             return remember.then_some(CHANGED);
         };
 

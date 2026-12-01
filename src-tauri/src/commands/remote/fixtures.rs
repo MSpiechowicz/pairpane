@@ -122,6 +122,9 @@ impl Fixture {
             key_file: None,
             path: None,
             keep_password: true,
+            protocol: RemoteProtocol::Sftp,
+            accept_plain: false,
+            keep_certificate: false,
         }
     }
 
@@ -469,6 +472,9 @@ pub(in crate::commands) fn plain(name: &str) -> SavedSiteInput {
         key_file: None,
         path: None,
         keep_password: true,
+        protocol: RemoteProtocol::Sftp,
+        accept_plain: false,
+        keep_certificate: false,
     }
 }
 

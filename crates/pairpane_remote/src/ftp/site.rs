@@ -29,9 +29,11 @@ use super::conn::{Dial, FtpConn, Opened, open};
 use super::learned::Learned;
 use super::lease::Leased;
 use super::look::Lookups;
+use super::tls::Tls;
 use super::watch::Cut;
 use super::{Limits, MAX_CONNECTIONS};
 use crate::error::{closed, fail};
+use crate::pin::CertPin;
 use crate::site::{Failed, SiteKey};
 
 /// A connection that was put away longer ago than this is asked whether it is alive before it is used again.
@@ -118,6 +120,12 @@ impl FtpSite {
             failed: Failed::default(),
             closing: fresh.closing,
         }
+    }
+
+    /// The pin this site was opened with (`Tls::pin`), which its connections accept the certificate by. `None` for
+    /// plain FTP and for a site opened without a pin.
+    pub(crate) fn pin(&self) -> Option<CertPin> {
+        self.dial.tls.as_ref().and_then(Tls::pin)
     }
 
     pub(crate) fn outcome(&self) -> ConnectOutcome {

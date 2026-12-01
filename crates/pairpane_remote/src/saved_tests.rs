@@ -4,7 +4,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use pairpane_core::model::{SavedSite, SavedSiteInput, sites_file_bytes};
+use pairpane_core::model::{RemoteProtocol, SavedSite, SavedSiteInput, sites_file_bytes};
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
@@ -86,6 +86,9 @@ pub(crate) fn input(name: &str) -> SavedSiteInput {
         key_file: Some("~/.ssh/id_work".to_owned()),
         path: Some("/srv/data".to_owned()),
         keep_password: false,
+        protocol: RemoteProtocol::Sftp,
+        accept_plain: false,
+        keep_certificate: false,
     }
 }
 
@@ -346,6 +349,9 @@ fn a_record_is_normalized_the_same_each_time() {
             key_file: Some(String::new()),
             path: Some("  ".to_owned()),
             keep_password: true,
+            protocol: RemoteProtocol::Sftp,
+            accept_plain: false,
+            keep_certificate: false,
         },
         "0123456789abcdef0123456789abcdef".to_owned(),
         true,
@@ -363,6 +369,9 @@ fn a_record_is_normalized_the_same_each_time() {
             key_file: None,
             path: None,
             has_password: true,
+            protocol: RemoteProtocol::Sftp,
+            certificate: None,
+            plain_accepted: false,
         }
     );
 

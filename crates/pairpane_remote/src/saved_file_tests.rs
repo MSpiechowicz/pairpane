@@ -72,7 +72,7 @@ fn a_file_that_cannot_be_used_is_reported_and_left_alone() {
     rig.write(&padding(MAX_SAVED_FILE_BYTES as usize));
     assert_eq!(rig.book.list().expect("listed"), Vec::new());
 
-    rig.write(br#"{"version":2,"sites":[],"groups":[1]}"#);
+    rig.write(br#"{"version":3,"sites":[],"groups":[1]}"#);
     rig.assert_unusable(NEWER);
 }
 
