@@ -398,6 +398,8 @@ pub mod tasks;
 #[cfg(test)]
 mod remote_change_tests;
 #[cfg(test)]
+mod remote_ftp_tests;
+#[cfg(test)]
 mod remote_tests;
 #[cfg(test)]
 mod remote_up_tests;

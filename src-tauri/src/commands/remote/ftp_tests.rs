@@ -25,14 +25,22 @@ pub(in crate::commands) struct FtpFixture {
 impl FtpFixture {
     /// A server that speaks `tls` with a certificate of `cert`, and a client that connects as `protocol`.
     pub(in crate::commands) fn new(protocol: RemoteProtocol, tls: Tls, cert: CertKind) -> Self {
+        Self::with(
+            protocol,
+            FtpSettings {
+                tls,
+                password: Some(PASSWORD.to_owned()),
+                cert,
+                chmod: true,
+            },
+        )
+    }
+
+    /// A server of the `settings` (see `FtpSettings`), and a client that connects as `protocol`.
+    pub(in crate::commands) fn with(protocol: RemoteProtocol, settings: FtpSettings) -> Self {
         let home = tempfile::tempdir().expect("temp home");
         let pool = pool_in(home.path(), None);
-        let server = FtpTestServer::start(FtpSettings {
-            tls,
-            password: Some(PASSWORD.to_owned()),
-            cert,
-            chmod: true,
-        });
+        let server = FtpTestServer::start(settings);
 
         Self {
             _home: home,
@@ -73,6 +81,19 @@ impl FtpFixture {
             ConnectOutcome::Connected { site, .. } => site,
             other => panic!("expected a connection, got {other:?}"),
         }
+    }
+
+    /// The pool trusts the authority of the server's certificate (and nothing else) for the sites connected from now on.
+    pub(in crate::commands) fn trust_root(&self) {
+        self.remotes
+            .pool()
+            .expect("a pool")
+            .trust_test_root(&self.server.ca_der());
+    }
+
+    /// Sites connected from now on take the server not to list the features `names` (`MLST`, `EPSV`, `UTF8`).
+    pub(in crate::commands) fn hide(&self, names: &[&str]) {
+        self.remotes.pool().expect("a pool").hide_ftp_features(names);
     }
 
     /// Asks the pool to take the password as the answer to a question that was not asked (the certificate is refused before
@@ -128,9 +149,8 @@ fn a_certificate_this_computer_does_not_trust_is_forbidden_and_no_password_is_se
 #[test]
 fn an_ftps_server_whose_authority_is_trusted_asks_for_the_password_and_connects() {
     let fixture = FtpFixture::new(RemoteProtocol::Ftps, Tls::Required, CertKind::Trusted);
-    let pool = fixture.remotes.pool().expect("a pool");
 
-    pool.trust_test_root(&fixture.server.ca_der());
+    fixture.trust_root();
 
     let first = fixture.connect(None).expect("an outcome");
     let connected = fixture.connect(Some(PASSWORD)).expect("an outcome");
