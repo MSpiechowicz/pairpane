@@ -1,4 +1,4 @@
-//! The commands of SFTP sites: the suggestions of `~/.ssh/config`, connecting, and disconnecting. Listing a folder of a
+//! The commands of SFTP, FTPS and FTP sites: the suggestions of `~/.ssh/config`, connecting, and disconnecting. Listing a folder of a
 //! connected site is `panes/remote.rs`.
 //!
 //! The work is `pairpane_remote`'s [`Pool`], which owns a runtime of its own; every call of it blocks, so each runs on a
@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, SecretKind, SiteId, SshHost};
 use pairpane_core::vfs::RemoteFs;
-use pairpane_remote::{HostKeyPrompt, Pool, PoolConfig, Secret, UnknownHost};
+use pairpane_remote::{HostKeyPrompt, Pool, PoolConfig, Secret, UnknownHost, UntrustedCertificate};
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, State};
 
@@ -38,6 +38,10 @@ pub(super) mod ftp_tests;
 mod saved_connect_tests;
 #[cfg(test)]
 mod saved_file_tests;
+#[cfg(test)]
+mod saved_ftp_pin_tests;
+#[cfg(test)]
+mod saved_ftp_tests;
 #[cfg(test)]
 mod saved_hosts_tests;
 #[cfg(test)]
@@ -273,7 +277,7 @@ fn shown(text: &str, max: usize) -> String {
     shown
 }
 
-/// The question about a new host key, in the shell's native dialog.
+/// The question about a new host key, or about a certificate of a saved connection, in the shell's native dialog.
 struct DialogPrompt {
     app: AppHandle,
 }
@@ -281,6 +285,10 @@ struct DialogPrompt {
 impl HostKeyPrompt for DialogPrompt {
     fn trust_new(&self, question: &UnknownHost) -> bool {
         ask_user(&self.app, question_text(question))
+    }
+
+    fn trust_certificate(&self, question: &UntrustedCertificate) -> bool {
+        ask_user(&self.app, saved_connect::trust::question_text(question))
     }
 }
 

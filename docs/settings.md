@@ -125,8 +125,11 @@ user stay the same; change one of them and tick it again. A plain FTP connection
 A saved FTPS connection can keep a certificate you decide to trust. When the server's certificate is refused because it is
 not trusted, is for another name or has expired, and the connection has no certificate kept yet, Pairpane asks you in a
 dialog showing the server, the connection's name, the reason and the certificate's SHA-256 fingerprint. If you answer
-yes, the fingerprint is written to `sites.json` (as `certificate`) and the connection is tried again with it; if you
-answer no, nothing is written and the connection is refused. A revoked certificate is never offered and cannot be kept.
+yes, the fingerprint is written to `sites.json` (as `certificate`) and the connection is tried again once with it (the
+saved password is read from the keychain only then); if you answer no, nothing is written and the connection is refused.
+The question comes before any password is sent, so it is asked on a connection that has no password typed yet, never after
+one. A revoked certificate is never offered and cannot be kept. If the file cannot be written, the certificate is trusted
+for that connection only and you are asked again at the next one.
 
 - A kept certificate is checked like an SSH host key: the server must present exactly that end-entity certificate (its
   SHA-256 fingerprint) and prove in the TLS handshake that it holds its key. The name, the dates and the chain are not

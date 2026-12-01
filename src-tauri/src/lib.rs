@@ -118,7 +118,7 @@ pub fn run() -> ExitCode {
                 .map(|dir| dir.join(pairpane_core::settings::SETTINGS_FILE));
             app.manage(commands::edit::Editor::new(settings_file));
             app.manage(commands::edit::remote::ServerEditor::default());
-            // The saved SFTP connections, in the same folder; their passwords are kept only in the system keychain.
+            // The saved connections, in the same folder; their passwords are kept only in the system keychain.
             app.manage(commands::remote::saved::Saved::new(
                 app.path()
                     .app_config_dir()

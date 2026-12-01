@@ -1,4 +1,4 @@
-//! The saved SFTP connections: `sites_list`, `sites_save` and `sites_forget`, over the file `sites.json` of the app's
+//! The saved connections (SFTP, FTPS and FTP): `sites_list`, `sites_save` and `sites_forget`, over the file `sites.json` of the app's
 //! settings folder ([`SiteBook`]) and the passwords in the system keychain ([`PasswordStore`]). Connecting one is
 //! `saved_connect.rs`.
 //!
@@ -16,7 +16,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use pairpane_core::model::{IpcErrorCode, SavedSite, SavedSiteInput, SavedSites};
+use pairpane_core::model::{IpcErrorCode, RemoteProtocol, SavedSite, SavedSiteInput, SavedSites};
 use pairpane_remote::{PasswordStore, SiteBook, new_site_id, same_server, site_from, valid_site_id};
 use tauri::State;
 
@@ -33,6 +33,7 @@ const ID_TRIES: usize = 8;
 /// Not an id of any record: only to check the rest of an input before anything is read.
 const NO_ID: &str = "00000000000000000000000000000000";
 
+const NOT_ACCEPTED: &str = "Tick Connect without encryption to save a plain FTP connection.";
 const NOT_KNOWN: &str = "This saved connection is not known.";
 const BUSY: &str = "The saved connections are busy; try again shortly.";
 const NO_PLACE: &str = "There is no place to keep saved connections on this system.";
@@ -197,8 +198,13 @@ pub(super) fn held(lock: &Mutex<()>) -> MutexGuard<'_, ()> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A new connection, with an id that no other has.
+/// A new connection, with an id that no other has. A plain FTP connection is only saved with the user's acceptance that it
+/// is not encrypted.
 fn add(book: &SiteBook, input: SavedSiteInput) -> CommandResult<SavedSite> {
+    if input.protocol == RemoteProtocol::Ftp && !input.accept_plain {
+        return Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_ACCEPTED));
+    }
+
     for _ in 0..ID_TRIES {
         let id = new_site_id().map_err(|error| failed(&error))?;
 
@@ -220,10 +226,27 @@ fn add(book: &SiteBook, input: SavedSiteInput) -> CommandResult<SavedSite> {
 
 /// The connection `id` as `input` says. Its password is removed from the keychain first when it is not to be kept (the user
 /// asked, or the host, port or user changed: it is not for the server it would go to); where that fails, nothing changes.
+///
+/// What the user accepted or trusted is kept only for the server it was given for: a plain FTP connection stays accepted
+/// while the protocol, host, port and user are the same (or when the user accepts it again), and an FTPS connection keeps
+/// its trusted certificate only while they are the same and the user keeps it. The page can never give a certificate.
 fn edit(book: &SiteBook, passwords: &dyn PasswordStore, id: String, input: SavedSiteInput) -> CommandResult<SavedSite> {
     let old = book.get(&id).map_err(|error| failed(&error))?;
     let mut site = site_from(input.clone(), id.clone(), old.has_password).map_err(|error| failed(&error))?;
-    let drop_password = old.has_password && !(input.keep_password && same_server(&old, &site));
+    let same = same_server(&old, &site);
+
+    site.plain_accepted = site.protocol == RemoteProtocol::Ftp && (input.accept_plain || (old.plain_accepted && same));
+    site.certificate = old
+        .certificate
+        .clone()
+        .filter(|_| site.protocol == RemoteProtocol::Ftps && input.keep_certificate && same);
+
+    // Before the password is touched: a plain connection that is not accepted is refused with everything as it was.
+    if site.protocol == RemoteProtocol::Ftp && !site.plain_accepted {
+        return Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_ACCEPTED));
+    }
+
+    let drop_password = old.has_password && !(input.keep_password && same);
 
     if drop_password {
         // The record must be one the book takes (its name free, room for it) before the password goes, which cannot be
@@ -238,7 +261,7 @@ fn edit(book: &SiteBook, passwords: &dyn PasswordStore, id: String, input: Saved
             .map_err(|_| CommandError::new(IpcErrorCode::Io, NOT_CHANGED))?;
 
         site.has_password = false;
-    } else if !same_server(&old, &site) {
+    } else if !same {
         // A password a crash left behind for the old server (the record did not say it): nothing could reach it after
         // the change, so it goes now, best effort.
         let _ = passwords.delete(&old);
