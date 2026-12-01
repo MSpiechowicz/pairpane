@@ -1,5 +1,9 @@
 //! The origin marker of an archive that came from elsewhere, and its copy onto what is extracted from it, so a file taken
-//! out of a downloaded archive is still known as downloaded (and the system warns before it is run).
+//! out of a downloaded archive is still known as downloaded (and the system warns before it is run). A file copied or moved
+//! from a server is marked the same way, with a minimal marker ([`Origin::downloaded`]): it came from the network, and a
+//! hostile server must not lend it the trust of a file made here. There a marker that a volume able to hold one does not
+//! take fails the file ([`Origin::put`]), and on macOS each folder the download makes is marked too ([`Origin::put_on_folder`]):
+//! Gatekeeper looks at the folder of an app bundle, not only at the files in it.
 //!
 //! - Windows: the alternate data stream `Zone.Identifier` of the archive (the "mark of the web"), copied byte for byte to
 //!   a stream of the same name on each file.
@@ -22,6 +26,7 @@
 //! between would lend its marker (or none), which is the residual of that platform.
 
 use std::fs::File;
+use std::io;
 use std::path::Path;
 
 /// The most bytes of a marker that are copied; a real one is a few hundred.
@@ -53,10 +58,33 @@ impl Origin {
         Self(platform::marker(file, path))
     }
 
+    /// The marker of a file downloaded from a server: the minimal one of the platform (the internet zone on Windows, a
+    /// quarantine made now on macOS), as for an archive whose marker cannot be read; nothing where there is no marker.
+    pub(super) fn downloaded() -> Self {
+        Self(platform::downloaded())
+    }
+
     /// Puts the marker on the file `file`, at `path`, which was just written and is not yet in place. Never fails.
     pub(super) fn apply(&self, file: &File, path: &Path) {
-        if let Some(marker) = &self.0 {
-            platform::write(file, path, marker);
+        let _ = self.put(file, path);
+    }
+
+    /// [`Origin::apply`], except that a marker the file's volume could hold but did not take is an error. A volume that
+    /// holds no marker at all (no streams, no extended attributes) is not.
+    pub(super) fn put(&self, file: &File, path: &Path) -> io::Result<()> {
+        match &self.0 {
+            Some(marker) => platform::write(file, path, marker),
+            None => Ok(()),
+        }
+    }
+
+    /// Puts the marker on the folder `path` (not through a link), which was just made and is still empty: on macOS only,
+    /// where Gatekeeper reads the marker of an app bundle's folder; a Windows folder carries no mark of the web. Fails as
+    /// [`Origin::put`].
+    pub(super) fn put_on_folder(&self, path: &Path) -> io::Result<()> {
+        match &self.0 {
+            Some(marker) => platform::write_folder(path, marker),
+            None => Ok(()),
         }
     }
 
@@ -189,46 +217,83 @@ mod platform {
         windows_marker(read(path))
     }
 
-    /// Writes the stream of the temporary file `path`, which this job made and which is renamed with its stream.
-    pub(super) fn write(_file: &File, path: &Path, marker: &[u8]) {
-        let _ = fs::write(stream(path), marker);
+    pub(super) fn downloaded() -> Option<Vec<u8>> {
+        windows_marker(Found::Unreadable)
+    }
+
+    /// Writes the stream of the temporary file `path`, which this job made and which is renamed with its stream. A volume
+    /// that has no streams (FAT, exFAT), as its file system says, takes no marker and that is not an error; any failure to
+    /// write on a volume that has them is, whatever its kind (a path too long for the stream's name among them).
+    pub(super) fn write(file: &File, path: &Path, marker: &[u8]) -> io::Result<()> {
+        if !super::super::win_streams::holds_streams(file) {
+            return Ok(());
+        }
+
+        fs::write(stream(path), marker)
+    }
+
+    pub(super) fn write_folder(_path: &Path, _marker: &[u8]) -> io::Result<()> {
+        Ok(())
     }
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
     use std::fs::File;
+    use std::io;
     use std::path::Path;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::attribute::{read_from, write_to};
-    use super::{MAX_MARKER, quarantine_marker};
+    use super::{Found, MAX_MARKER, quarantine_marker};
 
     const QUARANTINE: &str = "com.apple.quarantine";
 
-    pub(super) fn marker(archive: &File, _path: &Path) -> Option<Vec<u8>> {
-        let seconds = SystemTime::now()
+    /// Seconds since the Unix epoch, for a marker made now.
+    fn now() -> u64 {
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-
-        quarantine_marker(read_from(archive, QUARANTINE, MAX_MARKER), seconds)
+            .map_or(0, |since| since.as_secs())
     }
 
-    pub(super) fn write(file: &File, _path: &Path, marker: &[u8]) {
-        write_to(file, QUARANTINE, marker);
+    pub(super) fn marker(archive: &File, _path: &Path) -> Option<Vec<u8>> {
+        quarantine_marker(read_from(archive, QUARANTINE, MAX_MARKER), now())
+    }
+
+    pub(super) fn downloaded() -> Option<Vec<u8>> {
+        quarantine_marker(Found::Unreadable, now())
+    }
+
+    pub(super) fn write(file: &File, _path: &Path, marker: &[u8]) -> io::Result<()> {
+        write_to(file, QUARANTINE, marker)
+    }
+
+    pub(super) fn write_folder(path: &Path, marker: &[u8]) -> io::Result<()> {
+        write_to(&super::super::open::folder(path)?, QUARANTINE, marker)
     }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod platform {
     use std::fs::File;
+    use std::io;
     use std::path::Path;
 
     pub(super) fn marker(_archive: &File, _path: &Path) -> Option<Vec<u8>> {
         None
     }
 
-    pub(super) fn write(_file: &File, _path: &Path, _marker: &[u8]) {}
+    pub(super) fn downloaded() -> Option<Vec<u8>> {
+        None
+    }
+
+    pub(super) fn write(_file: &File, _path: &Path, _marker: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub(super) fn write_folder(_path: &Path, _marker: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Extended attributes of an open file (macOS; Linux in the tests, where the same calls can be tried on a `user.`
@@ -273,9 +338,12 @@ pub(super) mod attribute {
         error == absent || error == Errno::NOTSUP
     }
 
-    /// Sets the attribute `name` of `file` to `value`; a failure is ignored.
-    pub(in crate::ops) fn write_to(file: &File, name: &str, value: &[u8]) {
-        let _ = fsetxattr(file, name, value, XattrFlags::empty());
+    /// Sets the attribute `name` of `file` to `value`. A volume that keeps no attributes is not an error.
+    pub(in crate::ops) fn write_to(file: &File, name: &str, value: &[u8]) -> std::io::Result<()> {
+        match fsetxattr(file, name, value, XattrFlags::empty()) {
+            Err(Errno::NOTSUP) => Ok(()),
+            written => written.map_err(std::io::Error::from),
+        }
     }
 
     /// Sets the attribute `name` of the file at `path` (not following a link) to `value`, to mark a file in the tests.

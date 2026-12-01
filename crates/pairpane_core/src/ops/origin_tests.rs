@@ -142,20 +142,36 @@ fn an_extended_attribute_of_an_open_file_is_read_whole_too_long_or_missing_and_c
 
     assert_eq!(read_from(&from, name, 4096), Found::Absent);
 
-    write_to(&from, name, b"0083;5f3c;Safari;");
+    write_to(&from, name, b"0083;5f3c;Safari;").expect("written");
     let Found::Marker(value) = read_from(&from, name, 4096) else {
         // A volume that keeps no user attributes: nothing to try.
         return;
     };
     assert_eq!(value, b"0083;5f3c;Safari;");
 
-    write_to(&to, name, &value);
+    write_to(&to, name, &value).expect("written");
     assert_eq!(read_from(&to, name, 4096), Found::Marker(value));
     assert_eq!(read_from(&to, "user.pairpane.other", 4096), Found::Absent);
     assert!(
         matches!(read_from(&to, name, 4), Found::TooLong(_)),
         "a marker longer than the limit is said to be"
     );
+}
+
+#[test]
+fn a_download_gets_the_minimal_marker_of_the_platform_and_nothing_where_there_is_none() {
+    let origin = Origin::downloaded();
+    let marker = origin.bytes();
+
+    if cfg!(windows) {
+        assert_eq!(marker, Some(&b"[ZoneTransfer]\r\nZoneId=3\r\n"[..]));
+    } else if cfg!(target_os = "macos") {
+        let marker = marker.expect("a quarantine");
+        assert!(marker.starts_with(b"0081;"), "{marker:?}");
+        assert!(marker.ends_with(b";Pairpane;"), "{marker:?}");
+    } else {
+        assert_eq!(marker, None);
+    }
 }
 
 /// Marks `archive` the way the platform's downloads are marked with `marker`.
@@ -173,7 +189,7 @@ fn mark(archive: &Path, marker: &[u8]) {
 
 /// The marker on `file`, if any.
 #[cfg(any(windows, target_os = "macos"))]
-fn marker_of(file: &Path) -> Option<Vec<u8>> {
+pub(super) fn marker_of(file: &Path) -> Option<Vec<u8>> {
     #[cfg(windows)]
     {
         let mut name = file.as_os_str().to_owned();
@@ -227,6 +243,14 @@ fn every_file_extracted_from_a_marked_archive_gets_the_marker_and_keeps_the_time
 
         assert_eq!(marker_of(&written).as_deref(), Some(GOOD), "{file}");
         assert_eq!(modified(&written), moment(), "{file}");
+    }
+
+    // Gatekeeper reads the folder of an app bundle: the folders made are marked on macOS.
+    #[cfg(target_os = "macos")]
+    for folder in ["docs", "docs/deep"] {
+        let made = root.path().join("dst").join(folder);
+
+        assert_eq!(marker_of(&made).as_deref(), Some(GOOD), "{folder}");
     }
 }
 

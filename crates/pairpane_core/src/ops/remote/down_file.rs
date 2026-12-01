@@ -2,7 +2,8 @@
 //! original is removed last, only when it is seen unchanged.
 //!
 //! The file is read exactly as large as the server says (one byte more is read, to see it), in packets of at most
-//! [`CHUNK`] so a pause or a cancel is noticed. Its mode and time follow the rule of an extraction (`extract_write`). A move
+//! [`CHUNK`] so a pause or a cancel is noticed. Its mode and time follow the rule of an extraction (`extract_write`), and it
+//! is marked as downloaded from the internet like a file extracted from a downloaded archive (`origin`). A move
 //! removes the original when the copy is committed and flushed (the folder too), and the file is the one that was read: the
 //! open handle and the name show the same size and time as at the start, and the server gave a time at all. Anything else
 //! keeps the original and reports the item. A folder that is seen swapped, right before the removal or right after, ends the
@@ -32,6 +33,14 @@ use super::down::Down;
 use super::own::{Own, same_name};
 use super::walk::changed;
 use super::words::DOWNLOAD_STOPPED;
+
+/// The error of a file or folder that could not be marked as downloaded from the internet. A failure of this computer's
+/// disk, never of the server: its kind is not kept, so it can never count as a server that does not answer.
+pub(super) fn not_marked(error: &io::Error) -> io::Error {
+    io::Error::other(format!(
+        "Not copied: it could not be marked as downloaded from the internet: {error}"
+    ))
+}
 
 /// Bytes asked of the server between two checkpoints.
 const CHUNK: u64 = 256 * 1024;
@@ -100,6 +109,17 @@ impl Run<'_> {
         if let Some(hash) = received {
             self.check_copy(&mut copy, hash)?;
         }
+
+        // The marker of a download goes on before the mode and time and before the rename, as for an extraction: the file is
+        // never at its final name without it. One that does not go on fails the item, and the temporary file goes.
+        let marked = if self.inner.hooks.fail_marker {
+            Err(io::Error::other(
+                "the marker could not be written (a test asked for it)",
+            ))
+        } else {
+            down.origin.put(&copy, &temp)
+        };
+        marked.map_err(|error| not_marked(&error))?;
 
         // On Windows a read-only file cannot be renamed over, so the attribute is given once the file is in place.
         let mode = opened.mode.unwrap_or(DEFAULT_FILE_MODE);

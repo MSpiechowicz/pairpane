@@ -111,6 +111,11 @@ impl Run<'_> {
 
             if !landing.folders.contains_key(&path) {
                 let made = self.make_folder(&path, false)?;
+                // A folder made is marked like the files, while it is empty: Gatekeeper reads the marker of an app
+                // bundle's folder (macOS only; best effort, as for the files of an extraction, see `origin`).
+                if made {
+                    let _ = landing.origin.put_on_folder(&path);
+                }
                 landing.folders.insert(path.clone(), made);
             }
         }

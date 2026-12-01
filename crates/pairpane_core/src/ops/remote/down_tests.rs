@@ -278,3 +278,78 @@ fn a_cancelled_job_before_it_starts_leaves_no_trace() {
     assert!(has_no_partial_files(local.path()));
     assert_eq!(tree(local.path()), Vec::<String>::new());
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn every_downloaded_file_is_marked_as_coming_from_the_internet_and_keeps_its_time() {
+    use super::super::origin_tests::marker_of;
+
+    let server = Fake::new();
+    server.put("docs/a.txt", b"alpha");
+    server.put("c.txt", b"c");
+    set_times(&server.at("docs/a.txt"), long_ago());
+    let local = temp();
+
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let into = local.path().join(format!("{kind:?}"));
+        fs::create_dir(&into).expect("target");
+
+        let ended = fetch(&mut Rig::new(), kind, &server, &["docs", "c.txt"], &into);
+
+        assert_eq!(ended.outcome, Outcome::Done, "{kind:?}");
+        for file in ["docs/a.txt", "c.txt"] {
+            let written = into.join(file);
+            let marker = marker_of(&written).unwrap_or_else(|| panic!("{kind:?} {file} has no marker"));
+
+            if cfg!(windows) {
+                assert_eq!(marker, b"[ZoneTransfer]\r\nZoneId=3\r\n", "{kind:?} {file}");
+            } else {
+                assert!(marker.ends_with(b";Pairpane;"), "{kind:?} {file}: {marker:?}");
+            }
+        }
+        assert_eq!(modified(&into.join("docs/a.txt")), long_ago(), "{kind:?}");
+
+        // Gatekeeper reads the folder of an app bundle: the folders made are marked on macOS.
+        #[cfg(target_os = "macos")]
+        {
+            let marker = marker_of(&into.join("docs")).unwrap_or_else(|| panic!("{kind:?} docs has no marker"));
+            assert!(marker.ends_with(b";Pairpane;"), "{kind:?} docs: {marker:?}");
+        }
+    }
+}
+
+#[test]
+fn a_file_or_folder_that_cannot_be_marked_is_reported_and_nothing_is_written_in_it_or_taken_from_the_server() {
+    for kind in [OpKind::Copy, OpKind::Move] {
+        let server = Fake::new();
+        server.put("docs/a.txt", b"alpha");
+        server.put("c.txt", b"c");
+        let local = temp();
+        let mut rig = Rig::hooked(|hooks| hooks.fail_marker = true);
+
+        let ended = fetch(&mut rig, kind, &server, &["docs", "c.txt"], local.path());
+
+        assert_eq!(ended.errors.len(), 2, "{kind:?} {:?}", ended.errors);
+        assert!(
+            ended
+                .errors
+                .iter()
+                .all(|item| item.error.message.contains("could not be marked as downloaded")),
+            "{kind:?} {:?}",
+            ended.errors
+        );
+        assert!(!local.path().join("c.txt").exists(), "{kind:?}");
+        assert!(!local.path().join("docs/a.txt").exists(), "{kind:?}");
+        assert!(has_no_partial_files(local.path()), "{kind:?}");
+        assert_eq!(
+            tree(local.path()),
+            Vec::<String>::new(),
+            "{kind:?}: a folder that could not be marked is not left"
+        );
+        assert_eq!(
+            tree(&server.at("")),
+            ["c.txt", "docs/", "docs/a.txt"],
+            "{kind:?}: the server keeps everything"
+        );
+    }
+}

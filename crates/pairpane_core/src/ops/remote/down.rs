@@ -24,9 +24,11 @@ use super::super::RemoteJob;
 use super::super::copy::in_context;
 use super::super::meta;
 use super::super::open;
+use super::super::origin::Origin;
 use super::super::partial::Partial;
 use super::super::report::{Why, is_marked, refusal};
 use super::super::transfer::{MAX_DEPTH, Run, Stop};
+use super::down_file::not_marked;
 use super::home::{CANCEL_GRACE, Home};
 use super::own::{Own, same_name};
 use super::strikes::Strikes;
@@ -50,6 +52,8 @@ pub(super) struct Down<'j> {
     pub(super) budget: Budget,
     /// What the job has written here.
     pub(super) own: Own,
+    /// The marker every file written here gets: it came from a server (see `origin`).
+    pub(super) origin: Origin,
 }
 
 /// A file laid in the target folder, with a name nothing else has: found in a folder of the server, it shows that this
@@ -80,6 +84,7 @@ impl Run<'_> {
             .map_err(|error| self.interrupted(error))?,
             budget: Budget::new(self.inner.hooks.walk_limits),
             own: Own::default(),
+            origin: Origin::downloaded(),
         };
 
         // The target is made and the probe laid; nothing of the server is written yet, and a refusal here undoes both.
@@ -246,6 +251,27 @@ impl Run<'_> {
         let created = self.make_folder(target, true)?;
 
         if created {
+            // Marked while it is empty, before anything is written into it (see `origin`). A folder that cannot be is
+            // removed again (it is empty, and `remove_dir` removes nothing else), so the item is not copied at all.
+            let marked = if self.inner.hooks.fail_marker {
+                Err(io::Error::other(
+                    "the marker could not be written (a test asked for it)",
+                ))
+            } else {
+                down.origin.put_on_folder(target)
+            };
+            if let Err(error) = marked {
+                // A folder that cannot be removed either (something was put in it meanwhile) stays this job's own, so a
+                // later item of the same name is not merged into it unmarked.
+                if std::fs::remove_dir(target).is_ok() {
+                    self.created.finish(target);
+                } else {
+                    self.mark_own(&mut down.own, target);
+                }
+
+                return Err(not_marked(&error).into());
+            }
+
             self.mark_own(&mut down.own, target);
         } else if self.is_own(&down.own, target) {
             // Another folder of the server has this name here: its items are not merged into this one.
