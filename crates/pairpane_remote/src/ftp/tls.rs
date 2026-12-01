@@ -22,11 +22,11 @@
 //!
 //! One [`Tls`] belongs to a site. Its connections share a session store: a server that requires the data connection to
 //! resume the session of the control connection (vsftpd's `require_ssl_reuse`) finds it there. A site that is open under a
-//! certificate trusted by hand is held by its pin (`Tls::pin`): while it is open, another connect to the same server
-//! without that pin, or with another, is refused until it is disconnected.
+//! pin is held by it (`Tls::pin`, whether or not the system would have trusted the certificate: its verifier accepts that
+//! pin on every later connection): while it is open, another connect to the same server without that pin, or with another,
+//! is refused until it is disconnected.
 
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -187,8 +187,6 @@ struct CheckedVerifier {
     inner: Arc<dyn ServerCertVerifier>,
     slot: Slot,
     pin: Option<CertPin>,
-    /// Set when a certificate was accepted by the pin only: the system did not trust it.
-    relied: Arc<AtomicBool>,
 }
 
 impl ServerCertVerifier for CheckedVerifier {
@@ -219,11 +217,7 @@ impl ServerCertVerifier for CheckedVerifier {
         }
 
         match &self.pin {
-            Some(pin) if *pin == seen => {
-                self.relied.store(true, Ordering::Release);
-
-                Ok(ServerCertVerified::assertion())
-            }
+            Some(pin) if *pin == seen => Ok(ServerCertVerified::assertion()),
             Some(_) => {
                 self.slot.set(Refused::Changed, seen);
 
@@ -272,7 +266,6 @@ pub(super) struct Tls {
     sessions: Arc<ClientSessionMemoryCache>,
     /// The certificate the user trusts for the site although the system does not.
     pin: Option<CertPin>,
-    relied: Arc<AtomicBool>,
 }
 
 impl Tls {
@@ -287,14 +280,13 @@ impl Tls {
             verifier,
             sessions: Arc::new(ClientSessionMemoryCache::new(SESSIONS)),
             pin,
-            relied: Arc::new(AtomicBool::new(false)),
         })
     }
 
-    /// The pin the site holds its certificate by: the one given, once a certificate was accepted by it alone. `None` for a
-    /// site whose certificate the system trusts, whatever pin it was connected with.
+    /// The pin the site was opened with, which its verifier accepts on every connection of the site (also when the system
+    /// trusted the first certificate). `None` for a site opened without one.
     pub(super) fn pin(&self) -> Option<CertPin> {
-        self.pin.clone().filter(|_| self.relied.load(Ordering::Acquire))
+        self.pin.clone()
     }
 
     /// The connector for one connection (and the data connections it opens), and the slot its refusal of a certificate is
@@ -305,7 +297,6 @@ impl Tls {
             inner: Arc::clone(&self.verifier),
             slot: slot.clone(),
             pin: self.pin.clone(),
-            relied: Arc::clone(&self.relied),
         };
         let mut config = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
             .with_safe_default_protocol_versions()
@@ -372,20 +363,18 @@ mod tests {
     const DER: &[u8] = b"a certificate";
 
     /// What a verifier that the system judges `judged` and that holds `pin` says of the certificate `DER`, with the slot it
-    /// wrote to and whether the pin was what accepted it.
-    fn verdict(judged: Result<(), CertificateError>, pin: Option<&[u8]>) -> (bool, Option<Refused>, bool) {
+    /// wrote to.
+    fn verdict(judged: Result<(), CertificateError>, pin: Option<&[u8]>) -> (bool, Option<Refused>) {
         failure(judged.map_err(TlsError::InvalidCertificate), pin)
     }
 
     /// [`verdict`] for any error of the system's verifier.
-    fn failure(judged: Result<(), TlsError>, pin: Option<&[u8]>) -> (bool, Option<Refused>, bool) {
+    fn failure(judged: Result<(), TlsError>, pin: Option<&[u8]>) -> (bool, Option<Refused>) {
         let slot = Slot::default();
-        let relied = Arc::new(AtomicBool::new(false));
         let verifier = CheckedVerifier {
             inner: Arc::new(Fixed(judged)),
             slot: slot.clone(),
             pin: pin.map(CertPin::of_der),
-            relied: Arc::clone(&relied),
         };
         let name = ServerName::try_from("files.example").expect("a name");
         let accepted = verifier
@@ -398,14 +387,14 @@ mod tests {
             )
             .is_ok();
 
-        (accepted, slot.refusal(), relied.load(Ordering::Acquire))
+        (accepted, slot.refusal())
     }
 
     #[test]
-    fn a_certificate_the_system_trusts_is_accepted_and_the_pin_is_not_what_accepted_it() {
-        assert_eq!(verdict(Ok(()), None), (true, None, false));
-        assert_eq!(verdict(Ok(()), Some(b"another")), (true, None, false));
-        assert_eq!(verdict(Ok(()), Some(DER)), (true, None, false));
+    fn a_certificate_the_system_trusts_is_accepted_whatever_the_pin_is() {
+        assert_eq!(verdict(Ok(()), None), (true, None));
+        assert_eq!(verdict(Ok(()), Some(b"another")), (true, None));
+        assert_eq!(verdict(Ok(()), Some(DER)), (true, None));
     }
 
     #[test]
@@ -417,21 +406,21 @@ mod tests {
             CertificateError::NotValidYet,
             CertificateError::BadSignature,
         ] {
-            assert_eq!(verdict(Err(cause.clone()), Some(DER)), (true, None, true), "{cause:?}");
+            assert_eq!(verdict(Err(cause.clone()), Some(DER)), (true, None), "{cause:?}");
             assert_eq!(
                 verdict(Err(cause.clone()), Some(b"another")),
-                (false, Some(Refused::Changed), false),
+                (false, Some(Refused::Changed)),
                 "{cause:?}"
             );
         }
 
         assert_eq!(
             verdict(Err(CertificateError::UnknownIssuer), None),
-            (false, Some(Refused::NotTrusted), false)
+            (false, Some(Refused::NotTrusted))
         );
         assert_eq!(
             verdict(Err(CertificateError::NotValidForName), None),
-            (false, Some(Refused::WrongName), false)
+            (false, Some(Refused::WrongName))
         );
     }
 
@@ -439,11 +428,11 @@ mod tests {
     fn a_revoked_certificate_is_refused_whatever_the_pin_says() {
         assert_eq!(
             verdict(Err(CertificateError::Revoked), Some(DER)),
-            (false, Some(Refused::Revoked), false)
+            (false, Some(Refused::Revoked))
         );
         assert_eq!(
             verdict(Err(CertificateError::Revoked), None),
-            (false, Some(Refused::Revoked), false)
+            (false, Some(Refused::Revoked))
         );
     }
 
@@ -459,28 +448,23 @@ mod tests {
         for error in cases {
             assert_eq!(
                 failure(Err(error.clone()), Some(DER)),
-                (false, Some(Refused::Other), false),
+                (false, Some(Refused::Other)),
                 "{error:?}"
             );
             assert_eq!(
                 failure(Err(error.clone()), None),
-                (false, Some(Refused::Other), false),
+                (false, Some(Refused::Other)),
                 "{error:?}"
             );
         }
     }
 
     #[test]
-    fn a_site_is_held_by_its_pin_only_when_the_pin_was_what_accepted_the_certificate() {
+    fn a_site_is_held_by_the_pin_it_was_opened_with_and_by_none_when_it_had_none() {
         let hooks = Hooks::new();
         let pin = CertPin::of_der(DER);
-        let tls = Tls::new(&hooks, Some(pin.clone())).expect("settings");
 
-        assert_eq!(tls.pin(), None, "nothing was accepted yet");
-
-        tls.relied.store(true, Ordering::Release);
-
-        assert_eq!(tls.pin(), Some(pin));
+        assert_eq!(Tls::new(&hooks, Some(pin.clone())).expect("settings").pin(), Some(pin));
         assert_eq!(Tls::new(&hooks, None).expect("settings").pin(), None);
     }
 }

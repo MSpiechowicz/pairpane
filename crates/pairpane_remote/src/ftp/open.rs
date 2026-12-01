@@ -7,12 +7,14 @@
 //! password is the answer when the server wants one, and a password that is given is kept by the site (zeroized) for the
 //! connections it opens later. The host key prompt does not apply to FTP.
 //!
-//! A pin ([`CertPin`]) is the certificate the user trusts for an FTPS site although the system does not. A site that holds
-//! its certificate by a pin is only handed to a connect that has the same pin (see [`trusts`]): one with another pin is
-//! refused as a certificate that changed, and one with none as a certificate that is not trusted, with no question, so
-//! that a connect that does not know the pin does not use a connection that depends on it. That holds for as long as the
-//! site is open: until it is disconnected, another connect to the same server without that pin (or with another) is
-//! refused, also one made after the pin was removed from the saved connection.
+//! A pin ([`CertPin`]) is the certificate the user trusts for an FTPS site although the system does not. A site that was
+//! opened with a pin is held by it, also when the system trusted the first certificate (its connections accept that pin
+//! later, so a job of another connect would run under it): it is only handed to a connect that has the same pin (see
+//! [`trusts`]). One with another pin is refused as a certificate that changed, and one with none as a certificate that is
+//! not trusted, with no question, so that a connect that does not know the pin does not use a connection that depends on
+//! it. That holds for as long as the site is open: until it is disconnected, another connect to the same server without
+//! that pin (or with another) is refused, also one made after the pin was removed from the saved connection. A site opened
+//! without a pin accepts none, and is handed to any connect.
 
 use std::io;
 use std::sync::Arc;
@@ -61,8 +63,8 @@ pub(crate) fn connect(
     outcome
 }
 
-/// Whether the held site may be handed to a connect with `pin`: when it holds its certificate by a pin, the connect must
-/// have the same one.
+/// Whether the held site may be handed to a connect with `pin`: when it was opened with a pin, the connect must have the
+/// same one.
 fn trusts(held: &Held, pin: Option<&CertPin>) -> io::Result<()> {
     let Held::Ftp(site) = held else {
         return Ok(());

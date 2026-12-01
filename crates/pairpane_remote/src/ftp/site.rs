@@ -122,8 +122,8 @@ impl FtpSite {
         }
     }
 
-    /// The certificate this site holds by a pin: the user trusts it although the system does not. `None` for plain FTP and
-    /// for a certificate the system trusts.
+    /// The pin this site was opened with (`Tls::pin`), which its connections accept the certificate by. `None` for
+    /// plain FTP and for a site opened without a pin.
     pub(crate) fn pin(&self) -> Option<CertPin> {
         self.dial.tls.as_ref().and_then(Tls::pin)
     }

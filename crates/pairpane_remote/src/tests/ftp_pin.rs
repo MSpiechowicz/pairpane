@@ -174,36 +174,35 @@ fn a_pin_does_not_make_a_certificate_the_system_trusts_any_less_trusted() {
     let ftp = serving(CertKind::Trusted, Tls::Offered);
     let any = CertPin::of_der(b"a pin that is not this server's");
 
-    // The system trusts it, so the pin is not looked at, and the site is not held by it: any connect gets it.
+    // The system trusts it, so the pin is not looked at: the connect is made, and a site opened without a pin goes to any.
     let first = connect(&ftp, Some(&any), Some(PASSWORD)).expect("connected");
-    let second = connect(&ftp, None, None).expect("the same site");
-    let third = connect(&ftp, Some(&CertPin::of_der(b"yet another")), None).expect("the same site");
 
     assert!(matches!(first, ConnectOutcome::Connected { .. }), "{first:?}");
-    assert_eq!(second, first);
-    assert_eq!(third, first);
+    assert_eq!(connect(&ftp, Some(&any), None).expect("the same site"), first);
+
+    let ftp = serving(CertKind::Trusted, Tls::Offered);
+    let first = connect(&ftp, None, Some(PASSWORD)).expect("connected");
+
+    assert_eq!(connect(&ftp, None, None).expect("the same site"), first);
+    assert_eq!(connect(&ftp, Some(&any), None).expect("the same site"), first);
 }
 
-#[test]
-fn a_site_held_by_a_pin_is_only_given_to_a_connect_with_the_same_pin() {
-    let ftp = serving(CertKind::SelfSigned, Tls::Offered);
-    let pin = pin_of(&ftp);
-    let first = connect(&ftp, Some(&pin), Some(PASSWORD)).expect("connected");
+/// The site `first`, opened with `pin`, is given to a connect with that pin and to no other: without a pin it is a
+/// certificate that is not trusted, with another a certificate that changed, with no question and no password sent.
+fn assert_held_by(ftp: &Ftp, pin: &CertPin, first: &ConnectOutcome) {
     let attempts = ftp.server.password_attempts();
 
     assert!(matches!(first, ConnectOutcome::Connected { .. }), "{first:?}");
-    assert_eq!(connect(&ftp, Some(&pin), None).expect("the same site"), first);
+    assert_eq!(&connect(ftp, Some(pin), None).expect("the same site"), first);
 
-    // Without the pin the site is not for the connect: a certificate that is not trusted, and no question about it.
-    let unpinned = connect(&ftp, None, None).expect_err("refused");
+    let unpinned = connect(ftp, None, None).expect_err("refused");
 
     assert_eq!(unpinned.kind(), ErrorKind::PermissionDenied);
     assert_eq!(unpinned.to_string(), NOT_TRUSTED);
     assert_eq!(refused_certificate(&unpinned), None);
     ftp.assert_clean(&unpinned);
 
-    // With another pin it is a certificate that changed.
-    let other = connect(&ftp, Some(&CertPin::of_der(b"another certificate")), None).expect_err("refused");
+    let other = connect(ftp, Some(&CertPin::of_der(b"another certificate")), None).expect_err("refused");
 
     assert_eq!(other.kind(), ErrorKind::PermissionDenied);
     assert_eq!(other.to_string(), CHANGED);
@@ -214,7 +213,27 @@ fn a_site_held_by_a_pin_is_only_given_to_a_connect_with_the_same_pin() {
     assert!(ftp.pool.is_connected(&ftp.target_for(RemoteProtocol::Ftps)));
     assert_eq!(ftp.server.password_attempts(), attempts);
     assert_eq!(ftp.server.connections(), 1);
-    assert_eq!(connect(&ftp, Some(&pin), None).expect("the same site"), first);
+    assert_eq!(&connect(ftp, Some(pin), None).expect("the same site"), first);
+}
+
+#[test]
+fn a_site_held_by_a_pin_is_only_given_to_a_connect_with_the_same_pin() {
+    let ftp = serving(CertKind::SelfSigned, Tls::Offered);
+    let pin = pin_of(&ftp);
+    let first = connect(&ftp, Some(&pin), Some(PASSWORD)).expect("connected");
+
+    assert_held_by(&ftp, &pin, &first);
+}
+
+#[test]
+fn a_site_opened_with_a_pin_is_held_by_it_also_when_the_system_trusted_the_certificate() {
+    // The site's verifier accepts the pin on every later connection (a reopened one, a data one), so a connect that does not
+    // have exactly that pin is not given the site, whether or not the pin was what let the first handshake through.
+    let ftp = serving(CertKind::Trusted, Tls::Offered);
+    let pin = CertPin::of_der(b"a pin that is not this server's");
+    let first = connect(&ftp, Some(&pin), Some(PASSWORD)).expect("connected");
+
+    assert_held_by(&ftp, &pin, &first);
 }
 
 #[test]

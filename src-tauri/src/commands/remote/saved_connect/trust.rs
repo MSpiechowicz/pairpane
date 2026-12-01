@@ -13,7 +13,9 @@
 //! together, can hand it to a server that was only trusted at that moment. A keychain that cannot remove it keeps the
 //! record as it is and the certificate is not trusted (the refusal says why). The connect after Yes has no password, so a
 //! server that asks for one gets the question for it, and the user types it once (and may tick Remember password: a
-//! connect that has the certificate kept uses a saved password as before).
+//! connect that has the certificate kept uses a saved password as before). Whether the question warns about the saved
+//! password is decided when it is asked, by the record as it is then (the one of the connect when that is gone); Yes reads
+//! the record again, under the lock.
 //!
 //! A record that says it has no password gets the same removal, best effort: an entry that a crash left in the keychain (the
 //! password is kept before the record says so) is removed too, and whatever the keychain answers, the certificate is trusted.
@@ -164,13 +166,21 @@ impl Parts {
         let Some((problem, pin)) = refused_certificate(error) else {
             return Trusting::No;
         };
+        // Whether the question warns about the saved password is decided now, by the record as it is when the question is
+        // asked (it may have changed since the connect began), `start` being what is known when the record is gone.
+        let has_password = {
+            let _held = held(&self.lock);
+
+            self.same_record(start)
+                .map_or(start.has_password, |current| current.has_password)
+        };
         let question = UntrustedCertificate {
             host: start.host.clone(),
             port: start.port.unwrap_or(FTP_PORT),
             name: start.name.clone(),
             problem,
             fingerprint: pin.fingerprint(),
-            has_password: start.has_password,
+            has_password,
         };
         let yes = prompt.trust_certificate(&question);
 
