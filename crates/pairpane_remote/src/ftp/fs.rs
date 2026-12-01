@@ -113,16 +113,19 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
 }
 
 /// `dir` could not be entered: say so when it is a file (or leads to one), and not that it is not there (or, for a server
-/// that answers `CWD` on a file with a code of its own, that it refused).
+/// that answers `CWD` on a file with a code of its own, that it refused). A refusal for something that is not there at all
+/// (a path inside a file, for such a server) says that it is not there.
 ///
-/// A refusal of a folder stays what it was: only a look that finds something that is not a folder changes the answer.
-fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Error) -> io::Error {
+/// A refusal of a folder stays what it was: only a look that finds something that is not a folder, or nothing, changes the
+/// answer.
+pub(super) fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Error) -> io::Error {
     if !(error.kind() == io::ErrorKind::NotFound || is_refusal(&error)) || lease.spoiled() {
         return error;
     }
 
     match look::stat(lease, dir) {
         Ok(Some(meta)) if meta.kind != RemoteKind::Dir => fail(io::ErrorKind::NotADirectory, "this is not a folder"),
+        Ok(None) if is_refusal(&error) => look::gone(),
         _ => error,
     }
 }

@@ -9,6 +9,8 @@ use std::io;
 use pairpane_core::vfs::RemotePath;
 use suppaftp::Status;
 
+use super::error::is_refusal;
+use super::fs::refine_missing;
 use super::lease::Leased;
 use super::look::wire;
 use crate::error::fail;
@@ -69,11 +71,19 @@ pub(super) fn here(lease: &mut Leased) -> io::Result<RemotePath> {
     folder_in(&reply.body)
 }
 
-/// Where the folder `path` is, by `CWD` and `PWD`. `NotFound` when the server cannot go into it.
+/// Where the folder `path` is, by `CWD` and `PWD`. `NotFound` when the server cannot go into it. A server that refuses with a
+/// code of its own (one that is not `450` or `550`) is looked at: a path that is not there is `NotFound`, and a file is
+/// `NotADirectory`.
 pub(super) fn realpath(lease: &mut Leased, path: &RemotePath) -> io::Result<RemotePath> {
     let wire = wire(path.as_str())?;
 
-    lease.ask(true, |conn| conn.stream.cwd(wire))?;
+    lease.ask(true, |conn| conn.stream.cwd(wire)).map_err(|error| {
+        if is_refusal(&error) {
+            refine_missing(lease, path, error)
+        } else {
+            error
+        }
+    })?;
 
     here(lease)
 }

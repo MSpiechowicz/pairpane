@@ -56,6 +56,8 @@ fn save(fixture: &FtpFixture, (site, editor, revision): (SiteId, &ServerEditor, 
     ))
 }
 
+/// Unix only: the server's `SITE CHMOD` is answered `502` where its file system has no modes.
+#[cfg(unix)]
 #[test]
 fn a_file_is_saved_on_an_ftp_server_that_takes_site_chmod() {
     let (fixture, site, editor, revision) = opened(true);

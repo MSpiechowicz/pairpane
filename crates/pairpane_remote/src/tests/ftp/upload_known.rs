@@ -1,5 +1,6 @@
 //! A private file uploaded to a server that has said it cannot give a mode (a scripted plain-FTP server whose `SITE CHMOD` is
-//! `502`): the probe that a job sends first finds that out, and no private file is sent after it.
+//! `502`): the probe that a job sends first finds that out, and no private file is sent after it. Unix only: a local file
+//! is private by its mode, which other systems do not have.
 
 use pairpane_core::model::{OpKind, Outcome, RemoteProtocol};
 use pretty_assertions::assert_eq;

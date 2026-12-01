@@ -24,6 +24,7 @@ mod tls;
 mod trickle;
 mod upload;
 mod upload_hostile;
+#[cfg(unix)]
 mod upload_known;
 #[cfg(unix)]
 mod upload_private;

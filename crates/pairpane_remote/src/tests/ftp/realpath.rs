@@ -105,6 +105,30 @@ fn a_cwd_the_server_refuses_is_not_found() {
 }
 
 #[test]
+fn a_cwd_refused_with_a_code_of_its_own_is_told_by_a_look_at_the_path() {
+    let file = "250-Listing\r\n type=file;size=1;modify=20240102030405; a.txt\r\n250 End";
+    let folder = "250-Listing\r\n type=dir;modify=20240102030405; a\r\n250 End";
+
+    // Nothing there: not found. A file: not a folder. A folder that is refused stays a refusal.
+    for (look, expected) in [
+        ("550 No such file or folder", ErrorKind::NotFound),
+        (file, ErrorKind::NotADirectory),
+        (folder, ErrorKind::Other),
+    ] {
+        let (_client, server, fs) = site(
+            Script::new()
+                .reply("CWD", "501 Cannot go there")
+                .reply("MLST", look)
+                .sentinel("SENTINEL-4f9c1e"),
+        );
+        let error = fs.realpath(&path("/a.txt/inside")).expect_err("refused");
+
+        assert_eq!(error.kind(), expected, "{look}");
+        assert_clean(&error, server.port(), &["inside"]);
+    }
+}
+
+#[test]
 fn a_job_that_needs_the_path_of_a_folder_is_refused_before_it_writes_anything_when_the_server_cannot_say() {
     let (_client, server, fs) = site(Script::new().reply("PWD", "257 \"relative\" nope"));
     let jobs = Jobs::new();
