@@ -76,6 +76,20 @@ fn a_reply_says_what_its_code_says_and_never_what_the_server_wrote() {
             "the server asks for an account, which is not supported",
         ),
         (451, false, io::ErrorKind::Other, "the server refused it"),
+        (452, false, io::ErrorKind::StorageFull, "the server has no room for it"),
+        (452, true, io::ErrorKind::StorageFull, "the server has no room for it"),
+        (
+            552,
+            false,
+            io::ErrorKind::QuotaExceeded,
+            "the server's storage limit is used up",
+        ),
+        (
+            552,
+            true,
+            io::ErrorKind::QuotaExceeded,
+            "the server's storage limit is used up",
+        ),
     ];
 
     for (code, looks, kind, text) in cases {

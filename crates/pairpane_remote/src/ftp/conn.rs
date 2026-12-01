@@ -68,6 +68,8 @@ pub(super) struct Features {
     pub(super) machine: bool,
     /// `EPSV`: the extended passive mode, which names no address (the server's own is used).
     pub(super) epsv: bool,
+    /// `MFMT`: the time of a file can be set (see [`attrs`](super::attrs)).
+    pub(super) mfmt: bool,
 }
 
 /// An open connection that is signed in.
@@ -338,6 +340,7 @@ fn handshake(
     let features = Features {
         machine: has("MLST"),
         epsv: has("EPSV") && !dial.pasv_only.load(Ordering::Relaxed),
+        mfmt: has("MFMT"),
     };
 
     if has("UTF8") {

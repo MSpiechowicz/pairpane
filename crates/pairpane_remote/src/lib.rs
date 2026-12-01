@@ -30,8 +30,9 @@
 //!   (`PermissionDenied`), a server that cannot do TLS is never used in the clear in place of FTPS, and the password is only
 //!   sent after the TLS is up. Listings are read with limits of their own (a hostile server cannot hang the app or fill its
 //!   memory), through `MLSD` when the server has it and `LIST` when not. The password a user gave is kept (zeroized) by the
-//!   site to open its connections again, never written anywhere. This version browses and downloads only: what changes a
-//!   server is refused with `Unsupported`.
+//!   site to open its connections again, never written anywhere. A site browses, downloads, uploads, renames, makes folders
+//!   and removes (what FTP cannot do exactly is documented on `RemoteFs`); a file is given its mode and time where the server
+//!   has `SITE CHMOD` and `MFMT`. Items are moved to or from a server only when it has `MLST`; without it they are copied.
 //!
 //! Not supported yet: a proxy, a two-step sign-in, the Windows ssh-agents, and key certificates.
 

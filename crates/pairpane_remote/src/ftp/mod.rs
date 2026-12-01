@@ -1,10 +1,11 @@
-//! FTP and FTPS sites: browsing and downloading from a server that speaks FTP, behind the same `RemoteFs` as SFTP.
+//! FTP and FTPS sites: browsing, downloading, uploading and changing a server that speaks FTP, behind the same `RemoteFs` as
+//! SFTP.
 //!
 //! - FTPS is explicit (`AUTH TLS`, `PBSZ 0`, `PROT P`: the sign-in and the data are encrypted) and the default; plain FTP
 //!   is only used when the user chose it. A server that cannot do TLS is never talked to in the clear in place of FTPS, and
 //!   a certificate the system does not trust is refused (see [`tls`]).
-//! - A site keeps up to [`MAX_CONNECTIONS`] control connections (a listing or a download holds one until it ends; FTP has
-//!   one transfer at a time on a connection). They open when needed, with the sign-in the user gave, and close when idle
+//! - A site keeps up to [`MAX_CONNECTIONS`] control connections (a listing, a download or an upload holds one until it ends;
+//!   FTP has one transfer at a time on a connection). They open when needed, with the sign-in the user gave, and close when idle
 //!   (see [`site`]).
 //! - Listings are read by [`listing`] with limits of its own, line by line: `MLSD` when the server offers it (see
 //!   [`mlsx`]), `LIST` otherwise (see [`ls`]). What a server sends is never trusted to be well formed.
@@ -13,17 +14,28 @@
 //!   the connection down when it passes (see [`watch`]); closing a site shuts down the connections in use. The wait for the
 //!   turn to connect is limited too: when it runs out the others that connect are busy (`QuotaExceeded`, which the app
 //!   shows as busy), which is not a server that was slow.
+//! - Uploads, renames, new folders and removals work as on SFTP (see [`writer`], [`change`] and [`attrs`]): a file is stored
+//!   under a name that was looked at first (FTP has no exclusive create), ended in order and checked against the size the
+//!   server says it holds, and given its mode (`SITE CHMOD`) and time (`MFMT`) where the server has them. What the protocol
+//!   cannot do is a residual on [`RemoteFs`](pairpane_core::vfs::RemoteFs). `realpath` is `CWD` and `PWD` (see
+//!   [`realpath`]).
+//! - A move, to or from a server, is only allowed when the server has `MLST` (see [`learned`]): the original is removed after
+//!   the sizes and times are compared, which only `MLST` tells exactly. Without it a copy works and a move is refused.
 //! - A socket that timed out is never used again (on Windows a read that timed out may have left the socket in an unknown
 //!   state), and neither is a connection that left a transfer unfinished.
 //! - Errors have fixed texts (see [`error`]): never the server's own words, host, user, password or a path.
 //!
-//! Not supported: implicit FTPS (port 990), active mode, a proxy, client certificates, changing the server (a later
-//! change of this package) and names in an encoding other than UTF-8.
+//! Not supported: implicit FTPS (port 990), active mode, a proxy, client certificates, resuming a transfer and names in an
+//! encoding other than UTF-8.
 
+mod attrs;
+mod change;
+mod close;
 mod conn;
 mod error;
 mod fs;
 mod hooks;
+mod learned;
 mod lease;
 mod listing;
 mod look;
@@ -32,6 +44,7 @@ mod mlsx;
 mod open;
 mod poll;
 mod reader;
+mod realpath;
 mod signin;
 mod site;
 mod target;
@@ -40,6 +53,7 @@ mod tls;
 mod watch;
 #[cfg(windows)]
 mod win_cancel;
+mod writer;
 
 #[cfg(test)]
 mod error_tests;

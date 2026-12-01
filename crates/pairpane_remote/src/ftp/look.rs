@@ -5,6 +5,11 @@
 //! files of one folder one after the other lists it once. The cache is only for looks: a listing a pane asks for is always
 //! read again. A listing has no exact time (see [`ls`](super::ls)), so the time of a file that is found in one is asked with
 //! `MDTM` (which is UTC, to the second), the same as `open_read` says of it.
+//!
+//! A listing is no proof that a name is not there: some servers leave out what they hold (`vsftpd` does not list a name that
+//! starts with a dot unless it is asked to), so a name that a listing does not have is asked for by `SIZE` and `CWD` before it
+//! is taken to be gone. A caller that is about to change something looks at the name without the cache ([`look_fresh`]), and
+//! every change clears it ([`Lookups::forget`]).
 
 use std::collections::HashMap;
 use std::io;
@@ -91,6 +96,11 @@ impl Lookups {
     fn put(&self, dir: RemotePath, looking: Arc<Looking>) {
         *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((dir, Instant::now(), looking));
     }
+
+    /// Lets go of the listing: something on the server changed, and what it said is not to be used again.
+    pub(super) fn forget(&self) {
+        *self.last.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
 }
 
 /// `path` as a command carries it: a name with a line break cannot be sent.
@@ -139,7 +149,7 @@ pub(super) fn mdtm(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<i
 }
 
 /// What `MLST` says of `path`; `None` when there is no such path.
-fn by_mlst(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+pub(super) fn by_mlst(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
     let wire = wire(path.as_str())?;
 
     match lease.ask(true, |conn| conn.stream.mlst(Some(wire))) {
@@ -166,15 +176,17 @@ pub(super) fn current_size(lease: &mut Leased, path: &RemotePath) -> io::Result<
     lease.ask(true, |conn| conn.stream.size(wire)).map(|size| size as u64)
 }
 
-/// What the listing of the folder of `path` says of it; `None` when there is no such folder or name in it.
+/// What the listing of the folder of `path` says of it; `None` when there is no such folder or name in it. `cached`: the
+/// listing a look read lately may be used (see [`look_fresh`] for when it must not).
 ///
 /// No call that looks at a path has a flag to cancel with, so the listing is not cancelled; it ends within
 /// [`Limits::listing_time`](super::Limits) on the clock, as every listing does.
-pub(super) fn by_listing(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+fn listed(lease: &mut Leased, path: &RemotePath, cached: bool) -> io::Result<Option<Found>> {
     let (Some(dir), Some(name)) = (path.parent(), path.components().last()) else {
         return Ok(None);
     };
-    let looking = match lease.site().lookups.get(&dir) {
+    let kept = lease.site().lookups.get(&dir).filter(|_| cached);
+    let looking = match kept {
         Some(looking) => looking,
         None => {
             let never = AtomicBool::new(false);
@@ -194,8 +206,63 @@ pub(super) fn by_listing(lease: &mut Leased, path: &RemotePath) -> io::Result<Op
     Ok(looking.find(name))
 }
 
-/// What the server says of `path` itself: a link is a link. `None` when there is no such path.
-pub(super) fn look(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+/// [`listed`], with the listing of a look from the last moments when there is one.
+pub(super) fn by_listing(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+    listed(lease, path, true)
+}
+
+/// Whether something is at `path` that a listing did not show: `SIZE` (a file), else `CWD` (a folder). Each says no with a
+/// `550`; what is neither a file nor a folder (a link that leads nowhere) is not found by either.
+fn confirm_present(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+    let wire = wire(path.as_str())?;
+
+    match lease.ask(true, |conn| conn.stream.size(wire)) {
+        Ok(size) => {
+            let meta = RemoteMeta {
+                kind: RemoteKind::File,
+                size: size as u64,
+                modified_ms: mdtm(lease, path)?,
+                mode: None,
+            };
+
+            return Ok(Some(Found {
+                meta,
+                target: None,
+                sized: true,
+            }));
+        }
+        // Not understood, or not a file: the folder is asked for next. A failure of the connection ends the look.
+        Err(error) if lease.spoiled() => return Err(error),
+        Err(_) => {}
+    }
+
+    match lease.ask(true, |conn| conn.stream.cwd(wire)) {
+        Ok(()) => Ok(Some(Found {
+            meta: folder(),
+            target: None,
+            sized: false,
+        })),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !lease.spoiled() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether anything is at `path`, asked as cheaply as the server allows: `MLST` when it has it, else `SIZE` and `CWD` (no
+/// listing of the folder, which a caller that makes many names would pay for each time).
+pub(super) fn taken(lease: &mut Leased, path: &RemotePath) -> io::Result<bool> {
+    if path.is_root() {
+        return Ok(true);
+    }
+
+    if lease.conn().features.machine {
+        return by_mlst(lease, path).map(|found| found.is_some());
+    }
+
+    confirm_present(lease, path).map(|found| found.is_some())
+}
+
+/// What the server says of `path` itself: a link is a link. `None` when there is no such path. `cached`: see [`listed`].
+fn look_with(lease: &mut Leased, path: &RemotePath, cached: bool) -> io::Result<Option<Found>> {
     if path.is_root() {
         return Ok(Some(Found {
             meta: folder(),
@@ -208,8 +275,8 @@ pub(super) fn look(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<F
         return by_mlst(lease, path);
     }
 
-    let Some(mut found) = by_listing(lease, path)? else {
-        return Ok(None);
+    let Some(mut found) = listed(lease, path, cached)? else {
+        return confirm_present(lease, path);
     };
 
     if found.meta.kind == RemoteKind::File {
@@ -217,6 +284,17 @@ pub(super) fn look(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<F
     }
 
     Ok(Some(found))
+}
+
+/// What the server says of `path` itself: a link is a link. `None` when there is no such path.
+pub(super) fn look(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+    look_with(lease, path, true)
+}
+
+/// [`look`] as the server says it now: never from a listing that was read before. For a caller that is about to change what
+/// it looks at.
+pub(super) fn look_fresh(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
+    look_with(lease, path, false)
 }
 
 /// The attributes of what a link at `path` leads to: a folder when the server can go into it, else a file whose size and

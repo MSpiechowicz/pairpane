@@ -1,19 +1,21 @@
-//! [`RemoteFs`] over an FTP site: the calls a pane's listing and a download make, each on a connection of the site that it
-//! holds until it is done.
+//! [`RemoteFs`] over an FTP site: the calls a pane's listing, a download and an upload make, each on a connection of the site
+//! that it holds until it is done.
 //!
 //! Every call ends in time on the clock, whatever pace the server keeps (see [`watch`](super::watch)): an exchange on the
 //! control connection within the request limit, a listing within [`Limits::listing_time`](super::Limits), and a call that is
 //! waiting when the site is closed at once.
 //!
 //! Reads are repeated once on a new connection when the old one turns out to be lost (the connections that were put away
-//! are let go of too: a server that dropped one has probably dropped them all). Nothing here changes the server: the other
-//! calls of [`RemoteFs`] are refused with `Unsupported`.
+//! are let go of too: a server that dropped one has probably dropped them all). What changes the server (a new file, a
+//! rename, a folder, a removal, the mode and time of a folder) is never repeated: see [`change`](super::change), and
+//! [`writer`](super::writer) for a file that is being written. A move is only allowed to a server that tells a file's exact
+//! size and time ([`RemoteFs::can_move`]): one with `MLST`.
 
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader};
+use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader, RemoteWriter};
 use suppaftp::Status;
 
 use crate::error::{fail, timed_out};
@@ -23,12 +25,12 @@ use super::error::is_refusal;
 use super::lease::Leased;
 use super::listing::{Format, Listing, Reading, read};
 use super::look::{self, wire};
-use super::reader;
 use super::site::FtpSite;
+use super::{change, reader, realpath};
 
 /// The calls of one site. Blocking, and safe to call from several threads.
 pub(crate) struct FtpFs {
-    site: Arc<FtpSite>,
+    pub(super) site: Arc<FtpSite>,
 }
 
 impl FtpFs {
@@ -126,6 +128,10 @@ fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Error) -> io:
 impl RemoteFs for FtpFs {
     site_identity!();
 
+    fn can_move(&self) -> bool {
+        self.site.learned.exact()
+    }
+
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
         self.run(|lease| list(lease, dir, cancel, false).map_err(|error| refine_missing(lease, dir, error)))
             .map(|listing| listing.entries)
@@ -145,5 +151,39 @@ impl RemoteFs for FtpFs {
 
     fn open_read(&self, path: &RemotePath) -> io::Result<Box<dyn RemoteReader>> {
         reader::open(self, path)
+    }
+
+    fn realpath(&self, path: &RemotePath) -> io::Result<RemotePath> {
+        self.run(|lease| realpath::realpath(lease, path))
+    }
+
+    fn remove_file(&self, path: &RemotePath) -> io::Result<()> {
+        change::remove(self, path, false)
+    }
+
+    fn remove_dir(&self, path: &RemotePath) -> io::Result<()> {
+        change::remove(self, path, true)
+    }
+
+    fn create_new(&self, path: &RemotePath, _mode: u32) -> io::Result<Box<dyn RemoteWriter>> {
+        change::create_new(self, path)
+    }
+
+    fn rename(&self, from: &RemotePath, to: &RemotePath) -> io::Result<()> {
+        change::rename(self, from, to)
+    }
+
+    fn make_dir(&self, path: &RemotePath, mode: u32) -> io::Result<()> {
+        change::make_dir(self, path, mode)
+    }
+
+    fn set_folder_meta(&self, path: &RemotePath, mode: u32, modified_s: Option<u32>) -> io::Result<()> {
+        change::set_folder_meta(self, path, mode, modified_s)
+    }
+
+    fn discard_file(&self, path: &RemotePath) -> io::Result<()> {
+        change::remove_later(&self.site, path.clone());
+
+        Ok(())
     }
 }
