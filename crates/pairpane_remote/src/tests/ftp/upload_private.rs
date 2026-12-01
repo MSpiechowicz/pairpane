@@ -1,5 +1,5 @@
 //! A private file (a mode with no permission for the group or others) uploaded to FTP: a server that does not take the mode
-//! (no `SITE CHMOD`, or a path that `SITE` may misread, so none is sent) cannot keep it private, so its item fails and the
+//! (no `SITE CHMOD`) cannot keep it private, so its item fails and the
 //! copy is removed, while other files go on as they did, told of as not kept. A server that takes the mode keeps it.
 
 use std::fs;
@@ -91,11 +91,13 @@ fn a_private_file_is_kept_private_by_a_server_that_takes_the_mode() {
 }
 
 #[test]
-fn a_folder_whose_name_a_server_may_misread_is_given_no_site_command_so_a_private_file_in_it_is_not_copied() {
-    // The server would take the mode, but the path of the temporary file holds a character that `SITE` may expand: none is sent.
+fn a_private_file_in_a_folder_whose_name_a_server_may_misread_is_copied_and_kept_private() {
+    // `SITE CHMOD` is given the name of the temporary file alone, from the folder above it (entered with `CWD`), so what the
+    // folder's name holds does not matter: the mode is set, and the file is private.
     for folder in [
         "data/odd*dir",
         "data/odd[1]",
+        "data/Photos [2020]",
         "data/odd?dir",
         "data/odd{a,b}",
         "data/two  spaces",
@@ -107,17 +109,24 @@ fn a_folder_whose_name_a_server_may_misread_is_given_no_site_command_so_a_privat
         make_data(&ftp);
         fs::create_dir(ftp.server.root().join(folder)).expect("folder");
         set_mode(&jobs.put_local("private.txt", b"secret"), 0o600);
-        set_mode(&jobs.put_local("shared.txt", b"hello"), 0o644);
 
         let fs = ftp.fs(RemoteProtocol::Ftps);
-        let ended = jobs.run(jobs.upload(OpKind::Copy, &fs, &format!("/{folder}"), &["private.txt", "shared.txt"]));
+        let ended = jobs.run(jobs.upload(OpKind::Copy, &fs, &format!("/{folder}"), &["private.txt"]));
 
-        assert_eq!(ended.outcome, Outcome::Done, "{folder}");
+        assert_only_not_kept(&ended, &["private.txt"]);
         assert_eq!(
-            told(&ended),
-            [("private.txt", NOT_KEPT_PRIVATE), ("shared.txt", NOT_KEPT)],
+            fs::metadata(ftp.server.root().join(folder).join("private.txt"))
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600,
             "{folder}"
         );
-        settled(&ftp.server.root().join(folder), &["shared.txt"]);
+        assert_eq!(
+            fs::read(ftp.server.root().join(folder).join("private.txt")).expect("file"),
+            b"secret",
+            "{folder}"
+        );
     }
 }

@@ -180,6 +180,12 @@ impl Run<'_> {
         (dir, size): (&RemotePath, u64),
         end: &WriteEnd,
     ) -> Result<Sent<'u>, Stop> {
+        // A private file for a server that has said it cannot give a mode, and makes files with its own: it would be open to
+        // others while it is sent, and cannot be made private after. It is refused before a byte is sent or a file is made.
+        if !up.fs.creates_private() && end.mode & OTHERS == 0 && up.fs.can_set_mode() == Some(false) {
+            return Err(refusal(io::ErrorKind::Unsupported, NOT_KEPT_PRIVATE).into());
+        }
+
         let Made {
             path: temp,
             mut writer,

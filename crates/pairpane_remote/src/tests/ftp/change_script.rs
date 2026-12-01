@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use pretty_assertions::assert_eq;
 
 use super::hostile::site;
-use super::upload_hostile::present;
+use super::upload_hostile::{chmod_in, present};
 use super::{SENTINEL, assert_clean};
 use crate::test_server::ftp::{Script, ScriptServer};
 use crate::tests::down_rig::wait_until;
@@ -199,7 +199,7 @@ fn a_folder_that_is_made_is_given_its_mode_and_a_server_that_does_not_know_site_
     let commands = server.commands();
 
     assert!(commands.contains(&"MKD /d".to_owned()), "{commands:?}");
-    assert!(commands.contains(&"SITE CHMOD 750 /d".to_owned()), "{commands:?}");
+    assert!(chmod_in(&server, "/", "750 d"), "{commands:?}");
     assert_eq!(count(&server, "SITE"), 1, "{commands:?}");
     assert_eq!(count(&server, "MKD"), 2);
 

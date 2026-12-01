@@ -33,6 +33,10 @@ impl RemoteFs for Fake {
         !self.shared.switches().open_files
     }
 
+    fn can_set_mode(&self) -> Option<bool> {
+        self.shared.switches().mode_known_unsettable.then_some(false)
+    }
+
     fn move_refusal(&self) -> &'static str {
         if self.shared.switches().unencrypted {
             MOVE_NEEDS_SECURE

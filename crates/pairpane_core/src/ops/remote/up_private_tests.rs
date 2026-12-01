@@ -110,3 +110,48 @@ fn a_private_file_goes_where_the_server_made_it_private_or_took_the_mode() {
         0o600
     );
 }
+
+#[test]
+fn a_private_file_is_refused_before_it_is_made_for_a_server_known_not_to_take_a_mode() {
+    let local = two_files();
+    let server = Fake::new();
+
+    server.switch(|switches| {
+        switches.open_files = true;
+        switches.refuse_setstat = true;
+        switches.mode_known_unsettable = true;
+    });
+
+    let ended = send(
+        &mut Rig::new(),
+        OpKind::Copy,
+        &server,
+        local.path(),
+        &["private.txt", "open.txt"],
+    );
+
+    assert_eq!(ended.outcome, Outcome::Done);
+
+    let mut told = said(&ended);
+
+    told.sort();
+
+    assert_eq!(told, [NOT_KEPT, NOT_KEPT_PRIVATE]);
+    assert_eq!(tree(&server.at("")), ["open.txt"]);
+
+    // Only the open file was made on the server: the same as when it is the only item.
+    let alone = Fake::new();
+
+    alone.switch(|switches| {
+        switches.open_files = true;
+        switches.refuse_setstat = true;
+        switches.mode_known_unsettable = true;
+    });
+    send(&mut Rig::new(), OpKind::Copy, &alone, local.path(), &["open.txt"]);
+
+    assert_eq!(
+        server.writers(),
+        alone.writers(),
+        "a file was made for the private item"
+    );
+}

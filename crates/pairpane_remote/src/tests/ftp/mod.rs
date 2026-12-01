@@ -15,6 +15,7 @@ mod hostile;
 mod jobs;
 mod lost;
 mod moves;
+mod no_size;
 mod plain;
 mod realpath;
 mod room;
@@ -23,6 +24,7 @@ mod tls;
 mod trickle;
 mod upload;
 mod upload_hostile;
+mod upload_known;
 #[cfg(unix)]
 mod upload_private;
 mod upload_site;

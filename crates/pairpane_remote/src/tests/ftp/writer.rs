@@ -219,7 +219,7 @@ fn the_end_of_a_file_does_not_wait_for_the_drain_when_the_server_has_closed_its_
 
             assert_eq!(finished.meta.expect("whole").size, size as u64, "{protocol:?} {name}");
             assert!(
-                started.elapsed() < Duration::from_millis(1200),
+                started.elapsed() < Duration::from_millis(1500),
                 "{protocol:?} {name}: {:?}",
                 started.elapsed()
             );

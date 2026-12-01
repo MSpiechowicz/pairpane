@@ -69,6 +69,17 @@ pub(super) fn count(server: &ScriptServer, verb: &str) -> usize {
         .count()
 }
 
+/// Whether the server was asked `SITE CHMOD` with `rest` (the mode and the name) right after the `CWD` to `dir`: the name is
+/// given alone, from the folder above it.
+pub(super) fn chmod_in(server: &ScriptServer, dir: &str, rest: &str) -> bool {
+    let (cwd, site) = (format!("CWD {dir}"), format!("SITE CHMOD {rest}"));
+
+    server
+        .commands()
+        .windows(2)
+        .any(|pair| pair[0] == cwd && pair[1] == site)
+}
+
 /// Waits for a removal of `FILE` to be asked of the server (the writer that is dropped does it in the background).
 pub(super) fn wait_for_removal(server: &ScriptServer) {
     wait_until("the removal of the file", || {
@@ -217,11 +228,7 @@ fn a_whole_file_with_the_mode_the_server_says_it_has_is_given_no_chmod_and_anoth
 
     finished.meta_set.expect("the mode was set");
     assert_eq!(finished.meta.expect("whole").mode, Some(0o600));
-    assert!(
-        server.commands().contains(&format!("SITE CHMOD 600 {FILE}")),
-        "{:?}",
-        server.commands()
-    );
+    assert!(chmod_in(&server, "/", "600 f.bin"), "{:?}", server.commands());
     assert_eq!(count(&server, "DELE"), 0, "a whole file stays");
 }
 

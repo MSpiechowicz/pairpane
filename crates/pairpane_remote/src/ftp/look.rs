@@ -214,7 +214,8 @@ pub(super) fn by_listing(lease: &mut Leased, path: &RemotePath) -> io::Result<Op
 /// Whether something is at `path` that a listing did not show: `SIZE` (a file), else `CWD` (a folder). Each says no with a
 /// `550` (or `450`), and only that is taken for no: a server that does not do `SIZE` (`500`, `502`, `504`) or refuses it
 /// leaves the look unanswered (an error, as is a failed `CWD`). What is neither a file nor a folder (a link that leads
-/// nowhere) is not found by either.
+/// nowhere) is not found by either. A caller that only reads (the engine's look at the probe of a download) takes an
+/// `Unsupported` answer as "not there" itself; one that changes the server does not.
 fn confirm_present(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
     let wire = wire(path.as_str())?;
 

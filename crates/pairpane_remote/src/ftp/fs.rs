@@ -139,6 +139,11 @@ impl RemoteFs for FtpFs {
         false
     }
 
+    /// `Some(false)` once the server has said that it does not do `SITE CHMOD`; `None` before.
+    fn can_set_mode(&self) -> Option<bool> {
+        self.site.learned.no_chmod().then_some(false)
+    }
+
     fn move_refusal(&self) -> &'static str {
         if self.site.learned.exact() {
             MOVE_NEEDS_SECURE

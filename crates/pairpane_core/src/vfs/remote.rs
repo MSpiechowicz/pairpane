@@ -284,6 +284,15 @@ pub trait RemoteFs: Send + Sync {
         true
     }
 
+    /// Whether this server is known to take the mode of a file made by [`create_new`](Self::create_new) (the mode a writer is
+    /// finished with): `Some(false)` when it has said that it does not (an FTP server that does not do `SITE CHMOD`), so an
+    /// upload of a private file to a server that does not make it private ([`creates_private`](Self::creates_private)) is
+    /// refused before the file is made, `None` when it is not known yet. The answer holds for any file the job makes (the
+    /// names it makes are always ones the mode can be given to). The default is `None`.
+    fn can_set_mode(&self) -> Option<bool> {
+        None
+    }
+
     /// The entries of `dir`, in no particular order and without `.` and `..` when the server leaves them out (a caller
     /// drops them anyway). The attributes are those of the entries themselves (`lstat`): a symbolic link is
     /// [`RemoteKind::Link`], not what it points to. Stops early with an `Interrupted` error once `cancel` is set,

@@ -1,6 +1,7 @@
 //! What the writer of an FTP file and the folder calls do with `SITE CHMOD` and with a server that closes the data of an
-//! upload (a scripted plain-FTP server): `500` is a refusal of one path and `502` of the command, a path that `SITE` may
-//! misread is never sent to it, and a server that runs out of room in the middle of a file says so.
+//! upload (a scripted plain-FTP server): `500`, `502` and `504` say that the command is not there, `SITE CHMOD` is given the
+//! name alone (after a `CWD` of the folder above it), a name that `SITE` may misread is never sent to it, and a server that
+//! runs out of room in the middle of a file says so.
 
 use std::io::ErrorKind;
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use pairpane_core::vfs::{RemoteFs, RemoteWriter};
 use pretty_assertions::assert_eq;
 
 use super::hostile::site;
-use super::upload_hostile::{ABSENT, FILE, count, end, never, present, wait_for_removal};
+use super::upload_hostile::{ABSENT, FILE, chmod_in, count, end, never, present, wait_for_removal};
 use super::{Client, SENTINEL, assert_clean};
 use crate::test_server::ftp::{Script, ScriptServer};
 use crate::tests::path;
@@ -37,13 +38,10 @@ fn finished_with(fs: &dyn RemoteFs, name: &str, mode: u32) -> std::io::Result<()
 }
 
 #[test]
-fn a_site_chmod_the_server_does_not_read_marks_that_file_and_only_a_missing_command_is_remembered() {
-    // `500` can be a path the server did not like: each file is tried. `502` and `504` say the command is not there.
-    for (reply, tried) in [
-        ("500 Syntax error", 3),
-        ("502 Not implemented", 1),
-        ("504 Not implemented here", 1),
-    ] {
+fn a_site_chmod_the_server_does_not_know_is_not_asked_again() {
+    // The name that reaches `SITE` is one that cannot be misread, so a `500` is the server's "no such command" as `502` and
+    // `504` are: the first answer is the last time it is asked.
+    for reply in ["500 Syntax error", "502 Not implemented", "504 Not implemented here"] {
         let (_client, server, fs) = site(taking_files(3).reply("SITE", reply));
 
         for round in 0..3 {
@@ -52,14 +50,14 @@ fn a_site_chmod_the_server_does_not_read_marks_that_file_and_only_a_missing_comm
             assert_eq!(error.kind(), ErrorKind::Unsupported, "{reply} round {round}");
         }
 
-        assert_eq!(count(&server, "SITE"), tried, "{reply}: {:?}", server.commands());
+        assert_eq!(count(&server, "SITE"), 1, "{reply}: {:?}", server.commands());
         assert_eq!(count(&server, "DELE"), 0, "{reply}: the files stay");
     }
 }
 
 #[test]
-fn a_path_site_may_read_as_more_than_a_name_is_never_given_to_it() {
-    let (_client, server, fs) = site(taking_files(10));
+fn a_name_site_may_read_as_more_than_a_name_is_never_given_to_it() {
+    let (_client, server, fs) = site(taking_files(20));
 
     for name in [
         "/a*b",
@@ -69,32 +67,71 @@ fn a_path_site_may_read_as_more_than_a_name_is_never_given_to_it() {
         "/two  spaces",
         "/ lead",
         "/trail ",
-        "/dir/ in",
-        "/dir /in",
+        "/b\tc",
+        "/b\u{b}c",
+        "/b\u{c}c",
+        "/x \"y z\"",
+        "/back\\slash",
+        "/dir/ in ",
+        "/-opt",
     ] {
         let error = finished_with(&*fs, name, 0o640).expect_err(name);
 
-        assert_eq!(error.kind(), ErrorKind::Unsupported, "{name}");
+        assert_eq!(error.kind(), ErrorKind::Unsupported, "{name:?}");
     }
 
     assert_eq!(count(&server, "SITE"), 0, "{:?}", server.commands());
 
-    // A plain name with a single space is given to it.
+    // A plain name with a single space is given to it, with the folder entered first.
     finished_with(&*fs, "/one space.bin", 0o640).expect("set");
 
     assert_eq!(count(&server, "SITE"), 1);
-    assert!(server.commands().contains(&"SITE CHMOD 640 /one space.bin".to_owned()));
+    assert!(chmod_in(&server, "/", "640 one space.bin"), "{:?}", server.commands());
 
     // The same for a folder: it is made, and its mode is not given.
     fs.make_dir(&path("/d*r"), 0o750).expect("made");
-    assert_eq!(
-        fs.set_folder_meta(&path("/d[r]"), 0o750, None)
-            .expect_err("not given")
-            .kind(),
-        ErrorKind::Unsupported
-    );
+    fs.make_dir(&path("/d\ter"), 0o750).expect("made");
+    for folder in ["/d[r]", "/d\ter"] {
+        assert_eq!(
+            fs.set_folder_meta(&path(folder), 0o750, None)
+                .expect_err("not given")
+                .kind(),
+            ErrorKind::Unsupported,
+            "{folder:?}"
+        );
+    }
     assert_eq!(count(&server, "SITE"), 1, "{:?}", server.commands());
-    assert!(count(&server, "MKD") == 1);
+    assert_eq!(count(&server, "MKD"), 2);
+}
+
+#[test]
+fn a_file_below_a_folder_with_odd_characters_in_its_name_is_given_its_mode_by_its_own_name() {
+    let (_client, server, fs) = site(taking_files(3));
+
+    for (folder, name) in [
+        ("/Photos [2020]", "a.txt"),
+        ("/two  spaces", "b.txt"),
+        ("/ lead/tab\there", "c.txt"),
+    ] {
+        finished_with(&*fs, &format!("{folder}/{name}"), 0o640).expect("set");
+
+        assert!(
+            chmod_in(&server, folder, &format!("640 {name}")),
+            "{folder}: {:?}",
+            server.commands()
+        );
+    }
+
+    assert_eq!(count(&server, "SITE"), 3);
+
+    // A folder made below one is given its mode the same way.
+    fs.make_dir(&path("/Photos [2020]/new"), 0o750).expect("made");
+
+    assert!(
+        chmod_in(&server, "/Photos [2020]", "750 new"),
+        "{:?}",
+        server.commands()
+    );
 }
 
 /// A site on a server that takes `taken` bytes of an upload, says `reply` (nothing when it is empty) and closes the data

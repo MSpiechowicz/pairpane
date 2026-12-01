@@ -9,9 +9,14 @@
 //! commands follow a link at the path (the residual in [`RemoteFs`](pairpane_core::vfs::RemoteFs)).
 //!
 //! `SITE` is a command whose argument some servers read as more than a name (ProFTPD expands wildcards in the path of
-//! `SITE CHMOD` and folds runs of spaces), so a path with such a character is never sent to it: the mode is reported as not
+//! `SITE CHMOD` and folds runs of spaces), so it is never given a path: the folder above the file is entered with `CWD` (an
+//! absolute path, which is a command and not a pattern), and only the file's own name is given to `SITE CHMOD`. The name must
+//! be one that nothing can misread (see [`chmod_safe`]); a name that is not is never sent, and the mode is reported as not
 //! applied. A file that was asked to be private is then refused by the caller (see
 //! [`RemoteFs::creates_private`](pairpane_core::vfs::RemoteFs::creates_private)) instead of being left readable.
+//!
+//! The `CWD` is harmless to the calls that follow on the connection: every other command names its path in full (a
+//! listing, [`realpath`](super::realpath) and a look at a link already enter folders the same way).
 
 use std::io;
 
@@ -42,26 +47,42 @@ fn mfmt_time(seconds: u32) -> String {
     )
 }
 
-/// Whether `path` can be given to `SITE CHMOD` as it is: no character a server may expand (`*`, `?`, `[`, `]`, `{`, `}`), no
-/// two spaces in a row (folded to one), and no name that begins or ends with white space (trimmed).
-fn chmod_safe(path: &str) -> bool {
-    !path.contains(['*', '?', '[', ']', '{', '}'])
-        && !path.contains("  ")
-        && path.split('/').all(|name| name.trim() == name)
+/// Whether `name` (a file's own name, with no folder) can be given to `SITE CHMOD` as it is. An allow-list: nothing a server
+/// may read as more than a name: no control character, no white space but a single ASCII space inside the name (a server may
+/// fold runs of them or trim the ends), no `"` or `\` (quoting), no character a server may expand (`*`, `?`, `[`, `]`, `{`,
+/// `}`), and no `-` first (an option).
+fn chmod_safe(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.chars().any(|c| {
+            c.is_control()
+                || (c.is_whitespace() && c != ' ')
+                || matches!(c, '"' | '\\' | '*' | '?' | '[' | ']' | '{' | '}')
+        })
+        && !name.contains("  ")
+        && name.trim() == name
 }
 
-/// Gives `path` the permission bits `mode` with `SITE CHMOD`.
+/// Gives `path` the permission bits `mode` with `SITE CHMOD`: the folder above is entered, and the name is given alone.
 ///
 /// # Errors
 ///
-/// `Unsupported` when the server does not do it (or said so before), or the path is one that `SITE` may misread (see the
-/// module's words), what the server's refusal says otherwise.
+/// `Unsupported` when the server does not do it (or said so before), or the name is one that `SITE` may misread (see the
+/// module's words), what the server's refusal says otherwise (and of the `CWD`, which fails for a folder that is gone).
 pub(super) fn set_mode(lease: &mut Leased, path: &RemotePath, mode: u32) -> io::Result<()> {
-    if lease.site().learned.no_chmod() || !chmod_safe(path.as_str()) {
+    let (Some(dir), Some(name)) = (path.parent(), path.components().last()) else {
+        return Err(unsupported());
+    };
+
+    if lease.site().learned.no_chmod() || !chmod_safe(name) {
         return Err(unsupported());
     }
 
-    let command = format!("SITE CHMOD {:03o} {}", mode & MODE_BITS, wire(path.as_str())?);
+    let dir = wire(dir.as_str())?;
+
+    lease.ask(true, |conn| conn.stream.cwd(dir))?;
+
+    let command = format!("SITE CHMOD {:03o} {name}", mode & MODE_BITS);
     let mut code = 0;
     let done = lease.ask(false, |conn| {
         let reply = conn
@@ -75,9 +96,9 @@ pub(super) fn set_mode(lease: &mut Leased, path: &RemotePath, mode: u32) -> io::
         reply
     });
 
-    // The server does not implement the command (`502`, `504`): nothing is gained by asking again. A `500` can be a command it
-    // could not read (a path it did not like), so it only marks this file's mode as not kept.
-    if matches!(code, 502 | 504) {
+    // The server does not know the command (`500`, `502`, `504`): nothing is gained by asking again. The name is one that was
+    // allowed (see [`chmod_safe`]), so a `500` is no complaint about the path but the server's "no such command".
+    if matches!(code, 500 | 502 | 504) {
         lease.site().learned.set_no_chmod();
     }
 
@@ -196,21 +217,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_path_a_server_may_read_as_more_than_a_name_is_not_given_to_site() {
-        for (path, safe) in [
-            ("/a/b c/d.txt", true),
-            ("/a b/ü [", false),
-            ("/a/b*", false),
-            ("/a/what?", false),
-            ("/a/[x]", false),
-            ("/a/{x,y}", false),
-            ("/a/b  c", false),
-            ("/a/ b", false),
-            ("/a /b", false),
-            ("/a/b\u{a0}", false),
-            ("/", true),
+    fn a_name_a_server_may_read_as_more_than_a_name_is_not_given_to_site() {
+        for (name, safe) in [
+            ("d.txt", true),
+            ("b c", true),
+            ("ü ✓.txt", true),
+            ("ü [", false),
+            ("b*", false),
+            ("what?", false),
+            ("[x]", false),
+            ("{x,y}", false),
+            ("b  c", false),
+            (" b", false),
+            ("b ", false),
+            ("b\u{a0}", false),
+            ("b\u{a0}c", false),
+            ("b\tc", false),
+            ("b\u{b}c", false),
+            ("b\u{c}c", false),
+            ("b\u{85}c", false),
+            ("b\nc", false),
+            ("x \"y z\"", false),
+            ("b\\c", false),
+            ("-R", false),
+            ("a-b", true),
+            ("", false),
         ] {
-            assert_eq!(chmod_safe(path), safe, "{path:?}");
+            assert_eq!(chmod_safe(name), safe, "{name:?}");
         }
     }
 

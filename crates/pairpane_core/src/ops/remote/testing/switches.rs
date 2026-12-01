@@ -85,6 +85,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) fail_finish: Option<io::ErrorKind>,
     /// The server makes files with its own default permissions, not the ones asked (`RemoteFs::creates_private` is `false`).
     pub(in super::super) open_files: bool,
+    /// The server has said that it takes no mode (`RemoteFs::can_set_mode` is `Some(false)`).
+    pub(in super::super) mode_known_unsettable: bool,
     /// The server takes neither the mode nor the time of a file.
     pub(in super::super) refuse_setstat: bool,
     /// The server takes no mode or time of a folder.
