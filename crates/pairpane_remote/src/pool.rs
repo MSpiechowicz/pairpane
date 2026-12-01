@@ -198,6 +198,13 @@ impl Pool {
         self.shared.hooks.hide(names);
     }
 
+    /// For this crate's tests: the listings of FTP sites connected from now on may take at most `limits`, so that a test of
+    /// the caps does not need a listing of the standard size.
+    #[cfg(test)]
+    pub(crate) fn limit_ftp_listing(&self, limits: crate::ftp::Limits) {
+        self.shared.hooks.limit_listing(limits);
+    }
+
     /// The calls a pane's listing makes on a connected site. `NotConnected` when the site is not (or no longer) there.
     pub fn fs(&self, site: SiteId) -> io::Result<Arc<dyn RemoteFs>> {
         self.shared.sites().get(&site).map(Held::fs).ok_or_else(closed)

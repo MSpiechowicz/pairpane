@@ -33,6 +33,8 @@ pub mod saved_connect;
 #[cfg(test)]
 pub(super) mod fixtures;
 #[cfg(test)]
+pub(super) mod ftp_tests;
+#[cfg(test)]
 mod saved_connect_tests;
 #[cfg(test)]
 mod saved_file_tests;
@@ -290,7 +292,7 @@ pub(super) fn connect_error(error: &io::Error) -> CommandError {
         io::ErrorKind::Unsupported => IpcErrorCode::Unsupported,
         io::ErrorKind::PermissionDenied => IpcErrorCode::Forbidden,
         io::ErrorKind::TimedOut => IpcErrorCode::Timeout,
-        // Too many sites are connected: disconnecting one makes room.
+        // Too many sites are connected (disconnecting one makes room), or an FTP server has no room for another connection.
         io::ErrorKind::QuotaExceeded => IpcErrorCode::Busy,
         _ => IpcErrorCode::Io,
     };

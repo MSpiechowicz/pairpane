@@ -8,6 +8,8 @@ use rustls::client::danger::ServerCertVerifier;
 use rustls::crypto::CryptoProvider;
 use rustls_platform_verifier::Verifier;
 
+use super::Limits;
+
 #[cfg(any(test, feature = "test-server"))]
 use std::sync::{Mutex, MutexGuard};
 
@@ -26,6 +28,8 @@ pub(crate) struct Hooks {
     roots: Mutex<Vec<CertificateDer<'static>>>,
     /// The features (`FEAT`) that servers are taken not to list.
     hidden: Mutex<Vec<String>>,
+    /// The limits of a listing, when a test sets smaller ones than the standard.
+    limits: Mutex<Option<Limits>>,
 }
 
 #[cfg(not(any(test, feature = "test-server")))]
@@ -83,6 +87,19 @@ impl Hooks {
             Vec::new()
         }
     }
+
+    /// What a listing may take: the standard limits, or, in a test that set some, those.
+    pub(super) fn limits(&self) -> Limits {
+        #[cfg(any(test, feature = "test-server"))]
+        {
+            self.listing_limits().unwrap_or(Limits::STANDARD)
+        }
+
+        #[cfg(not(any(test, feature = "test-server")))]
+        {
+            Limits::STANDARD
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-server"))]
@@ -96,6 +113,16 @@ impl Hooks {
     pub(crate) fn hide(&self, names: &[&str]) {
         self.hidden_names()
             .extend(names.iter().map(|name| name.to_ascii_uppercase()));
+    }
+
+    /// Makes the listings of the sites connected from now on take at most `limits`.
+    #[cfg(test)]
+    pub(crate) fn limit_listing(&self, limits: Limits) {
+        *self.limits.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(limits);
+    }
+
+    fn listing_limits(&self) -> Option<Limits> {
+        *self.limits.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn roots(&self) -> MutexGuard<'_, Vec<CertificateDer<'static>>> {

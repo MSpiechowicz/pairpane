@@ -3,6 +3,7 @@
 mod browse;
 mod connect;
 mod down_rig;
+mod ftp;
 mod hardening;
 mod hostkeys;
 #[cfg(unix)]

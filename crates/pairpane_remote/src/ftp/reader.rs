@@ -164,7 +164,16 @@ impl RemoteReader for FtpReader {
                 Ok(count) => return Ok(count),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if self.secure && error.kind() == io::ErrorKind::UnexpectedEof => return self.finish(),
-                Err(error) => return Err(self.fail(from_io(&error))),
+                Err(error) => {
+                    let error = self.fail(from_io(&error));
+
+                    // A read that gave up (the server is silent) after the user asked to stop is the stop, not a failure.
+                    return Err(if cancel.load(Ordering::Relaxed) {
+                        cancelled()
+                    } else {
+                        error
+                    });
+                }
             }
         }
     }

@@ -81,7 +81,7 @@ impl FtpSite {
             label: fresh.label,
             home: fresh.home,
             key: fresh.key,
-            limits: Limits::STANDARD,
+            limits: fresh.dial.limits,
             lookups: Lookups::default(),
             dial: fresh.dial,
             password: fresh.password,

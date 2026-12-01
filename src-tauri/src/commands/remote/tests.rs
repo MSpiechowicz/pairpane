@@ -38,7 +38,7 @@ fn every_kind_of_connect_error_has_its_code_and_keeps_the_fixed_text() {
         (io::ErrorKind::NotConnected, IpcErrorCode::Io),
         (io::ErrorKind::ConnectionAborted, IpcErrorCode::Io),
         (io::ErrorKind::Other, IpcErrorCode::Io),
-        // Too many sites are connected.
+        // Too many sites are connected, or an FTP server has no room for another connection.
         (io::ErrorKind::QuotaExceeded, IpcErrorCode::Busy),
     ];
 

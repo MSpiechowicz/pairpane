@@ -21,6 +21,7 @@ use suppaftp::types::{FileType, FtpError, FtpResult, Mode};
 use suppaftp::{RustlsConnector, RustlsFtpStream, Status, TlsConnector, TransferStream};
 use tokio::runtime::Handle;
 
+use super::Limits;
 use super::error::{code_of, from_ftp};
 use super::signin::{Signed, check_password, sign_in};
 use super::target::FtpTarget;
@@ -47,6 +48,8 @@ pub(super) struct Dial {
     pub(super) tls: Option<Tls>,
     /// Features of servers that are taken not to be listed (for tests).
     pub(super) hidden: Vec<String>,
+    /// What a listing of the site may take.
+    pub(super) limits: Limits,
     /// Set when a server refused `EPSV`: the connections that follow start with `PASV`.
     pub(super) pasv_only: Arc<AtomicBool>,
 }
@@ -166,6 +169,29 @@ fn option(stream: &mut Stream, command: &str) -> FtpResult<()> {
     }
 }
 
+/// The names of the features the server lists (`FEAT`); none for a server that does not know the command.
+///
+/// The library's own `feat` reads on after a reply of one line (`211 No features`, which RFC 2389 allows) for lines that
+/// never come, and the connection fails when its read times out. So the reply is asked for as one the library does not
+/// expect (`214`): it reads every line up to the one that ends the reply (`211 End`) and gives them all in the error.
+fn features_listed(stream: &mut Stream) -> FtpResult<Vec<String>> {
+    match stream.custom_command("FEAT", &[Status::Help]) {
+        Err(FtpError::UnexpectedResponse(reply)) if code_of(&reply) == 211 => {
+            let text = String::from_utf8_lossy(&reply.body);
+            let lines: Vec<&str> = text.lines().collect();
+            let inside = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
+
+            Ok(inside
+                .iter()
+                .filter_map(|line| line.split_whitespace().next())
+                .map(str::to_owned)
+                .collect())
+        }
+        Ok(_) | Err(FtpError::UnexpectedResponse(_)) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
 /// The folder the server starts in; `/` when it does not say, or says something that is not a path.
 fn home_of(stream: &mut Stream) -> FtpResult<String> {
     match stream.pwd() {
@@ -242,15 +268,10 @@ pub(super) fn open(dial: &Dial, password: Option<&Password>) -> io::Result<Opene
 
     step(&stream)?;
 
-    let listed = match stream.feat() {
-        Ok(listed) => listed,
-        // A server that does not know `FEAT` offers nothing it says.
-        Err(FtpError::UnexpectedResponse(_)) => Default::default(),
-        Err(error) => return Err(fail_with(error)),
-    };
+    let listed = features_listed(&mut stream).map_err(fail_with)?;
     let has = |name: &str| {
         !dial.hidden.iter().any(|hidden| hidden.eq_ignore_ascii_case(name))
-            && listed.keys().any(|listed| listed.eq_ignore_ascii_case(name))
+            && listed.iter().any(|listed| listed.eq_ignore_ascii_case(name))
     };
     let features = Features {
         machine: has("MLST"),

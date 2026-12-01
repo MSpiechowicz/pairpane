@@ -81,6 +81,7 @@ fn open_site(
         runtime: handle.clone(),
         tls,
         hidden: shared.hooks.hidden(),
+        limits: shared.hooks.limits(),
         pasv_only: Arc::new(AtomicBool::new(false)),
     };
     let (conn, home) = match open(&dial, password.as_ref())? {
