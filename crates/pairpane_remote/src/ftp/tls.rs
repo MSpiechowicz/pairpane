@@ -6,10 +6,18 @@
 //! reason is kept in a [`Slot`] the connection can ask. A refused certificate is final: there is no fallback to plain FTP and
 //! nothing is sent but the handshake.
 //!
+//! A saved connection may hold a pin ([`CertPin`]): the certificate the user chose to trust although the system does not. The
+//! system's verifier still judges first, and a certificate it accepts needs no pin. One it refuses is accepted when its
+//! SHA-256 is the pin, except a revoked one, which never is: the name, the dates and the chain are not looked at then (that
+//! is what the pin is for), but the signature of the handshake is checked against the certificate's key, as for any other,
+//! so the server must hold the key. A certificate that is not the pinned one is refused as changed. Without a pin, the
+//! refusal carries the certificate's pin, so that the app may ask the user about it.
+//!
 //! One [`Tls`] belongs to a site. Its connections share a session store: a server that requires the data connection to
 //! resume the session of the control connection (vsftpd's `require_ssl_reuse`) finds it there.
 
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -23,6 +31,7 @@ use suppaftp::types::FtpError;
 use super::error::{from_ftp, secure};
 use super::hooks::Hooks;
 use crate::error::fail;
+use crate::pin::{CertPin, CertProblem, CertificateRefusal};
 
 /// The servers whose sessions are remembered: one, the site's.
 const SESSIONS: usize = 8;
@@ -36,6 +45,8 @@ pub(super) enum Refused {
     WrongName,
     Expired,
     Revoked,
+    /// A certificate that is not the one trusted for the connection (its pin).
+    Changed,
     /// The check itself failed.
     Other,
 }
@@ -56,52 +67,97 @@ impl Refused {
         }
     }
 
-    /// The error of a certificate that was refused: `PermissionDenied`, as for a host key that is not trusted.
-    pub(super) fn error(self) -> io::Error {
-        let message = match self {
+    /// Why the user may be asked to trust the certificate: only for a refusal of a certificate that is not trusted, not for
+    /// one that was revoked, is not the pinned one, or whose check failed.
+    fn problem(self) -> Option<CertProblem> {
+        match self {
+            Self::NotTrusted => Some(CertProblem::NotTrusted),
+            Self::WrongName => Some(CertProblem::WrongName),
+            Self::Expired => Some(CertProblem::Expired),
+            Self::Revoked | Self::Changed | Self::Other => None,
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
             Self::NotTrusted => "the server's certificate is not trusted by this computer",
             Self::WrongName => "the server's certificate is for another name",
             Self::Expired => "the server's certificate has expired or is not valid yet",
             Self::Revoked => "the server's certificate has been revoked",
-            Self::Other => return secure(),
-        };
+            Self::Changed => {
+                "the server's certificate is not the one trusted for this connection; the connection was refused"
+            }
+            Self::Other => "the secure connection could not be set up",
+        }
+    }
 
-        fail(io::ErrorKind::PermissionDenied, message)
+    /// The error of a certificate that was refused, without the pin of the certificate: `PermissionDenied`, as for a host
+    /// key that is not trusted.
+    pub(super) fn plain(self) -> io::Error {
+        match self {
+            Self::Other => secure(),
+            _ => fail(io::ErrorKind::PermissionDenied, self.text()),
+        }
+    }
+
+    /// [`Refused::plain`], and for a certificate that the user may trust, the reason and the `pin` of the certificate (see
+    /// [`refused_certificate`](crate::refused_certificate)).
+    fn error(self, pin: &CertPin) -> io::Error {
+        match self.problem() {
+            Some(problem) => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                CertificateRefusal {
+                    text: self.text(),
+                    problem,
+                    pin: pin.clone(),
+                },
+            ),
+            None => self.plain(),
+        }
     }
 }
 
-/// Where a connection's verifier writes why it refused a certificate.
+/// Where a connection's verifier writes why it refused a certificate, and the pin of that certificate.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Slot(Arc<Mutex<Option<Refused>>>);
+pub(super) struct Slot(Arc<Mutex<Option<(Refused, CertPin)>>>);
 
 impl Slot {
-    /// Records why a certificate was refused.
-    pub(super) fn set(&self, reason: Refused) {
-        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(reason);
+    /// Records why the certificate with this `pin` was refused.
+    pub(super) fn set(&self, reason: Refused, pin: CertPin) {
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((reason, pin));
     }
 
     /// Why the certificate was refused, if it was.
     pub(super) fn refusal(&self) -> Option<Refused> {
-        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.seen().map(|(reason, _)| reason)
+    }
+
+    fn seen(&self) -> Option<(Refused, CertPin)> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// What `error` of the connection says: the refusal of the certificate when there was one (a handshake that failed
     /// shows as the failure of the read that needed it), else what the error is (see [`from_ftp`]).
     pub(super) fn explain(&self, error: &FtpError, looks: bool) -> io::Error {
-        self.refusal().map_or_else(|| from_ftp(error, looks), Refused::error)
+        self.seen()
+            .map_or_else(|| from_ftp(error, looks), |(reason, pin)| reason.error(&pin))
     }
 
     /// `error` of a read or write of a data connection, or the refusal of the certificate.
     pub(super) fn refine(&self, error: io::Error) -> io::Error {
-        self.refusal().map_or(error, Refused::error)
+        self.seen().map_or(error, |(reason, pin)| reason.error(&pin))
     }
 }
 
-/// The platform's verifier, which says why it refuses a certificate to a [`Slot`] as well as to the TLS library.
+/// The platform's verifier, which says why it refuses a certificate to a [`Slot`] as well as to the TLS library, and which
+/// accepts the one certificate that the user pinned.
 #[derive(Debug)]
 struct CheckedVerifier {
     inner: Arc<dyn ServerCertVerifier>,
     slot: Slot,
+    pin: Option<CertPin>,
+    /// Set when a certificate was accepted by the pin only: the system did not trust it.
+    relied: Arc<AtomicBool>,
 }
 
 impl ServerCertVerifier for CheckedVerifier {
@@ -113,11 +169,45 @@ impl ServerCertVerifier for CheckedVerifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, TlsError> {
-        self.inner
+        let error = match self
+            .inner
             .verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
-            .inspect_err(|error| self.slot.set(Refused::of(error)))
+        {
+            Ok(verified) => return Ok(verified),
+            Err(error) => error,
+        };
+        let reason = Refused::of(&error);
+        let seen = CertPin::of_der(end_entity);
+
+        if reason == Refused::Revoked {
+            self.slot.set(reason, seen);
+
+            return Err(error);
+        }
+
+        match &self.pin {
+            Some(pin) if *pin == seen => {
+                self.relied.store(true, Ordering::Release);
+
+                Ok(ServerCertVerified::assertion())
+            }
+            Some(_) => {
+                self.slot.set(Refused::Changed, seen);
+
+                Err(TlsError::InvalidCertificate(
+                    CertificateError::ApplicationVerificationFailure,
+                ))
+            }
+            None => {
+                self.slot.set(reason, seen);
+
+                Err(error)
+            }
+        }
     }
 
+    // The handshake signatures are the inner verifier's, for a pinned certificate too: they only check the signature against
+    // the key of the certificate (in `rustls-platform-verifier` 0.7.1 on every platform), whatever the chain did.
     fn verify_tls12_signature(
         &self,
         message: &[u8],
@@ -147,12 +237,15 @@ pub(super) struct Tls {
     provider: Arc<CryptoProvider>,
     verifier: Arc<dyn ServerCertVerifier>,
     sessions: Arc<ClientSessionMemoryCache>,
+    /// The certificate the user trusts for the site although the system does not.
+    pin: Option<CertPin>,
+    relied: Arc<AtomicBool>,
 }
 
 impl Tls {
-    /// The settings for a site: TLS 1.2 and 1.3 on the `ring` provider, no client certificate. An error when there is no
-    /// certificate store to judge by.
-    pub(super) fn new(hooks: &Hooks) -> io::Result<Self> {
+    /// The settings for a site: TLS 1.2 and 1.3 on the `ring` provider, no client certificate, the certificate `pin` trusted
+    /// when the system does not. An error when there is no certificate store to judge by.
+    pub(super) fn new(hooks: &Hooks, pin: Option<CertPin>) -> io::Result<Self> {
         let provider = Arc::new(ring::default_provider());
         let verifier = hooks.verifier(&provider).map_err(|_| secure())?;
 
@@ -160,7 +253,15 @@ impl Tls {
             provider,
             verifier,
             sessions: Arc::new(ClientSessionMemoryCache::new(SESSIONS)),
+            pin,
+            relied: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// The pin the site holds its certificate by: the one given, once a certificate was accepted by it alone. `None` for a
+    /// site whose certificate the system trusts, whatever pin it was connected with.
+    pub(super) fn pin(&self) -> Option<CertPin> {
+        self.pin.clone().filter(|_| self.relied.load(Ordering::Acquire))
     }
 
     /// The connector for one connection (and the data connections it opens), and the slot its refusal of a certificate is
@@ -170,6 +271,8 @@ impl Tls {
         let verifier = CheckedVerifier {
             inner: Arc::clone(&self.verifier),
             slot: slot.clone(),
+            pin: self.pin.clone(),
+            relied: Arc::clone(&self.relied),
         };
         let mut config = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
             .with_safe_default_protocol_versions()
@@ -181,5 +284,139 @@ impl Tls {
         config.resumption = Resumption::store(Arc::clone(&self.sessions) as _);
 
         Ok((RustlsConnector::from(Arc::new(config)), slot))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A verifier that judges every certificate the same way.
+    #[derive(Debug)]
+    struct Fixed(Result<(), CertificateError>);
+
+    impl ServerCertVerifier for Fixed {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, TlsError> {
+            match &self.0 {
+                Ok(()) => Ok(ServerCertVerified::assertion()),
+                Err(cause) => Err(TlsError::InvalidCertificate(cause.clone())),
+            }
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, TlsError> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, TlsError> {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            Vec::new()
+        }
+    }
+
+    const DER: &[u8] = b"a certificate";
+
+    /// What a verifier that the system judges `judged` and that holds `pin` says of the certificate `DER`, with the slot it
+    /// wrote to and whether the pin was what accepted it.
+    fn verdict(judged: Result<(), CertificateError>, pin: Option<&[u8]>) -> (bool, Option<Refused>, bool) {
+        let slot = Slot::default();
+        let relied = Arc::new(AtomicBool::new(false));
+        let verifier = CheckedVerifier {
+            inner: Arc::new(Fixed(judged)),
+            slot: slot.clone(),
+            pin: pin.map(CertPin::of_der),
+            relied: Arc::clone(&relied),
+        };
+        let name = ServerName::try_from("files.example").expect("a name");
+        let accepted = verifier
+            .verify_server_cert(
+                &CertificateDer::from(DER),
+                &[],
+                &name,
+                &[],
+                UnixTime::since_unix_epoch(Default::default()),
+            )
+            .is_ok();
+
+        (accepted, slot.refusal(), relied.load(Ordering::Acquire))
+    }
+
+    #[test]
+    fn a_certificate_the_system_trusts_is_accepted_and_the_pin_is_not_what_accepted_it() {
+        assert_eq!(verdict(Ok(()), None), (true, None, false));
+        assert_eq!(verdict(Ok(()), Some(b"another")), (true, None, false));
+        assert_eq!(verdict(Ok(()), Some(DER)), (true, None, false));
+    }
+
+    #[test]
+    fn a_certificate_the_system_does_not_trust_is_accepted_for_its_pin_and_for_nothing_else() {
+        for cause in [
+            CertificateError::UnknownIssuer,
+            CertificateError::NotValidForName,
+            CertificateError::Expired,
+            CertificateError::NotValidYet,
+            CertificateError::BadSignature,
+        ] {
+            assert_eq!(verdict(Err(cause.clone()), Some(DER)), (true, None, true), "{cause:?}");
+            assert_eq!(
+                verdict(Err(cause.clone()), Some(b"another")),
+                (false, Some(Refused::Changed), false),
+                "{cause:?}"
+            );
+        }
+
+        assert_eq!(
+            verdict(Err(CertificateError::UnknownIssuer), None),
+            (false, Some(Refused::NotTrusted), false)
+        );
+        assert_eq!(
+            verdict(Err(CertificateError::NotValidForName), None),
+            (false, Some(Refused::WrongName), false)
+        );
+    }
+
+    #[test]
+    fn a_revoked_certificate_is_refused_whatever_the_pin_says() {
+        assert_eq!(
+            verdict(Err(CertificateError::Revoked), Some(DER)),
+            (false, Some(Refused::Revoked), false)
+        );
+        assert_eq!(
+            verdict(Err(CertificateError::Revoked), None),
+            (false, Some(Refused::Revoked), false)
+        );
+    }
+
+    #[test]
+    fn a_site_is_held_by_its_pin_only_when_the_pin_was_what_accepted_the_certificate() {
+        let hooks = Hooks::new();
+        let pin = CertPin::of_der(DER);
+        let tls = Tls::new(&hooks, Some(pin.clone())).expect("settings");
+
+        assert_eq!(tls.pin(), None, "nothing was accepted yet");
+
+        tls.relied.store(true, Ordering::Release);
+
+        assert_eq!(tls.pin(), Some(pin));
+        assert_eq!(Tls::new(&hooks, None).expect("settings").pin(), None);
     }
 }

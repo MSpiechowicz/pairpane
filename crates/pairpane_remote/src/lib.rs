@@ -21,9 +21,13 @@
 //!   OpenSSH the host, user and port are used as typed, but only for a user who has no `~/.ssh/config`: with one, every
 //!   connect is refused until OpenSSH is installed.
 //!
-//! - Saved connections (see [`SiteBook`]): the records are kept in a file of the settings folder, a password only in the
-//!   system keychain ([`PasswordStore`]; never in a file, a log, an error or a `Debug` text). [`Pool::connect_saved`]
-//!   offers the saved password only when the server asks for a password.
+//! - Saved connections (see [`SiteBook`]): SFTP, FTPS and FTP connections, kept in a file of the settings folder; a password
+//!   only in the system keychain ([`PasswordStore`]; never in a file, a log, an error or a `Debug` text, and never for plain
+//!   FTP). [`Pool::connect_saved`] offers the saved password only when the server asks for a password. A saved FTPS
+//!   connection may also keep the certificate the user chose to trust although the system does not ([`CertPin`], the
+//!   SHA-256 of it): [`refused_certificate`] tells the app that the user may be asked ([`HostKeyPrompt::trust_certificate`]
+//!   is what asks), and the pin is given to [`Pool::connect_pinned`] or [`Pool::connect_saved`] from then on. A certificate
+//!   that is revoked, or not the pinned one, is never accepted.
 //!
 //! - FTP and FTPS (see the `ftp` module): FTPS is explicit (`AUTH TLS`, with the data connections encrypted too) and is what a
 //!   user gets by default; plain FTP is only used when it was chosen. A certificate the system does not trust is refused
@@ -48,6 +52,7 @@ mod known_hosts;
 mod link;
 mod names;
 mod pattern;
+mod pin;
 mod plan;
 mod pool;
 mod questions;
@@ -75,7 +80,11 @@ mod keychain_tests;
 #[cfg(test)]
 mod known_hosts_tests;
 #[cfg(test)]
+mod pin_tests;
+#[cfg(test)]
 mod saved_file_tests;
+#[cfg(test)]
+mod saved_ftp_tests;
 #[cfg(test)]
 mod saved_tests;
 #[cfg(test)]
@@ -89,6 +98,7 @@ pub use config::{PoolConfig, Timeouts};
 pub use keychain::{KEYCHAIN_SERVICE, KeychainError, KeychainPasswords, PasswordStore};
 #[cfg(any(test, feature = "test-server"))]
 pub use keychain::{MemoryMode, MemoryPasswords};
+pub use pin::{CertPin, CertProblem, UntrustedCertificate, refused_certificate};
 pub use pool::{MAX_SITES, Pool};
 pub use saved::{MAX_SAVED, MAX_SAVED_FILE_BYTES, MAX_SAVED_NAME_CHARS, SITES_FILE, SiteBook};
 pub use saved_check::{new_site_id, same_server, site_from, valid_site_id};

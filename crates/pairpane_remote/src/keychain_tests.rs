@@ -76,11 +76,86 @@ fn the_account_of_a_connection_is_its_id_and_the_binding_of_its_server_after_a_f
     let work = site(ID);
 
     assert_eq!(KEYCHAIN_SERVICE, "com.mspiechowicz.pairpane");
-    assert_eq!(account(&work), format!("sftp-password-{ID}-{}", server_binding(&work)));
     assert_eq!(
         account(&work),
-        "sftp-password-0123456789abcdef0123456789abcdef-c1910b4ed034a65ca71cc476da288c74"
+        Some(format!("sftp-password-{ID}-{}", server_binding(&work)))
     );
+    assert_eq!(
+        account(&work).as_deref(),
+        Some("sftp-password-0123456789abcdef0123456789abcdef-c1910b4ed034a65ca71cc476da288c74")
+    );
+}
+
+/// The connection `id` to the same server as [`site`], over `protocol`.
+fn over(protocol: RemoteProtocol) -> SavedSite {
+    SavedSite { protocol, ..site(ID) }
+}
+
+#[test]
+fn an_ftps_connection_has_an_account_of_its_own_and_plain_ftp_has_none() {
+    assert_eq!(
+        account(&over(RemoteProtocol::Ftps)).as_deref(),
+        Some("ftps-password-0123456789abcdef0123456789abcdef-7664d36a13793bea3b6ff62684a30bcb")
+    );
+    assert_eq!(
+        server_binding(&over(RemoteProtocol::Ftp)),
+        "d8ed08c9859ce77bae66d37badc393be"
+    );
+    assert_eq!(account(&over(RemoteProtocol::Ftp)), None);
+}
+
+#[test]
+fn a_password_kept_for_a_protocol_is_not_found_for_another() {
+    let store = MemoryPasswords::new();
+
+    store
+        .set(&over(RemoteProtocol::Sftp), &password("sftp one"))
+        .expect("kept");
+    store
+        .set(&over(RemoteProtocol::Ftps), &password("ftps one"))
+        .expect("kept");
+
+    assert_eq!(store.stored(&over(RemoteProtocol::Sftp)).as_deref(), Some("sftp one"));
+    assert_eq!(store.stored(&over(RemoteProtocol::Ftps)).as_deref(), Some("ftps one"));
+
+    store.delete(&over(RemoteProtocol::Ftps)).expect("removed");
+
+    assert_eq!(store.stored(&over(RemoteProtocol::Ftps)), None);
+    assert_eq!(store.stored(&over(RemoteProtocol::Sftp)).as_deref(), Some("sftp one"));
+}
+
+#[test]
+fn a_plain_ftp_connection_never_has_a_password_kept() {
+    let memory = MemoryPasswords::new();
+    let ftp = over(RemoteProtocol::Ftp);
+
+    memory.seed(&ftp, "seeded");
+
+    assert_eq!(memory.stored(&ftp), None);
+    assert!(memory.get(&ftp).expect("answered").is_none());
+    assert_eq!(memory.set(&ftp, &password("correct horse")), Err(KeychainError::Failed));
+    assert_eq!(memory.delete(&ftp), Ok(()));
+    assert_eq!(memory.stored(&ftp), None);
+
+    // Whatever the keychain is like, plain FTP gets the same answers, and the keychain is not asked.
+    memory.set_mode(MemoryMode::Unavailable);
+    assert!(memory.get(&ftp).expect("answered").is_none());
+    assert_eq!(memory.delete(&ftp), Ok(()));
+
+    // The system's keychain gives the same without being touched: this passes where there is none, and with any id.
+    for id in [ID, "", "../x"] {
+        let ftp = SavedSite {
+            id: id.to_owned(),
+            ..ftp.clone()
+        };
+
+        assert!(KeychainPasswords.get(&ftp).expect("answered").is_none());
+        assert_eq!(
+            KeychainPasswords.set(&ftp, &password("correct horse")),
+            Err(KeychainError::Failed)
+        );
+        assert_eq!(KeychainPasswords.delete(&ftp), Ok(()));
+    }
 }
 
 #[test]
@@ -110,6 +185,10 @@ fn a_password_is_found_for_the_server_it_was_kept_for_and_for_no_other() {
         },
         SavedSite {
             user: Some("you".to_owned()),
+            ..work.clone()
+        },
+        SavedSite {
+            protocol: RemoteProtocol::Ftps,
             ..work.clone()
         },
     ] {

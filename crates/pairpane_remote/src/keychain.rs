@@ -7,6 +7,9 @@
 //! elsewhere (by hand, in its file) is given no password. A crash between the keychain and the file may leave an entry no
 //! record points to; it is never used for another server, and forgetting the connection removes it.
 //!
+//! A password is kept for SFTP and FTPS connections only. A plain FTP connection has none: its password would cross the
+//! network in the clear, so it is never read from or written to the keychain (a store gives none, and refuses to keep one).
+//!
 //! The calls block, and may wait for the user to unlock the keychain: they are made from the app's own threads, never
 //! from an async task. A keychain error can hold the secret itself (a password that is not UTF-8) or text of the
 //! platform, so none is ever formatted or logged: it is turned into a [`KeychainError`] at once.
@@ -14,12 +17,13 @@
 use std::fmt;
 
 use pairpane_core::archive::Password;
-use pairpane_core::model::{SavedSite, server_binding};
+use pairpane_core::model::{RemoteProtocol, SavedSite, server_binding};
 
 use crate::saved_check::valid_site_id;
 
 /// The service the passwords are kept under: the name of the app, the same as the key of this device (`pairpane_link`).
-/// The account is `sftp-password-<id>-<binding>` (the id of the connection and [`server_binding`] of its server).
+/// The account is `sftp-password-<id>-<binding>` (`ftps-password-` for FTPS), the id of the connection and [`server_binding`]
+/// of its server.
 pub const KEYCHAIN_SERVICE: &str = "com.mspiechowicz.pairpane";
 
 /// Why the keychain could not be used. Nothing of the platform's own error is kept.
@@ -67,23 +71,38 @@ pub trait PasswordStore: Send + Sync {
     fn delete(&self, site: &SavedSite) -> Result<(), KeychainError>;
 }
 
-/// The name of the keychain entry of a connection: its id and the binding of the server it leads to now (see
-/// [`server_binding`]), so that the password saved for one server is not found for a record that leads to another.
-pub(crate) fn account(site: &SavedSite) -> String {
-    format!("sftp-password-{}-{}", site.id, server_binding(site))
+/// The name of the keychain entry of a connection: the protocol, its id and the binding of the server it leads to now (see
+/// [`server_binding`]), so that the password saved for one server is not found for a record that leads to another. `None`
+/// for plain FTP, which has no entry.
+pub(crate) fn account(site: &SavedSite) -> Option<String> {
+    let kind = match site.protocol {
+        RemoteProtocol::Sftp => "sftp",
+        RemoteProtocol::Ftps => "ftps",
+        RemoteProtocol::Ftp => return None,
+    };
+
+    Some(format!("{kind}-password-{}-{}", site.id, server_binding(site)))
 }
 
-/// The system's keychain, under [`KEYCHAIN_SERVICE`] and the account `sftp-password-<id>-<binding>`.
+/// The system's keychain, under [`KEYCHAIN_SERVICE`] and the account `sftp-password-<id>-<binding>` (`ftps-password-...` for
+/// FTPS); plain FTP has no account and the keychain is not asked.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KeychainPasswords;
 
 impl KeychainPasswords {
-    fn entry(site: &SavedSite) -> Result<keyring::Entry, KeychainError> {
+    /// The entry of the connection, or `None` for one that has none (plain FTP).
+    fn entry(site: &SavedSite) -> Result<Option<keyring::Entry>, KeychainError> {
+        let Some(account) = account(site) else {
+            return Ok(None);
+        };
+
         if !valid_site_id(&site.id) {
             return Err(KeychainError::Failed);
         }
 
-        keyring::Entry::new(KEYCHAIN_SERVICE, &account(site)).map_err(mapped)
+        keyring::Entry::new(KEYCHAIN_SERVICE, &account)
+            .map(Some)
+            .map_err(mapped)
     }
 }
 
@@ -93,7 +112,11 @@ impl PasswordStore for KeychainPasswords {
     }
 
     fn get(&self, site: &SavedSite) -> Result<Option<Password>, KeychainError> {
-        match Self::entry(site)?.get_password() {
+        let Some(entry) = Self::entry(site)? else {
+            return Ok(None);
+        };
+
+        match entry.get_password() {
             Ok(text) => Ok(Some(Password::new(text))),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(mapped(error)),
@@ -101,11 +124,19 @@ impl PasswordStore for KeychainPasswords {
     }
 
     fn set(&self, site: &SavedSite, password: &Password) -> Result<(), KeychainError> {
-        Self::entry(site)?.set_password(password.as_str()).map_err(mapped)
+        let Some(entry) = Self::entry(site)? else {
+            return Err(KeychainError::Failed);
+        };
+
+        entry.set_password(password.as_str()).map_err(mapped)
     }
 
     fn delete(&self, site: &SavedSite) -> Result<(), KeychainError> {
-        match Self::entry(site)?.delete_credential() {
+        let Some(entry) = Self::entry(site)? else {
+            return Ok(());
+        };
+
+        match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(mapped(error)),
         }
@@ -188,19 +219,19 @@ mod memory {
             self.state().mode = mode;
         }
 
-        /// The password kept for the connection at that server, as text; not a call.
+        /// The password kept for the connection at that server, as text; not a call. None for plain FTP.
         pub fn stored(&self, site: &SavedSite) -> Option<String> {
             self.state()
                 .passwords
-                .get(&account(site))
+                .get(&account(site)?)
                 .map(|password| password.as_str().to_owned())
         }
 
-        /// Keeps a password as if it had been saved earlier; not a call.
+        /// Keeps a password as if it had been saved earlier; not a call. Nothing is kept for plain FTP.
         pub fn seed(&self, site: &SavedSite, text: &str) {
-            self.state()
-                .passwords
-                .insert(account(site), Password::new(text.to_owned()));
+            if let Some(account) = account(site) {
+                self.state().passwords.insert(account, Password::new(text.to_owned()));
+            }
         }
 
         /// What was called so far, in order: `"get"`, `"set"` and `"delete"` (`available` is not written down).
@@ -232,17 +263,35 @@ mod memory {
         }
 
         fn get(&self, site: &SavedSite) -> Result<Option<Password>, KeychainError> {
-            Ok(self.call("get")?.passwords.get(&account(site)).cloned())
+            let Some(account) = account(site) else {
+                self.state().calls.push("get");
+
+                return Ok(None);
+            };
+
+            Ok(self.call("get")?.passwords.get(&account).cloned())
         }
 
         fn set(&self, site: &SavedSite, password: &Password) -> Result<(), KeychainError> {
-            self.call("set")?.passwords.insert(account(site), password.clone());
+            let Some(account) = account(site) else {
+                self.state().calls.push("set");
+
+                return Err(KeychainError::Failed);
+            };
+
+            self.call("set")?.passwords.insert(account, password.clone());
 
             Ok(())
         }
 
         fn delete(&self, site: &SavedSite) -> Result<(), KeychainError> {
-            self.call("delete")?.passwords.remove(&account(site));
+            let Some(account) = account(site) else {
+                self.state().calls.push("delete");
+
+                return Ok(());
+            };
+
+            self.call("delete")?.passwords.remove(&account);
 
             Ok(())
         }

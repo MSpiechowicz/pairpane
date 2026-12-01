@@ -100,7 +100,7 @@ impl Saved {
 
             let read = Cell::new(Read::Not);
             let outcome = if answer.is_none() && start.has_password {
-                pool.connect_saved(&target, || parts.read(&start, &read), prompt)
+                pool.connect_saved(&target, None, || parts.read(&start, &read), prompt)
             } else {
                 pool.connect(&target, answer, prompt)
             }

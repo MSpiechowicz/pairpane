@@ -114,7 +114,7 @@ impl Pool {
         shared.check_up()?;
 
         if target.protocol != RemoteProtocol::Sftp {
-            return ftp::connect(shared, target, secret);
+            return ftp::connect(shared, target, secret, None);
         }
 
         let plan = plan(&shared.config, target)?;
@@ -148,6 +148,11 @@ impl Pool {
         shared.remember(key, outcome.as_ref().ok());
 
         outcome
+    }
+
+    /// The pool's shared state, for the parts of this crate that connect in their own way.
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
     }
 
     /// Whether a site for `target` (the same user, host and port) is connected: [`Pool::connect`] would return it as it is,

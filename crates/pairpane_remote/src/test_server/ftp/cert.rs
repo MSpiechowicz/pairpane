@@ -26,6 +26,8 @@ pub struct Certs {
     pub ca_der: Vec<u8>,
     /// The server's certificate (PEM).
     pub cert_pem: String,
+    /// The server's certificate (DER), which a pin is made of.
+    pub cert_der: Vec<u8>,
     /// The server's private key (PEM, PKCS#8).
     pub key_pem: String,
 }
@@ -71,6 +73,7 @@ impl Certs {
         Self {
             ca_der: ca.der().to_vec(),
             cert_pem: cert.pem(),
+            cert_der: cert.der().to_vec(),
             key_pem: key.serialize_pem(),
         }
     }
@@ -93,6 +96,7 @@ mod tests {
             assert!(certs.cert_pem.contains("BEGIN CERTIFICATE"), "{kind:?}");
             assert!(certs.key_pem.contains("PRIVATE KEY"), "{kind:?}");
             assert!(!certs.ca_der.is_empty(), "{kind:?}");
+            assert!(!certs.cert_der.is_empty(), "{kind:?}");
         }
     }
 }
