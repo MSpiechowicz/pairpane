@@ -44,6 +44,22 @@ pub(super) struct Writes {
     sequences: HashMap<String, Vec<String>>,
     /// The replies to a verb once a `STOR` has been received whole.
     after_store: HashMap<String, String>,
+    /// The only names (last parts of a path) that exist: a look at any other is answered `550`.
+    only_names: Option<Vec<String>>,
+}
+
+impl Writes {
+    /// Whether `verb` with `argument` asks about a name that the script says is not there.
+    pub(super) fn is_missing(&self, verb: &str, argument: &str) -> bool {
+        let name = argument.rsplit('/').next().unwrap_or_default();
+
+        matches!(verb, "SIZE" | "MDTM" | "MLST" | "CWD")
+            && !name.is_empty()
+            && self
+                .only_names
+                .as_ref()
+                .is_some_and(|names| !names.iter().any(|known| known == name))
+    }
 }
 
 /// What the server saw of writes.
@@ -147,6 +163,15 @@ impl Script {
         self.writes
             .after_store
             .insert(verb.to_ascii_uppercase(), text.to_owned());
+
+        self
+    }
+
+    /// Says that the names below are the only ones that exist: `SIZE`, `MDTM`, `MLST` and `CWD` of any other name (the last part
+    /// of a path; the root has none) are answered `550`, whatever the script says of them. For a server whose answers
+    /// are the same for every name, in a test whose client makes up names (the probe of a job).
+    pub fn only_names(mut self, names: &[&str]) -> Self {
+        self.writes.only_names = Some(names.iter().map(|name| (*name).to_owned()).collect());
 
         self
     }

@@ -103,18 +103,33 @@ pub(super) fn set_mode(file: &Path, mode: u32) {
     let _ = (file, mode);
 }
 
+/// An upload of `names` of the folder `from` of this computer into the server folder `to` of `fs`.
+pub(super) fn upload_of(kind: OpKind, from: &Path, fs: &Arc<dyn RemoteFs>, to: &str, names: &[&str]) -> Request {
+    Request::upload(
+        kind,
+        from.to_owned(),
+        names.iter().map(|name| (*name).to_owned()).collect(),
+        Arc::clone(fs),
+        path(to),
+        false,
+    )
+}
+
+/// Makes `name` (below `base`) with `content`, and the folders above it.
+pub(super) fn put_below(base: &Path, name: &str, content: &[u8]) -> PathBuf {
+    let file = base.join(name);
+
+    fs::create_dir_all(file.parent().expect("a parent")).expect("folders");
+    fs::write(&file, content).expect("file");
+
+    file
+}
+
 /// The rig for an upload: its local folder is what is uploaded from.
 impl Rig {
     /// An upload of `names` of the rig's local folder into the server folder `to`.
     pub(super) fn upload_request(&self, kind: OpKind, to: &str, names: &[&str]) -> Request {
-        Request::upload(
-            kind,
-            self.local.path().to_owned(),
-            names.iter().map(|name| (*name).to_owned()).collect(),
-            Arc::clone(&self.fs),
-            path(to),
-            false,
-        )
+        upload_of(kind, self.local.path(), &self.fs, to, names)
     }
 
     /// Runs the upload to its end.
@@ -126,12 +141,7 @@ impl Rig {
 
     /// Makes `name` (below the rig's local folder) with `content`, and the folders above it.
     pub(super) fn put_local(&self, name: &str, content: &[u8]) -> PathBuf {
-        let file = self.local.path().join(name);
-
-        fs::create_dir_all(file.parent().expect("a parent")).expect("folders");
-        fs::write(&file, content).expect("file");
-
-        file
+        put_below(self.local.path(), name, content)
     }
 
     /// Waits until the server has received `count` WRITE requests (all connections).

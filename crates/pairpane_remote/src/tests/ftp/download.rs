@@ -1,5 +1,5 @@
 //! Downloads from an FTP server through the real engine (`pairpane_core::ops::Engine`) into a temporary folder, a file read
-//! whole for a viewer, and what an FTP server is not asked to do in this version.
+//! whole for a viewer, and the move that a server without `MLST` refuses.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -7,28 +7,17 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use pairpane_core::model::{Answer, OpKind, Outcome, RemoteProtocol};
-use pairpane_core::ops::{Fetched, Request, fetch_server_file};
+use pairpane_core::ops::{Fetched, MOVE_NEEDS_EXACT, fetch_server_file};
 use pairpane_core::vfs::RemoteKind;
 use pretty_assertions::assert_eq;
 
-use super::jobs::{Jobs, stalling_server, wait_in_the_file};
+use super::jobs::{Jobs, binary, stalling_server, wait_in_the_file};
 use super::{Client, Ftp, assert_clean};
 use crate::Timeouts;
 use crate::test_server::ftp::Script;
 use crate::tests::down_rig::{long_ago, modified, set_times, tree};
 use crate::tests::path;
 use crate::tests::transfer_fs::pattern;
-
-/// A file with every byte value, and the ones a text transfer would change: CR LF pairs, lone CRs and LFs, NULs.
-fn binary() -> Vec<u8> {
-    let mut bytes = b"one\r\ntwo\nthree\rfour\0\0\r\r\n\n".repeat(50);
-
-    bytes.extend((0..=255).collect::<Vec<u8>>());
-    bytes.extend(pattern(40_000));
-    bytes.extend(b"\r\n");
-
-    bytes
-}
 
 const TREE: [&str; 7] = [
     "big.bin",
@@ -175,63 +164,39 @@ fn a_cancel_in_the_middle_of_a_file_ends_the_job_and_leaves_nothing() {
     assert_eq!(server.connections(), 2);
 }
 
-/// What a request that would change the server (or take from it) is refused with: the words of a server that cannot say where
-/// a folder is, as the whole job's failure; nothing changes, anywhere.
-fn assert_refused(ftp: &Ftp, jobs: &Jobs, request: Request, words: &str) {
-    let before = tree(ftp.server.root());
-    let ended = jobs.run(request);
-
-    match &ended.outcome {
-        Outcome::Failed { error } => {
-            assert_eq!(error.message, words);
-            assert_clean(&std::io::Error::other(error.message.clone()), ftp.server.port(), &[]);
-        }
-        other => panic!("the job was not refused: {other:?}"),
-    }
-
-    assert_eq!(tree(ftp.server.root()), before, "the server was changed");
-    assert_eq!(jobs.local_tree(), Vec::<String>::new(), "something was put here");
-}
-
+/// A server with no `MLST` tells no exact size or time of a file: a move from it is refused before anything is written or
+/// removed, anywhere, with the fixed words that tell the user that a copy is possible.
 #[test]
-fn moving_from_the_server_uploading_and_deleting_are_refused_before_anything_changes() {
+fn a_move_from_a_server_without_mlst_is_refused_before_anything_changes() {
     let ftp = Ftp::offered();
     let jobs = Jobs::new();
 
+    ftp.pool.hide_ftp_features(&["MLST"]);
     ftp.server.put("data/a.txt", b"alpha");
     ftp.server.put("data/dir/b.txt", b"b");
 
     let fs = ftp.fs(RemoteProtocol::Ftps);
-    let source = tempfile::tempdir().expect("temp dir");
+    let before = tree(ftp.server.root());
 
-    fs::write(source.path().join("up.txt"), b"going up").expect("file");
+    assert!(!fs.can_move());
 
-    assert_refused(
-        &ftp,
-        &jobs,
-        jobs.download(OpKind::Move, &fs, "/data", &["a.txt", "dir"]),
-        "this server cannot tell where a folder is, so its items cannot be moved",
+    let ended = jobs.run(jobs.download(OpKind::Move, &fs, "/data", &["a.txt", "dir"]));
+
+    assert_eq!(ended.failure(), MOVE_NEEDS_EXACT);
+    assert_clean(
+        &std::io::Error::other(ended.failure().to_owned()),
+        ftp.server.port(),
+        &[],
     );
-    assert_refused(
-        &ftp,
-        &jobs,
-        Request::upload(
-            OpKind::Copy,
-            source.path().to_owned(),
-            vec!["up.txt".to_owned()],
-            fs.clone(),
-            path("/data"),
-            false,
-        ),
-        "this server cannot tell where a folder is, so files cannot be copied to it",
-    );
-    assert_refused(
-        &ftp,
-        &jobs,
-        Request::remote_delete(fs.clone(), path("/data"), vec!["a.txt".to_owned(), "dir".to_owned()]),
-        "this server cannot tell where a folder is, so its items cannot be deleted",
-    );
-    assert_eq!(fs::read(source.path().join("up.txt")).expect("file"), b"going up");
+    assert_eq!(tree(ftp.server.root()), before, "the server was changed");
+    assert_eq!(jobs.local_tree(), Vec::<String>::new(), "something was put here");
+
+    // A copy of the same items is not refused.
+    let copied = jobs.run(jobs.download(OpKind::Copy, &fs, "/data", &["a.txt", "dir"]));
+
+    assert_eq!((copied.outcome, copied.errors.len()), (Outcome::Done, 0));
+    assert_eq!(jobs.local_tree(), ["a.txt", "dir/", "dir/b.txt"]);
+    assert_eq!(tree(ftp.server.root()), before, "a copy leaves the server as it was");
 }
 
 #[test]

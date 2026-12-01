@@ -6,16 +6,24 @@
 //! server keeps its files.
 
 mod browse;
+mod change;
+mod change_script;
 mod connect;
 mod download;
 mod ending;
 mod hostile;
 mod jobs;
 mod lost;
+mod moves;
 mod plain;
+mod realpath;
 mod room;
+mod save;
 mod tls;
 mod trickle;
+mod upload;
+mod upload_hostile;
+mod writer;
 
 use std::io;
 use std::ops::Deref;

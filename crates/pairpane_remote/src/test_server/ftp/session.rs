@@ -213,6 +213,12 @@ impl Session<'_> {
 
     /// Answers one command; whether the connection goes on.
     fn command(&mut self, verb: &str, argument: &str) -> bool {
+        if self.script.writes.is_missing(verb, argument) {
+            self.say("550 No such file or folder");
+
+            return true;
+        }
+
         match verb {
             "QUIT" => {
                 self.reply(verb, "221 Goodbye");

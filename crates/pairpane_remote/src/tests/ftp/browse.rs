@@ -256,23 +256,3 @@ fn a_listing_that_is_cancelled_stops_with_interrupted() {
     assert_eq!(error.kind(), ErrorKind::Interrupted);
     assert_eq!(names(&*fs, "/"), ["a.txt"], "the site is still usable");
 }
-
-#[test]
-fn the_nothing_that_changes_the_server_is_done_in_this_version() {
-    let (ftp, fs) = session(&[]);
-
-    ftp.server.put("a.txt", b"x");
-
-    let unsupported = |result: std::io::Result<()>| {
-        assert_eq!(result.expect_err("refused").kind(), ErrorKind::Unsupported);
-    };
-
-    unsupported(fs.remove_file(&path("/a.txt")));
-    unsupported(fs.remove_dir(&path("/")));
-    unsupported(fs.make_dir(&path("/new"), 0o755));
-    unsupported(fs.rename(&path("/a.txt"), &path("/b.txt")));
-    unsupported(fs.create_new(&path("/new.txt"), 0o600).map(|_| ()));
-    unsupported(fs.realpath(&path("/")).map(|_| ()));
-    assert_eq!(names(&*fs, "/"), ["a.txt"]);
-    assert_eq!(std::fs::read(ftp.server.root().join("a.txt")).expect("file"), b"x");
-}
