@@ -3,14 +3,18 @@
 //! connect), a certificate that the record could not keep signs in the password typed after it, once, and a connect that
 //! began before the record changed does not keep a password or give a certificate back for the record as it became.
 
-use pairpane_core::model::{ConnectOutcome, IpcErrorCode, SavedSite, SavedSiteInput};
+#[cfg(unix)]
+use pairpane_core::model::SavedSiteInput;
+use pairpane_core::model::{ConnectOutcome, IpcErrorCode, SavedSite};
 use pairpane_remote::test_server::ftp::CertKind;
 use pairpane_remote::{CertPin, MemoryMode};
 use tauri::async_runtime::block_on;
 
 use super::fixtures::Kept;
 use super::ftp_tests::{FtpFixture, PASSWORD};
-use super::saved_ftp_pin_tests::{NOT_KEPT, TRUSTED, certificate_of, ftps, pin_of, yes_first};
+#[cfg(unix)]
+use super::saved_ftp_pin_tests::{NOT_KEPT, TRUSTED};
+use super::saved_ftp_pin_tests::{certificate_of, ftps, pin_of, yes_first};
 use super::saved_ftp_tests::{CertAnswers, assert_asks, assert_connected, connect, fixed};
 
 const SAVED: &str = "The password was saved in the system keychain.";
@@ -147,6 +151,7 @@ fn a_stale_keychain_entry_of_a_record_without_a_password_is_removed_when_trusted
 }
 
 /// A connect with the password typed is refused for the certificate, and nobody is asked about it again (one question so far).
+#[cfg(unix)]
 fn assert_refused_with_no_question(
     ftp: &FtpFixture,
     kept: &Kept,
@@ -163,8 +168,10 @@ fn assert_refused_with_no_question(
 }
 
 /// What the page does to the record after a certificate could not be kept.
+#[cfg(unix)]
 type Meanwhile = fn(&Kept, &SavedSite, &FtpFixture);
 
+#[cfg(unix)]
 fn edit(kept: &Kept, site: &SavedSite, ftp: &FtpFixture, change: impl FnOnce(&mut SavedSiteInput)) {
     let mut edited = super::saved_ftp_tests::input(ftp, &site.name, site.protocol, false);
 

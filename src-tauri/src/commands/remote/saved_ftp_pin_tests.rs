@@ -24,6 +24,7 @@ const WRONG_NAME: &str = "the server's certificate is for another name";
 const EXPIRED: &str = "the server's certificate has expired or is not valid yet";
 const CHANGED: &str = "the server's certificate is not the one trusted for this connection; the connection was refused";
 pub(super) const TRUSTED: &str = "The server's certificate is trusted for this connection from now on.";
+#[cfg(unix)]
 pub(super) const NOT_KEPT: &str = "The certificate could not be kept with the connection; you will be asked again.";
 
 /// What the page does to the record while the user is asked: the book, the id and a certificate it may give.
