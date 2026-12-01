@@ -97,8 +97,7 @@ pub struct UntrustedCertificate {
     pub problem: CertProblem,
     /// The SHA-256 of the certificate, as [`CertPin::fingerprint`] writes it.
     pub fingerprint: String,
-    /// Whether the connection has a saved password: it worked before without a certificate trusted by hand, and the
-    /// password is not sent when the user trusts this one.
+    /// Whether the connection has a saved password: when the user trusts this certificate it is forgotten and not sent.
     pub has_password: bool,
 }
 

@@ -20,6 +20,7 @@ use pairpane_core::model::{IpcErrorCode, RemoteProtocol, SavedSite, SavedSiteInp
 use pairpane_remote::{PasswordStore, SiteBook, new_site_id, same_server, site_from, valid_site_id};
 use tauri::State;
 
+use super::saved_connect::trust::Accepted;
 use crate::commands::items::blocking;
 use crate::commands::limit::{Permit, ThreadCap};
 use crate::error::{CommandError, CommandResult};
@@ -51,6 +52,8 @@ pub struct Saved {
     pub(super) passwords: Arc<dyn PasswordStore>,
     /// Held around every read-modify-write of the file, on blocking threads only.
     pub(super) lock: Arc<Mutex<()>>,
+    /// Certificates trusted by hand that no record could keep (see `saved_connect/trust.rs`).
+    pub(super) accepted: Arc<Accepted>,
     threads: ThreadCap,
 }
 
@@ -61,6 +64,7 @@ impl Saved {
             book: file.map(|file| Arc::new(SiteBook::new(file))),
             passwords,
             lock: Arc::default(),
+            accepted: Arc::default(),
             threads: ThreadCap::default(),
         }
     }
@@ -111,10 +115,17 @@ impl Saved {
             return Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_KNOWN));
         }
 
+        let accepted = Arc::clone(&self.accepted);
+
         self.work()?
             .run(move |book, passwords| match input.id.clone() {
                 None => add(book, input),
-                Some(id) => edit(book, passwords, id, input),
+                Some(id) => {
+                    // What was trusted for the record, and not kept, is not for what it is changed to.
+                    accepted.clear(&id);
+
+                    edit(book, passwords, id, input)
+                }
             })
             .await
     }
@@ -123,8 +134,12 @@ impl Saved {
     pub(super) async fn forget(&self, id: String) -> CommandResult<()> {
         check_id(&id)?;
 
+        let accepted = Arc::clone(&self.accepted);
+
         self.work()?
             .run(move |book, passwords| {
+                accepted.clear(&id);
+
                 let site = book.get(&id).map_err(|error| failed(&error))?;
 
                 // One that was kept without its record (a crash between the two) is removed with it; only a record that says

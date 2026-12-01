@@ -39,6 +39,8 @@ mod saved_connect_tests;
 #[cfg(test)]
 mod saved_file_tests;
 #[cfg(test)]
+mod saved_ftp_forget_tests;
+#[cfg(test)]
 mod saved_ftp_pin_tests;
 #[cfg(test)]
 mod saved_ftp_tests;

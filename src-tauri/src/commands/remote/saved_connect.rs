@@ -37,6 +37,8 @@ use crate::error::{CommandError, CommandResult};
 
 pub(super) mod trust;
 
+use trust::{Accepted, Trusting};
+
 /// The longest password kept in the keychain, in bytes.
 const MAX_KEPT_BYTES: usize = 1024;
 
@@ -69,6 +71,7 @@ struct Parts {
     book: Arc<SiteBook>,
     passwords: Arc<dyn PasswordStore>,
     lock: Arc<Mutex<()>>,
+    accepted: Arc<Accepted>,
 }
 
 impl Saved {
@@ -93,6 +96,7 @@ impl Saved {
             book,
             passwords: Arc::clone(&self.passwords),
             lock: Arc::clone(&self.lock),
+            accepted: Arc::clone(&self.accepted),
         };
 
         blocking(permit, move || {
@@ -105,7 +109,15 @@ impl Saved {
 
             let target = start.target();
             let pin = start.certificate.as_deref().and_then(CertPin::parse);
-            let may_ask = start.protocol == RemoteProtocol::Ftps && pin.is_none() && answer.is_none();
+            let unpinned = start.protocol == RemoteProtocol::Ftps && pin.is_none();
+            let may_ask = unpinned && answer.is_none();
+            // A certificate the user trusted that the record could not keep: the answer to the question that followed signs
+            // in under it (once, see `trust.rs`).
+            let accepted = if unpinned && answer.is_some() {
+                parts.accepted.take(&start)
+            } else {
+                None
+            };
             let typed = answer
                 .as_ref()
                 .filter(|answer| answer.kind == SecretKind::Password)
@@ -124,19 +136,27 @@ impl Saved {
                 }
             };
             let mut trusted = None;
-            let outcome = match attempt(pin.as_ref(), answer) {
+            let first = attempt(pin.as_ref().or(accepted.as_ref()), answer);
+
+            // Asked for the password again (it was wrong): the answer after it is still under the certificate.
+            if let (Some(kept), Ok(ConnectOutcome::SecretNeeded { .. })) = (&accepted, &first) {
+                parts.give_back(&start, kept.clone());
+            }
+
+            let outcome = match first {
                 // The certificate is not one the system trusts: a saved connection may be told to trust it (once, and
                 // only when no answer was typed, so that no question comes after a password was). The connect after Yes
                 // has no saved password (see `trust.rs`): the server that asks for one gets the question for it.
                 Err(error) if may_ask => match parts.trust(&start, &error, prompt.as_ref()) {
-                    Some((pin, note)) => {
+                    Trusting::Yes(pin, note) => {
                         trusted = Some(note);
 
                         // Whatever it comes to, the user is told that the certificate is kept, also when it is an error.
                         pool.connect_pinned(&target, None, Some(&pin), Arc::clone(&prompt))
                             .map_err(|error| connect_error(&noted(&error, note)))?
                     }
-                    None => return Err(connect_error(&error)),
+                    Trusting::Refused(note) => return Err(connect_error(&noted(&error, note))),
+                    Trusting::No => return Err(connect_error(&error)),
                 },
                 result => result.map_err(|error| connect_error(&error))?,
             };

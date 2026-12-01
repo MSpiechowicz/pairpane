@@ -124,15 +124,24 @@ user stay the same; change one of them and tick it again. A plain FTP connection
 
 A saved FTPS connection can keep a certificate you decide to trust. When the server's certificate is refused because it is
 not trusted, is for another name or has expired, and the connection has no certificate kept yet, Pairpane asks you in a
-dialog showing the server, the connection's name, the reason and the certificate's SHA-256 fingerprint. If you answer
-yes, the fingerprint is written to `sites.json` (as `certificate`) and the connection is tried again once with it; if you
-answer no, nothing is written and the connection is refused. The question comes before any password is sent, so it is
-asked on a connection that has no password typed yet, never after one. That first connection after you trust a certificate
-does not send the saved password (the connection worked before without a certificate trusted by hand, and the question
-says so): if the server asks for a password, you type it once, and the connections after it use the saved password as
-before. A certificate that the system reports as revoked is never offered and cannot be kept (how a revocation is
-reported depends on the platform). If the file cannot be written, the certificate is trusted for that connection only and
-you are asked again at the next one. If the connection fails after you trusted the certificate, the error says that the
+dialog showing the server, the connection's name, the reason and the certificate's SHA-256 fingerprint. Which problems can
+be trusted is as the platform's verifier reports them: on some platforms a wrong certificate use or an unknown revocation
+status is reported as not trusted and can then be trusted by hand, and a malformed certificate can be too (what you trust is
+exactly that certificate, and the server must prove in the handshake that it holds its key). If you answer yes, the
+fingerprint is written to `sites.json` (as `certificate`) and the connection is tried again once with it; if you answer no,
+nothing is written and the connection is refused. The question comes before any password is sent, so it is asked on a
+connection that has no password typed yet, never after one.
+
+**Trusting a certificate forgets the connection's saved password.** If the connection has a saved password, the question
+says so: when you answer yes, the password is removed from the system keychain (and `sites.json` stops saying it has one)
+together with writing the certificate, so that the password is never sent to a server that was trusted only at that moment,
+not then and not at a later connection. The connection asks for the password; you type it again and may tick **Remember
+password** to keep it again, and the connections after that use the certificate and the saved password together without a
+question. If the keychain cannot remove the password, the certificate is not trusted, nothing is written, and the error says
+so. A certificate that the system reports as revoked is never offered and cannot be kept (how a revocation is reported
+depends on the platform). If the file cannot be written, the certificate is trusted for that connection only: the password
+you type next signs in under it (once, and only until the connection is edited or forgotten or the app is closed), and
+after that you are asked again. If the connection fails after you trusted the certificate, the error says that the
 certificate is trusted from now on.
 
 - A kept certificate is checked like an SSH host key: the server must present exactly that end-entity certificate (its
@@ -140,7 +149,9 @@ certificate is trusted from now on.
   checked. It applies to the control and the data connections of that connection.
 - A certificate the system trusts is accepted whether or not one is kept: the kept certificate adds trust, it does not
   restrict the server to it. A different certificate that this computer does not trust either is refused without a
-  question, and no password is sent.
+  question, and no password is sent. While a connection to a server is open under a certificate you trusted by hand,
+  another connection to the same server without that certificate (or with a different one) is refused until the first is
+  disconnected.
 - To trust a different certificate, edit the connection and untick **Keep trusted certificate** (the editor shows the
   fingerprint), or change its protocol, host, port or user: the certificate is removed and you are asked again at the
   next connection. The page of the app cannot set a certificate; only the answer to the dialog does.

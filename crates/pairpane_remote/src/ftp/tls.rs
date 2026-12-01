@@ -9,15 +9,21 @@
 //! A saved connection may hold a pin ([`CertPin`]): the certificate the user chose to trust although the system does not.
 //! The system's verifier still judges first, and a certificate it accepts needs no pin (the pin adds trust and does not
 //! restrict: a certificate the system trusts passes whatever the pin is). One it refuses is accepted when its SHA-256 is
-//! the pin, but only for a problem the user may trust by hand (not trusted, another name, dates): never a revoked one, nor
-//! one whose check failed or could not be made (the revocation status is unknown, the certificate is not for this use, an
-//! error that is not about the certificate). The name, the dates and the chain are not looked at then (that is what the pin
-//! is for), but the signature of the handshake is checked against the certificate's key, as for any other, so the server
-//! must hold the key. A certificate that is not the pinned one is refused as changed. Without a pin, the refusal carries the
+//! the pin, but only for a problem that the user may trust by hand, which is as the platform's verifier reports it: never a
+//! revoked one, nor one whose check could not be made (the revocation status is unknown or out of date, the status given
+//! with it is not valid, the certificate is not for this use), nor an error that is not about the certificate. On some
+//! platforms a wrong certificate use or an unknown revocation status is reported as not trusted, and can then be trusted
+//! by hand; `Other` (how macOS reports a self-signed certificate) is not refused. A malformed certificate (a bad encoding
+//! or signature, an unsupported algorithm) is trustable by hand in the same way: the user's decision is about exactly that
+//! certificate (its pin) and the server must prove it holds its key. The name, the dates and the chain are not looked at
+//! then (that is what the pin is for), but the signature of the handshake is checked against the certificate's key, as for
+//! any other. A certificate that is not the pinned one is refused as changed. Without a pin, the refusal carries the
 //! certificate's pin, so that the app may ask the user about it.
 //!
 //! One [`Tls`] belongs to a site. Its connections share a session store: a server that requires the data connection to
-//! resume the session of the control connection (vsftpd's `require_ssl_reuse`) finds it there.
+//! resume the session of the control connection (vsftpd's `require_ssl_reuse`) finds it there. A site that is open under a
+//! certificate trusted by hand is held by its pin (`Tls::pin`): while it is open, another connect to the same server
+//! without that pin, or with another, is refused until it is disconnected.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +61,8 @@ pub(super) enum Refused {
 }
 
 impl Refused {
+    // The deprecated cause is still one that a verifier may report.
+    #[allow(deprecated)]
     pub(super) fn of(error: &TlsError) -> Self {
         match error {
             TlsError::InvalidCertificate(cause) => match cause {
@@ -65,12 +73,26 @@ impl Refused {
                 | CertificateError::NotValidYetContext { .. } => Self::Expired,
                 CertificateError::Revoked => Self::Revoked,
                 // The check could not be made (the revocation status is unknown or out of date, the certificate is not for
-                // this use): nothing the user may trust by hand.
+                // this use, the status given with it is not valid): nothing the user may trust by hand.
                 CertificateError::UnknownRevocationStatus
                 | CertificateError::ExpiredRevocationList
+                | CertificateError::ExpiredRevocationListContext { .. }
+                | CertificateError::InvalidOcspResponse
                 | CertificateError::InvalidPurpose
                 | CertificateError::InvalidPurposeContext { .. } => Self::Other,
-                _ => Self::NotTrusted,
+                // Every other: as the platform's verifier reports it (a malformed certificate or a signature that does not
+                // fit, `Other` that macOS reports a self-signed certificate with). A cause that rustls adds later is not
+                // trusted by hand until it is listed here.
+                CertificateError::UnknownIssuer
+                | CertificateError::BadEncoding
+                | CertificateError::BadSignature
+                | CertificateError::UnhandledCriticalExtension
+                | CertificateError::UnsupportedSignatureAlgorithm
+                | CertificateError::UnsupportedSignatureAlgorithmContext { .. }
+                | CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext { .. }
+                | CertificateError::ApplicationVerificationFailure
+                | CertificateError::Other(_) => Self::NotTrusted,
+                _ => Self::Other,
             },
             _ => Self::Other,
         }
@@ -189,7 +211,7 @@ impl ServerCertVerifier for CheckedVerifier {
         let seen = CertPin::of_der(end_entity);
 
         // Only a certificate that the user may trust by hand is accepted for its pin: not a revoked one, and not one whose
-        // check failed or could not be made.
+        // check failed or could not be made (a malformed one is, see the module docs).
         if reason.problem().is_none() {
             self.slot.set(reason, seen);
 
@@ -297,6 +319,9 @@ impl Tls {
         Ok((RustlsConnector::from(Arc::new(config)), slot))
     }
 }
+
+#[cfg(test)]
+mod refused_tests;
 
 #[cfg(test)]
 mod tests {

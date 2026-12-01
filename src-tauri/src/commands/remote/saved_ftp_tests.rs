@@ -438,17 +438,21 @@ fn the_question_about_a_certificate_has_its_four_values_and_the_fingerprint_in_u
     assert!(!text.contains(&pin.to_hex()));
     assert_eq!(pin.fingerprint(), pin.fingerprint().to_uppercase());
 
-    // A connection with a saved password is told that the password is not sent, and one without is not.
+    // A connection with a saved password is told that the password is forgotten and not sent, and one without is not.
     let with_password = question_text(&UntrustedCertificate {
         has_password: true,
         ..question("Work")
     });
 
     assert!(
-        with_password.contains("worked before without a certificate trusted by hand"),
+        with_password.contains("This connection has a saved password."),
         "{with_password}"
     );
-    assert!(with_password.contains("saved password is not sent"), "{with_password}");
+    assert!(
+        with_password.contains("the saved password is forgotten and not sent"),
+        "{with_password}"
+    );
+    assert!(with_password.contains("tick Remember password"), "{with_password}");
     assert!(!text.contains("saved password"), "{text}");
 
     // A name with a line break cannot make a line of the question.

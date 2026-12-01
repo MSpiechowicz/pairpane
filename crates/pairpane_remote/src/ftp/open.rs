@@ -10,7 +10,9 @@
 //! A pin ([`CertPin`]) is the certificate the user trusts for an FTPS site although the system does not. A site that holds
 //! its certificate by a pin is only handed to a connect that has the same pin (see [`trusts`]): one with another pin is
 //! refused as a certificate that changed, and one with none as a certificate that is not trusted, with no question, so
-//! that a connect that does not know the pin does not use a connection that depends on it.
+//! that a connect that does not know the pin does not use a connection that depends on it. That holds for as long as the
+//! site is open: until it is disconnected, another connect to the same server without that pin (or with another) is
+//! refused, also one made after the pin was removed from the saved connection.
 
 use std::io;
 use std::sync::Arc;

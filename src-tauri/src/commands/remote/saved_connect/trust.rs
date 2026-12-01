@@ -7,28 +7,39 @@
 //! a certificate is only kept for the connection it was asked about. One that already has this very certificate (another
 //! connect that was asked the same was answered first) goes on with it.
 //!
-//! The saved password is not sent to a certificate that was just trusted: the connect after Yes has none, so that a server
-//! that asks for a password gets the question for it, and the user types it once (a connect that has the certificate kept
-//! uses the saved password as before). A server that stands in for the real one and shows a certificate of its own learns
-//! nothing the keychain holds.
+//! The saved password is not sent to a certificate that was just trusted, and is not kept for it: Yes forgets it. Under the
+//! lock that writes the certificate the password is removed from the keychain first and the record says so with the
+//! certificate (`hasPassword` false), so that no later connect, which would have the certificate and the saved password
+//! together, can hand it to a server that was only trusted at that moment. A keychain that cannot remove it keeps the
+//! record as it is and the certificate is not trusted (the refusal says why). The connect after Yes has no password, so a
+//! server that asks for one gets the question for it, and the user types it once (and may tick Remember password: a
+//! connect that has the certificate kept uses a saved password as before).
+//!
+//! A certificate that could not be written to the record is trusted for the connect that was asked and is kept in memory
+//! for the next one that has an answer to its question (see [`Accepted`]), so that the password typed signs in under it.
 //!
 //! The fingerprint is shown in the dialog only. It is kept in the record (`certificate`, which the page can read but never
 //! write), and no error, note or log has it.
 
+use std::collections::HashMap;
 use std::io;
+use std::sync::{Mutex, PoisonError};
 
 use pairpane_core::model::SavedSite;
-use pairpane_remote::{CertPin, CertProblem, HostKeyPrompt, UntrustedCertificate, refused_certificate};
+use pairpane_remote::{CertPin, CertProblem, HostKeyPrompt, UntrustedCertificate, refused_certificate, same_server};
 
-use super::Parts;
+use super::{Parts, held};
 use crate::commands::remote::{MAX_HOST_SHOWN, shown};
 
 /// The port of an FTP server that the connection does not name.
 const FTP_PORT: u16 = 21;
 
 const TRUSTED: &str = "The server's certificate is trusted for this connection from now on.";
-const NOT_SENT: &str = "This connection worked before without a certificate trusted by hand. If you trust this one, \
-                        its saved password is not sent: type the password again to sign in.";
+const NOT_SENT: &str = "This connection has a saved password. If you trust this certificate, the saved password is \
+                        forgotten and not sent: you type the password again to sign in, and may tick Remember password \
+                        to keep it.";
+const NOT_FORGOTTEN: &str =
+    "The saved password could not be removed from the system keychain, so the certificate was not trusted.";
 const NOT_KEPT: &str = "The certificate could not be kept with the connection; you will be asked again.";
 
 /// What the user is asked about a certificate that this computer does not trust. The dialog shows it as it is; the host and
@@ -61,19 +72,57 @@ pub(in crate::commands::remote) fn question_text(question: &UntrustedCertificate
     )
 }
 
+/// The certificates that the user trusted and that could not be written to their record, by the id of the record, for the
+/// next connect that has an answer to its question in this run of the app. Each is for the server the record led to then,
+/// is used once (a connect that took it and was asked for the password again gives it back), and is dropped when the record
+/// is changed or forgotten, when it is asked about again, and when the app ends.
+#[derive(Default)]
+pub(in crate::commands::remote) struct Accepted(Mutex<HashMap<String, (SavedSite, CertPin)>>);
+
+impl Accepted {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, (SavedSite, CertPin)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps `pin` for the next answered connect of the record `site`, in place of what was kept for it.
+    pub(super) fn put(&self, site: &SavedSite, pin: CertPin) {
+        self.entries().insert(site.id.clone(), (site.clone(), pin));
+    }
+
+    /// Takes the certificate kept for `site`, when it was kept for the server `site` leads to.
+    pub(super) fn take(&self, site: &SavedSite) -> Option<CertPin> {
+        let (kept, pin) = self.entries().remove(&site.id)?;
+
+        same_server(&kept, site).then_some(pin)
+    }
+
+    /// Forgets what was kept for the record `id`.
+    pub(in crate::commands::remote) fn clear(&self, id: &str) {
+        self.entries().remove(id);
+    }
+}
+
+/// What the answer to the question about a certificate comes to.
+pub(super) enum Trusting {
+    /// Connect again with the certificate, and say `note`.
+    Yes(CertPin, &'static str),
+    /// The user said no, or the certificate is not one to ask about, or the record is not the one that was asked about: the
+    /// refusal stands.
+    No,
+    /// The certificate was not trusted for a reason that `note` says: the refusal stands with it.
+    Refused(&'static str),
+}
+
 impl Parts {
     /// Asks `prompt` whether to trust the certificate that `error` (a refused connect to `start`) says was presented, when
     /// that is one that may be asked about at all. On Yes the certificate is written to the record, when the record is still
-    /// the one that was connected to and has none; the pin to connect again with and the note that says what was kept (or
-    /// not). `None` for No, for an error that is not a certificate to ask about, and for a record that is gone, elsewhere or
-    /// already trusting another one (the same one is gone on with).
-    pub(super) fn trust(
-        &self,
-        start: &SavedSite,
-        error: &io::Error,
-        prompt: &dyn HostKeyPrompt,
-    ) -> Option<(CertPin, &'static str)> {
-        let (problem, pin) = refused_certificate(error)?;
+    /// the one that was connected to and has none (with the saved password gone, see the module docs); the pin to connect
+    /// again with and the note that says what was kept (or not). No for No, for an error that is not a certificate to ask
+    /// about, and for a record that is gone, elsewhere or already trusting another one (the same one is gone on with).
+    pub(super) fn trust(&self, start: &SavedSite, error: &io::Error, prompt: &dyn HostKeyPrompt) -> Trusting {
+        let Some((problem, pin)) = refused_certificate(error) else {
+            return Trusting::No;
+        };
         let question = UntrustedCertificate {
             host: start.host.clone(),
             port: start.port.unwrap_or(FTP_PORT),
@@ -82,30 +131,57 @@ impl Parts {
             fingerprint: pin.fingerprint(),
             has_password: start.has_password,
         };
+        let yes = prompt.trust_certificate(&question);
 
-        if !prompt.trust_certificate(&question) {
-            return None;
+        // Whatever was kept in memory for this record was for an earlier question.
+        self.accepted.clear(&start.id);
+
+        if !yes {
+            return Trusting::No;
         }
 
-        let _held = super::held(&self.lock);
-        let current = self.same_record(start)?;
+        let _held = held(&self.lock);
+        let Some(current) = self.same_record(start) else {
+            return Trusting::No;
+        };
 
         match &current.certificate {
             None => {}
             // Another connect that was asked the same was answered first: its answer is the certificate this one was just
             // told to trust, so it goes on with it. Any other certificate is not the one that was asked about.
-            Some(kept) if *kept == pin.to_hex() => return Some((pin, TRUSTED)),
-            Some(_) => return None,
+            Some(kept) if *kept == pin.to_hex() => return Trusting::Yes(pin, TRUSTED),
+            Some(_) => return Trusting::No,
+        }
+
+        // The password out of the keychain first, then the record says so with the certificate (the order of `drop_kept`).
+        if current.has_password && self.passwords.delete(&current).is_err() {
+            return Trusting::Refused(NOT_FORGOTTEN);
         }
 
         let kept = self
             .book
             .put(SavedSite {
                 certificate: Some(pin.to_hex()),
-                ..current
+                has_password: false,
+                ..current.clone()
             })
             .is_ok();
 
-        Some((pin, if kept { TRUSTED } else { NOT_KEPT }))
+        if kept {
+            return Trusting::Yes(pin, TRUSTED);
+        }
+
+        self.accepted.put(&current, pin.clone());
+
+        Trusting::Yes(pin, NOT_KEPT)
+    }
+
+    /// Gives back what [`Accepted::take`] took for `start`, when the record is still the one it was taken for.
+    pub(super) fn give_back(&self, start: &SavedSite, pin: CertPin) {
+        let _held = held(&self.lock);
+
+        if self.same_record(start).is_some() {
+            self.accepted.put(start, pin);
+        }
     }
 }
