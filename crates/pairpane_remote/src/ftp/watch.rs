@@ -47,7 +47,9 @@ impl Cut {
         let _ = self.control.shutdown(Shutdown::Both);
 
         // On Windows a read that already waits is not ended by the shutdown. The data connection does not block (see `poll`),
-        // so there is nothing pending on it to cancel.
+        // so there is nothing pending on it to cancel. The shutdown must stay before the cancel: a cancelled read may fail as
+        // `Interrupted`, which the standard library's buffered reads retry, and only a socket already shut down makes that
+        // retry end at once.
         #[cfg(windows)]
         super::win_cancel::abort_io(&self.control);
 

@@ -13,6 +13,10 @@
 //! call safe: it is owned by the cut that calls this, so its handle is open for as long as it is used (the connection's own
 //! handle may be closed and its number given to something else while a cut is still alive, and a cancel on that number would
 //! end the I/O of something that is not ours).
+//!
+//! The cancel is best effort: with a layered network provider installed (deprecated since Windows 8, now rare) the handle
+//! may not be the one the I/O was issued on, and nothing is cancelled. The read is then still ended by its own read limit,
+//! as it was before this module.
 #![allow(unsafe_code, reason = "the one call of CancelIoEx; see `abort_io`")]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
