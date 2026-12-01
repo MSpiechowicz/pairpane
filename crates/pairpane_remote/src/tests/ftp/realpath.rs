@@ -129,6 +129,21 @@ fn a_cwd_refused_with_a_code_of_its_own_is_told_by_a_look_at_the_path() {
 }
 
 #[test]
+fn a_path_inside_a_file_is_not_found_where_the_server_refuses_cwd_and_has_no_mlst() {
+    // Without MLST the look lists the parent, which is a file the server will not enter either: not there.
+    let (_client, server, fs) = site(
+        Script::new()
+            .features(&["EPSV", "SIZE", "MDTM"])
+            .reply("CWD", "501 Cannot go there")
+            .sentinel("SENTINEL-7d2a90"),
+    );
+    let error = fs.realpath(&path("/a.txt/inside")).expect_err("refused");
+
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_clean(&error, server.port(), &["inside"]);
+}
+
+#[test]
 fn a_job_that_needs_the_path_of_a_folder_is_refused_before_it_writes_anything_when_the_server_cannot_say() {
     let (_client, server, fs) = site(Script::new().reply("PWD", "257 \"relative\" nope"));
     let jobs = Jobs::new();

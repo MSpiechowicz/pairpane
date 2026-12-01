@@ -117,7 +117,9 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
 /// (a path inside a file, for such a server) says that it is not there.
 ///
 /// A refusal of a folder stays what it was: only a look that finds something that is not a folder, or nothing, changes the
-/// answer.
+/// answer. Where the look itself is refused (a server without MLST lists the parent to look, and the parent is a file the
+/// server will not enter either), the path cannot be a folder there: it is not there. Either way nothing is written on the
+/// strength of this answer: a job that needs the folder is refused.
 pub(super) fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Error) -> io::Error {
     if !(error.kind() == io::ErrorKind::NotFound || is_refusal(&error)) || lease.spoiled() {
         return error;
@@ -126,8 +128,14 @@ pub(super) fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Er
     match look::stat(lease, dir) {
         Ok(Some(meta)) if meta.kind != RemoteKind::Dir => fail(io::ErrorKind::NotADirectory, "this is not a folder"),
         Ok(None) if is_refusal(&error) => look::gone(),
+        Err(looked) if is_refusal(&error) && !lease.spoiled() && parent_is_no_folder(&looked) => look::gone(),
         _ => error,
     }
+}
+
+/// Whether the failed look `looked` says the parent could not be entered as a folder (a refusal of it, or that it is a file).
+fn parent_is_no_folder(looked: &io::Error) -> bool {
+    is_refusal(looked) || looked.kind() == io::ErrorKind::NotADirectory
 }
 
 impl RemoteFs for FtpFs {
