@@ -4,6 +4,7 @@ use pairpane_core::model::{EntryKind, PaneCapabilities, RemoteProtocol};
 use pairpane_remote::test_server::ftp::{CertKind, Tls};
 use tauri::async_runtime::block_on;
 
+use super::tests::batched;
 use super::*;
 use crate::commands::archives::fixtures::collecting;
 use crate::commands::remote::ftp_tests::FtpFixture;
@@ -41,18 +42,10 @@ fn the_home_folder_of_an_ftp_server_is_listed_into_the_pane_read_only() {
     else {
         panic!("a start comes first: {events:?}");
     };
-    let mut entries = Vec::new();
-
-    for event in &events {
-        if let ListEvent::Batch { entries: batch, .. } = event {
-            entries.extend(batch.iter().map(|entry| (entry.name.clone(), entry.kind, entry.size)));
-        }
-    }
-
     assert_eq!((path.as_str(), *total), ("/", 2));
     assert_eq!(*capabilities, PaneCapabilities::READ_ONLY);
     assert_eq!(
-        entries,
+        batched(&events, |entry| (entry.name.clone(), entry.kind, entry.size)),
         [
             ("sub".to_owned(), EntryKind::Dir, 0),
             ("notes.txt".to_owned(), EntryKind::File, 12)

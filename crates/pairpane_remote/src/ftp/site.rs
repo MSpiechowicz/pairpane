@@ -24,7 +24,7 @@ use super::error::in_step;
 use super::look::Lookups;
 use super::{Limits, MAX_CONNECTIONS};
 use crate::error::{closed, fail};
-use crate::site::{Failure, RETRY_AFTER, SiteKey};
+use crate::site::{Failed, SiteKey};
 use suppaftp::types::FtpResult;
 
 /// A connection that was put away longer ago than this is asked whether it is alive before it is used again.
@@ -71,7 +71,7 @@ pub(crate) struct FtpSite {
     /// Signalled when a connection is put away or gone, for the callers that wait for one.
     ready: Condvar,
     /// The last time opening a connection failed, and why.
-    failed: Mutex<Option<Failure>>,
+    failed: Failed,
 }
 
 impl FtpSite {
@@ -92,7 +92,7 @@ impl FtpSite {
                 closed: false,
             }),
             ready: Condvar::new(),
-            failed: Mutex::new(None),
+            failed: Failed::default(),
         }
     }
 
@@ -106,7 +106,7 @@ impl FtpSite {
 
     /// Forgets that opening a connection failed, so that the next call tries it (the user asked to connect).
     pub(crate) fn forgive(&self) {
-        *self.failed() = None;
+        self.failed.clear();
     }
 
     pub(super) fn is_closed(&self) -> bool {
@@ -120,22 +120,6 @@ impl FtpSite {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn failed(&self) -> MutexGuard<'_, Option<Failure>> {
-        self.failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// The failure of an attempt that is too recent to try again, as an error.
-    fn recent_failure(&self) -> io::Result<()> {
-        match self
-            .failed()
-            .as_ref()
-            .filter(|failure| failure.at.elapsed() < RETRY_AFTER)
-        {
-            Some(failure) => Err(failure.error()),
-            None => Ok(()),
-        }
     }
 
     /// A connection to use: one that is put away (asked whether it is alive first, when it was put away a while ago), or a
@@ -165,7 +149,7 @@ impl FtpSite {
             }
 
             if state.open < state.limit {
-                self.recent_failure()?;
+                self.failed.recent()?;
                 state.open += 1;
                 drop(state);
 
@@ -184,7 +168,7 @@ impl FtpSite {
 
                         drop(state);
                         self.ready.notify_one();
-                        *self.failed() = Some(Failure::of(&error));
+                        self.failed.set(&error);
 
                         return Err(error);
                     }
@@ -206,7 +190,7 @@ impl FtpSite {
 
     /// A connection that was opened for a caller; not given out when the site was closed meanwhile.
     fn admit(self: &Arc<Self>, conn: FtpConn) -> io::Result<Leased> {
-        *self.failed() = None;
+        self.failed.clear();
 
         if self.is_closed() {
             self.give_back(conn, true);

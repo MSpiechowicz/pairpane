@@ -74,7 +74,8 @@ fn mode_of(value: &str) -> Option<u32> {
     u32::from_str_radix(value, 8).ok().map(|mode| mode & 0o777)
 }
 
-/// The item a line describes, or `None` when the line has no facts and name to split.
+/// The item a line describes, or `None` when the line has no name to split or no `type` fact (it is not an entry a
+/// server that follows the format sends).
 pub(super) fn parse(line: &str) -> Option<Parsed> {
     let (facts, name) = line.split_once(' ')?;
 
@@ -92,13 +93,18 @@ pub(super) fn parse(line: &str) -> Option<Parsed> {
         dots: false,
     };
 
+    let mut typed = false;
+
     for fact in facts.split(';').filter(|fact| !fact.is_empty()) {
         let Some((key, value)) = fact.split_once('=') else {
             continue;
         };
 
         match key.to_ascii_lowercase().as_str() {
-            "type" => (parsed.kind, parsed.target, parsed.dots) = kind_of(value),
+            "type" => {
+                (parsed.kind, parsed.target, parsed.dots) = kind_of(value);
+                typed = true;
+            }
             "size" => parsed.size = size_of(value),
             "modify" => parsed.modified_ms = parse_modify(value),
             "unix.mode" => parsed.mode = mode_of(value),
@@ -106,5 +112,5 @@ pub(super) fn parse(line: &str) -> Option<Parsed> {
         }
     }
 
-    Some(parsed)
+    typed.then_some(parsed)
 }

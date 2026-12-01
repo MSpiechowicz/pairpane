@@ -21,7 +21,7 @@ use super::tls::Tls;
 use crate::auth::Secret;
 use crate::error::closed;
 use crate::held::Held;
-use crate::pool::{MAX_SITES, Shared, too_many};
+use crate::pool::Shared;
 use crate::runtime::call;
 use crate::site::SiteKey;
 
@@ -35,17 +35,10 @@ pub(crate) fn connect(
     let target = check(target)?;
     let key = SiteKey::ftp(&target);
 
-    if let Some(held) = shared.site_for(&key) {
-        held.forgive();
-        shared.questions().forget(&key);
+    let kind = secret.as_ref().map(|secret| secret.kind);
 
-        return Ok(held.outcome());
-    }
-
-    shared.check_answer(&key, secret.as_ref().map(|secret| secret.kind))?;
-
-    if shared.sites().len() >= MAX_SITES {
-        return Err(too_many());
+    if let Some(outcome) = shared.held_or_room(&key, kind, |_| Ok(()))? {
+        return Ok(outcome);
     }
 
     let password = secret

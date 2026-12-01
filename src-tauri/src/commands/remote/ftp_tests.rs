@@ -4,11 +4,10 @@
 
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, RemoteProtocol, SecretKind, SiteId};
 use pairpane_remote::test_server::ftp::{CertKind, FtpSettings, FtpTestServer, Tls, USER};
-use pairpane_remote::{AgentSource, Pool, PoolConfig, Timeouts};
 use tauri::async_runtime::block_on;
 use tempfile::TempDir;
 
-use super::fixtures::Answers;
+use super::fixtures::{Answers, assert_asked_twice, pool_in};
 use super::*;
 use crate::error::CommandResult;
 
@@ -27,17 +26,7 @@ impl FtpFixture {
     /// A server that speaks `tls` with a certificate of `cert`, and a client that connects as `protocol`.
     pub(in crate::commands) fn new(protocol: RemoteProtocol, tls: Tls, cert: CertKind) -> Self {
         let home = tempfile::tempdir().expect("temp home");
-        let pool = Pool::new(PoolConfig {
-            home: home.path().to_owned(),
-            system_known_hosts: None,
-            ssh_program: None,
-            search_ssh: false,
-            ssh_config_file: None,
-            agent: AgentSource::None,
-            default_user: None,
-            timeouts: Timeouts::default(),
-        })
-        .expect("a pool");
+        let pool = pool_in(home.path(), None);
         let server = FtpTestServer::start(FtpSettings {
             tls,
             password: Some(PASSWORD.to_owned()),
@@ -162,24 +151,7 @@ fn plain_ftp_asks_for_the_password_and_then_connects_under_its_own_label() {
     let wrong = fixture.connect(Some("not it")).expect("an outcome");
     let connected = fixture.connect(Some(PASSWORD)).expect("an outcome");
 
-    assert_eq!(
-        first,
-        ConnectOutcome::SecretNeeded {
-            secret: SecretKind::Password,
-            wrong: false,
-            other: None,
-            reason: None,
-        }
-    );
-    assert_eq!(
-        wrong,
-        ConnectOutcome::SecretNeeded {
-            secret: SecretKind::Password,
-            wrong: true,
-            other: None,
-            reason: None,
-        }
-    );
+    assert_asked_twice(&first, &wrong);
 
     let ConnectOutcome::Connected { label, home, .. } = connected else {
         panic!("expected a connection, got {connected:?}");

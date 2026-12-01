@@ -7,6 +7,8 @@
 //! alone.
 
 pub mod cert;
+#[cfg(test)]
+mod probe;
 mod proxy;
 mod script;
 mod session;
@@ -241,10 +243,7 @@ impl FtpTestServer {
 
     /// Makes `name` (below `/`) with `content`, and the folders above it.
     pub fn put(&self, name: &str, content: &[u8]) {
-        let path = self.root.path().join(name.trim_start_matches('/'));
-
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
-        std::fs::write(path, content).expect("file");
+        super::put_file(self.root.path(), name, content);
     }
 
     /// The authority's certificate (DER): a client's test trust root. The server's certificate is from it unless the kind
@@ -302,8 +301,8 @@ fn passive_block() -> std::ops::RangeInclusive<u16> {
 mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
-    use std::time::Duration;
 
+    use super::probe::{connect, wait_until_stopped};
     use super::*;
 
     /// The reply lines (up to and with the last) to `command`, or to nothing for the greeting.
@@ -334,14 +333,6 @@ mod tests {
                 return lines;
             }
         }
-    }
-
-    fn connect(port: u16) -> BufReader<TcpStream> {
-        let stream = TcpStream::connect((HOST, port)).expect("connected");
-
-        stream.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
-
-        BufReader::new(stream)
     }
 
     #[test]
@@ -456,11 +447,6 @@ mod tests {
         talk(&mut control, None);
         drop(server);
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-
-        while TcpStream::connect((HOST, port)).is_ok() {
-            assert!(std::time::Instant::now() < deadline, "the server still accepts");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_until_stopped(port);
     }
 }

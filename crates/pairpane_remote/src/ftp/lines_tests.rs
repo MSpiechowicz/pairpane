@@ -31,11 +31,11 @@ fn facts_are_read_in_any_case_and_a_missing_fact_stays_missing() {
         (RemoteKind::Dir, Some(0), None, None)
     );
 
-    // No facts at all: an entry of no known kind, with no size, time or mode.
-    let bare = machine(" plain");
+    // Only the type: an entry with no size, time or mode.
+    let bare = machine("type=file; plain");
 
     assert_eq!(bare.name, "plain");
-    assert_eq!(bare.kind, RemoteKind::Other);
+    assert_eq!(bare.kind, RemoteKind::File);
     assert_eq!((bare.size, bare.modified_ms, bare.mode), (None, None, None));
     assert_eq!(bare.meta().size, 0);
 }
@@ -108,6 +108,14 @@ fn a_line_without_a_name_is_not_an_entry() {
     assert_eq!(mlsx::parse("type=file;size=1;"), None);
     assert_eq!(mlsx::parse("type=file;size=1; "), None);
     assert_eq!(mlsx::parse(""), None);
+}
+
+#[test]
+fn a_line_without_a_type_fact_is_not_an_entry() {
+    assert_eq!(mlsx::parse("nothing that is a line"), None);
+    assert_eq!(mlsx::parse("size=1;modify=20240101000000; name"), None);
+    assert_eq!(mlsx::parse(" name"), None);
+    assert!(mlsx::parse("type=file; name").is_some());
 }
 
 #[test]

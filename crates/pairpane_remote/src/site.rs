@@ -80,7 +80,7 @@ pub(crate) struct Site {
     /// Held while a connection is opened again, so that callers that find it gone open it once.
     reopening: tokio::sync::Mutex<()>,
     /// The last time opening it again failed, and why.
-    failed: Mutex<Option<Failure>>,
+    failed: Failed,
     busy: AtomicUsize,
     idle_since: Mutex<Instant>,
     closed: AtomicBool,
@@ -109,7 +109,7 @@ impl Site {
             pinned: fresh.link.host_key.clone(),
             link: Mutex::new(Some(fresh.link)),
             reopening: tokio::sync::Mutex::new(()),
-            failed: Mutex::new(None),
+            failed: Failed::default(),
             busy: AtomicUsize::new(0),
             idle_since: Mutex::new(Instant::now()),
             closed: AtomicBool::new(false),
@@ -152,7 +152,7 @@ impl Site {
             return Ok(link);
         }
 
-        self.recent_failure()?;
+        self.failed.recent()?;
 
         let _turn = self.reopening.lock().await;
 
@@ -161,16 +161,16 @@ impl Site {
             return Ok(link);
         }
 
-        self.recent_failure()?;
+        self.failed.recent()?;
 
         match self.reopen().await {
             Ok(link) => {
-                *self.failed() = None;
+                self.failed.clear();
 
                 Ok(link)
             }
             Err(error) => {
-                *self.failed() = Some(Failure::of(&error));
+                self.failed.set(&error);
 
                 Err(error)
             }
@@ -179,7 +179,7 @@ impl Site {
 
     /// Forgets that opening the connection again failed, so that the next call tries it (the user asked to connect).
     pub(crate) fn forgive(&self) {
-        *self.failed() = None;
+        self.failed.clear();
     }
 
     async fn reopen(&self) -> io::Result<Arc<Link>> {
@@ -208,22 +208,6 @@ impl Site {
         }
 
         Ok(link)
-    }
-
-    /// The failure of an attempt that is too recent to try again, as an error.
-    fn recent_failure(&self) -> io::Result<()> {
-        match self
-            .failed()
-            .as_ref()
-            .filter(|failure| failure.at.elapsed() < RETRY_AFTER)
-        {
-            Some(failure) => Err(failure.error()),
-            None => Ok(()),
-        }
-    }
-
-    fn failed(&self) -> std::sync::MutexGuard<'_, Option<Failure>> {
-        self.failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn current(&self) -> io::Result<Option<Arc<Link>>> {
@@ -298,6 +282,36 @@ impl Site {
     pub(crate) async fn close(&self) {
         self.closed.store(true, Ordering::Release);
         self.take_link().close_if_any().await;
+    }
+}
+
+/// The last time opening a connection failed, and why (none when the next call may try it).
+#[derive(Default)]
+pub(crate) struct Failed(Mutex<Option<Failure>>);
+
+impl Failed {
+    pub(crate) fn set(&self, error: &io::Error) {
+        *self.slot() = Some(Failure::of(error));
+    }
+
+    pub(crate) fn clear(&self) {
+        *self.slot() = None;
+    }
+
+    /// The failure of an attempt that is too recent to try again, as an error.
+    pub(crate) fn recent(&self) -> io::Result<()> {
+        match self
+            .slot()
+            .as_ref()
+            .filter(|failure| failure.at.elapsed() < RETRY_AFTER)
+        {
+            Some(failure) => Err(failure.error()),
+            None => Ok(()),
+        }
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Failure>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 

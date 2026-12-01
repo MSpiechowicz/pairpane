@@ -9,7 +9,7 @@ use pairpane_core::model::{ConnectOutcome, ConnectTarget, IpcErrorCode, RemotePr
 use pairpane_remote::UnknownHost;
 use tauri::async_runtime::block_on;
 
-use super::fixtures::{Answers, Fixture, PASSWORD, without_pool};
+use super::fixtures::{Answers, Fixture, PASSWORD, assert_asked_twice, without_pool};
 use super::*;
 use crate::error::CommandResult;
 
@@ -141,24 +141,7 @@ fn connecting_asks_for_the_password_again_when_it_is_wrong_and_then_connects() {
     let wrong = fixture.connect(Some("not it"), &prompt).expect("an outcome");
     let connected = fixture.connect(Some(PASSWORD), &prompt).expect("an outcome");
 
-    assert_eq!(
-        first,
-        ConnectOutcome::SecretNeeded {
-            secret: SecretKind::Password,
-            wrong: false,
-            other: None,
-            reason: None,
-        }
-    );
-    assert_eq!(
-        wrong,
-        ConnectOutcome::SecretNeeded {
-            secret: SecretKind::Password,
-            wrong: true,
-            other: None,
-            reason: None,
-        }
-    );
+    assert_asked_twice(&first, &wrong);
     assert!(matches!(connected, ConnectOutcome::Connected { .. }), "{connected:?}");
     assert_eq!(
         prompt.asked.load(Ordering::Relaxed),

@@ -9,9 +9,10 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use pairpane_core::model::SiteId;
 use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath, RemoteReader};
 use suppaftp::Status;
+
+use crate::held::site_identity;
 
 use super::listing::{Format, Listing, Reading, read};
 use super::look::{self, wire};
@@ -91,13 +92,7 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
 }
 
 impl RemoteFs for FtpFs {
-    fn site(&self) -> SiteId {
-        self.site.id
-    }
-
-    fn label(&self) -> &str {
-        &self.site.label
-    }
+    site_identity!();
 
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
         self.run(|lease| list(lease, dir, cancel, false))

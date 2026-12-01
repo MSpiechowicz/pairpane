@@ -122,21 +122,14 @@ impl Pool {
         let key = SiteKey::of(&plan.target);
         let terms = Terms::of(&plan);
 
-        if let Some(held) = shared.site_for(&key) {
-            if let Held::Ssh(site) = &held {
-                site.accepts(&terms)?;
-            }
+        let kind = secret.as_ref().map(|secret| secret.kind);
+        let known = shared.held_or_room(&key, kind, |held| match held {
+            Held::Ssh(site) => site.accepts(&terms),
+            Held::Ftp(_) => Ok(()),
+        })?;
 
-            held.forgive();
-            shared.questions().forget(&key);
-
-            return Ok(held.outcome());
-        }
-
-        shared.check_answer(&key, secret.as_ref().map(|secret| secret.kind))?;
-
-        if shared.sites().len() >= MAX_SITES {
-            return Err(too_many());
+        if let Some(outcome) = known {
+            return Ok(outcome);
         }
 
         let policy = Policy::Known {
@@ -306,6 +299,32 @@ impl Shared {
             Some(ConnectOutcome::Connected { .. }) => questions.forget(&key),
             None => {}
         }
+    }
+
+    /// Starts a connect to the server of `key`. A site that is connected already is answered with its outcome, once
+    /// `accepts` agrees to it (the user asked to connect, so its failure is forgiven and its question forgotten). For a
+    /// new one, the answer (of `kind`) must be for the question that was asked, and the pool may not be full.
+    pub(crate) fn held_or_room(
+        &self,
+        key: &SiteKey,
+        kind: Option<SecretKind>,
+        accepts: impl FnOnce(&Held) -> io::Result<()>,
+    ) -> io::Result<Option<ConnectOutcome>> {
+        if let Some(held) = self.site_for(key) {
+            accepts(&held)?;
+            held.forgive();
+            self.questions().forget(key);
+
+            return Ok(Some(held.outcome()));
+        }
+
+        self.check_answer(key, kind)?;
+
+        if self.sites().len() >= MAX_SITES {
+            return Err(too_many());
+        }
+
+        Ok(None)
     }
 
     pub(crate) fn site_for(&self, key: &SiteKey) -> Option<Held> {

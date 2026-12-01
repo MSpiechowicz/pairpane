@@ -107,11 +107,12 @@ fn a_line_that_is_not_utf8_and_a_name_that_cannot_be_used_are_skipped() {
     text.extend_from_slice(b"type=file; \n");
     text.extend_from_slice(b"type=file; ..\n");
     text.extend_from_slice(b"type=file; caf\xc3\xa9 \xe2\x82\xac\n");
+    // A line with no `type` fact is no entry.
     text.extend_from_slice(b"garbage without facts\n");
 
     let listing = run(Format::Machine, Limits::STANDARD, &text).expect("a listing");
 
-    assert_eq!(names(&listing), ["ok", "caf\u{e9} \u{20ac}", "without facts"]);
+    assert_eq!(names(&listing), ["ok", "caf\u{e9} \u{20ac}"]);
 }
 
 #[test]

@@ -35,6 +35,14 @@ pub const USER: &str = "me";
 /// The folder `realpath(".")` answers with: the user's home.
 pub const HOME: &str = "/home/me";
 
+/// Makes `name` (below the folder `root`) with `content`, and the folders above it.
+pub(crate) fn put_file(root: &Path, name: &str, content: &[u8]) {
+    let path = root.join(name.trim_start_matches('/'));
+
+    std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
+    std::fs::write(path, content).expect("file");
+}
+
 /// A new Ed25519 key, made from the system's random bytes.
 pub fn generate_key() -> PrivateKey {
     let mut seed = [0u8; 32];
@@ -257,10 +265,7 @@ impl TestServer {
 
     /// Makes `name` (below `/`) with `content`, and the folders above it.
     pub fn put(&self, name: &str, content: &[u8]) {
-        let path = self.root.path().join(name.trim_start_matches('/'));
-
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
-        std::fs::write(path, content).expect("file");
+        put_file(self.root.path(), name, content);
     }
 }
 

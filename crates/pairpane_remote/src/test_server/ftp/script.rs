@@ -288,17 +288,9 @@ impl Drop for ScriptServer {
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::time::Duration;
 
+    use super::super::probe::{connect, wait_until_stopped};
     use super::*;
-
-    fn connect(port: u16) -> BufReader<TcpStream> {
-        let stream = TcpStream::connect((HOST, port)).expect("connected");
-
-        stream.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
-
-        BufReader::new(stream)
-    }
 
     fn line(control: &mut BufReader<TcpStream>) -> String {
         let mut line = String::new();
@@ -378,11 +370,6 @@ mod tests {
 
         drop(server);
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-
-        while TcpStream::connect((HOST, port)).is_ok() {
-            assert!(std::time::Instant::now() < deadline, "the server still accepts");
-            thread::sleep(Duration::from_millis(20));
-        }
+        wait_until_stopped(port);
     }
 }

@@ -11,6 +11,21 @@ use crate::ftp::{FtpFs, FtpSite};
 use crate::sftp::SftpFs;
 use crate::site::{Site, SiteKey};
 
+/// The `site` and `label` of a [`RemoteFs`] whose `site` field is a site of the pool (an `id` and a `label`).
+macro_rules! site_identity {
+    () => {
+        fn site(&self) -> pairpane_core::model::SiteId {
+            self.site.id
+        }
+
+        fn label(&self) -> &str {
+            &self.site.label
+        }
+    };
+}
+
+pub(crate) use site_identity;
+
 /// A connected site of the pool.
 #[derive(Clone)]
 pub(crate) enum Held {
