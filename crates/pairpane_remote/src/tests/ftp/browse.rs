@@ -207,22 +207,28 @@ fn looks_say_what_is_there_and_what_is_not() {
 
 #[test]
 fn a_folder_that_is_not_there_is_not_found_and_a_file_is_not_listed() {
-    let (ftp, fs) = session(&[]);
+    for hidden in [&[][..], &["MLST"][..]] {
+        let (ftp, fs) = session(hidden);
 
-    ftp.server.put("a.txt", b"x");
+        ftp.server.put("a.txt", b"x");
 
-    for dir in ["/missing", "/a.txt"] {
-        let error = list_error(&*fs, dir);
+        for (dir, kind, text) in [
+            ("/missing", ErrorKind::NotFound, "no such file or folder"),
+            ("/a.txt", ErrorKind::NotADirectory, "this is not a folder"),
+        ] {
+            let error = list_error(&*fs, dir);
 
-        assert!(
-            matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Other),
-            "{dir}: {error:?}"
-        );
-        ftp.assert_clean(&error);
+            assert_eq!(
+                (error.kind(), error.to_string().as_str()),
+                (kind, text),
+                "{dir} {hidden:?}"
+            );
+            ftp.assert_clean(&error);
+        }
+
+        // The connection is still good after the refusals.
+        assert_eq!(names(&*fs, "/"), ["a.txt"]);
     }
-
-    // The connection is still good after the refusals.
-    assert_eq!(names(&*fs, "/"), ["a.txt"]);
 }
 
 #[test]

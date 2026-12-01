@@ -6,11 +6,13 @@
 //! `TYPE I`; `FEAT`; `OPTS UTF8 ON` and `OPTS MLST ...` when the server lists them; `PWD`. The time the whole takes is
 //! [`Timeouts::handshake`](crate::Timeouts); each step waits for the request limit at most.
 //!
-//! A socket is given a read and a write limit. A socket that timed out is not used again: the connection is discarded
-//! (the caller does that, see [`Leased`](super::site::Leased)), as one that was in the middle of a transfer.
+//! A socket is given a read and a write limit, and the waits that must end in time are also watched (see
+//! [`watch`](super::watch)): a limit of a read does not bound a reply that comes one byte at a time, so a deadline on the
+//! clock shuts the connection down. A socket that timed out is not used again: the connection is discarded (the caller does
+//! that, see [`Leased`](super::lease::Leased)), as one that was in the middle of a transfer.
 
 use std::io;
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -26,6 +28,7 @@ use super::error::{code_of, from_ftp};
 use super::signin::{Signed, check_password, sign_in};
 use super::target::FtpTarget;
 use super::tls::{Slot, Tls};
+use super::watch::{Cut, Watch, start};
 use crate::config::{PoolConfig, Timeouts};
 use crate::error::{fail, from_tcp, lost, timed_out};
 use crate::runtime::{call, limited};
@@ -71,6 +74,8 @@ pub(super) struct FtpConn {
     pub(super) secure: bool,
     /// Why this connection's TLS refused a certificate, if it did.
     slot: Slot,
+    /// What shuts the connection down from outside: the watches on it, and the site when it is closed.
+    pub(super) cut: Arc<Cut>,
     /// The last time it was used, or put away.
     pub(super) used: Instant,
     request: Duration,
@@ -150,13 +155,17 @@ fn tcp(dial: &Dial) -> io::Result<TcpStream> {
     Ok(socket)
 }
 
-/// A data connection to a passive address: within the connect limit, with the request limit on its reads and writes.
-fn data_socket(address: SocketAddr, connect: Duration, request: Duration) -> FtpResult<TcpStream> {
+/// A data connection to a passive address: within the connect limit, with the request limit on its reads and writes. The
+/// connection it belongs to can shut it down (`cut`) from now on.
+fn data_socket(address: SocketAddr, limits: (Duration, Duration), cut: &Cut) -> FtpResult<TcpStream> {
+    let (connect, request) = limits;
     let socket = TcpStream::connect_timeout(&address, connect).map_err(FtpError::ConnectionError)?;
 
     limit_socket(&socket, request).map_err(FtpError::ConnectionError)?;
 
     let _ = socket.set_nodelay(true);
+
+    cut.set_data(socket.try_clone().map_err(FtpError::ConnectionError)?);
 
     Ok(socket)
 }
@@ -206,7 +215,7 @@ fn home_of(stream: &mut Stream) -> FtpResult<String> {
     }
 }
 
-/// Opens a connection and signs in with `password`.
+/// Opens a connection and signs in with `password`, within the handshake limit however the server paces its replies.
 ///
 /// # Errors
 ///
@@ -218,9 +227,29 @@ pub(super) fn open(dial: &Dial, password: Option<&Password>) -> io::Result<Opene
         check_password(password)?;
     }
 
-    let timeouts = &dial.config.timeouts;
-    let budget = Budget::new(timeouts);
+    let budget = Budget::new(&dial.config.timeouts);
     let socket = tcp(dial)?;
+    let cut = Arc::new(Cut::new(socket.try_clone().map_err(|_| lost())?));
+    let watch = start(&cut, Instant::now() + budget.step()?);
+    let opened = handshake(dial, password, socket, &cut, (&budget, &watch));
+
+    // A watch that fired cut the connection: whatever the steps made of it, it ran out of time.
+    if watch.end() {
+        return Err(timed_out());
+    }
+
+    opened
+}
+
+/// The steps of [`open`] on the connected `socket`; each moves the deadline of the `watch` to the end of its own limit.
+fn handshake(
+    dial: &Dial,
+    password: Option<&Password>,
+    socket: TcpStream,
+    cut: &Arc<Cut>,
+    (budget, watch): (&Budget, &Watch),
+) -> io::Result<Opened> {
+    let timeouts = &dial.config.timeouts;
 
     arm(&socket, budget.step()?)?;
 
@@ -230,9 +259,10 @@ pub(super) fn open(dial: &Dial, password: Option<&Password>) -> io::Result<Opene
         }
         _ => from_ftp(&error, false),
     })?;
-    let (connect, request) = (timeouts.connect, timeouts.request);
+    let limits = (timeouts.connect, timeouts.request);
+    let data_cut = Arc::clone(cut);
 
-    stream = stream.passive_stream_builder(move |address| data_socket(address, connect, request));
+    stream = stream.passive_stream_builder(move |address| data_socket(address, limits, &data_cut));
     stream.set_passive_nat_workaround(true);
 
     let slot = match &dial.tls {
@@ -252,7 +282,13 @@ pub(super) fn open(dial: &Dial, password: Option<&Password>) -> io::Result<Opene
         }
         None => Slot::default(),
     };
-    let step = |stream: &Stream| arm(&stream.get_ref(), budget.step()?);
+    let step = |stream: &Stream| {
+        let limit = budget.step()?;
+
+        watch.extend(Instant::now() + limit);
+
+        arm(&stream.get_ref(), limit)
+    };
     let fail_with = |error: FtpError| slot.explain(&error, false);
 
     step(&stream)?;
@@ -306,6 +342,7 @@ pub(super) fn open(dial: &Dial, password: Option<&Password>) -> io::Result<Opene
             features,
             secure: dial.tls.is_some(),
             slot,
+            cut: Arc::clone(cut),
             used: Instant::now(),
             request: timeouts.request,
             pasv_only: Arc::clone(&dial.pasv_only),
@@ -342,18 +379,28 @@ impl FtpConn {
         }
     }
 
-    /// Asks whether the server is still there.
-    pub(super) fn probe(&mut self) -> bool {
-        arm(&self.stream.get_ref(), self.request).is_ok() && self.stream.noop().is_ok()
+    /// A watch on the connection: it is shut down when `limit` has passed, unless the watch is ended first.
+    pub(super) fn watch(&self, limit: Duration) -> Watch {
+        start(&self.cut, Instant::now() + limit)
     }
 
-    /// Ends the connection at once: what waits on it fails.
-    pub(super) fn cut(&self) {
-        let _ = self.stream.get_ref().shutdown(Shutdown::Both);
+    /// The limit of one exchange on the control connection.
+    pub(super) fn request(&self) -> Duration {
+        self.request
+    }
+
+    /// Asks whether the server is still there.
+    pub(super) fn probe(&mut self) -> bool {
+        let watch = self.watch(self.request);
+        let alive = arm(&self.stream.get_ref(), self.request).is_ok() && self.stream.noop().is_ok();
+
+        alive && !watch.end()
     }
 
     /// Says goodbye, without waiting for long.
     pub(super) fn goodbye(mut self) {
+        let _watch = self.watch(GOODBYE);
+
         if arm(&self.stream.get_ref(), GOODBYE).is_ok() {
             let _ = self.stream.quit();
         }

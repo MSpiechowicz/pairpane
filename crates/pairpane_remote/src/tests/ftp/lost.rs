@@ -1,6 +1,7 @@
 //! A connection that is lost: the next read opens another one without a question, a server that is gone fails fast with
 //! fixed words, and a file that is cut in the middle fails its item and leaves nothing.
 
+use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 use pairpane_core::model::{OpKind, Outcome, RemoteProtocol};
@@ -9,6 +10,8 @@ use pretty_assertions::assert_eq;
 use super::jobs::{Jobs, stalling_server, wait_in_the_file};
 use super::{Client, Ftp, PASSWORD, assert_clean, list_error, names, read_file};
 use crate::Timeouts;
+use crate::test_server::ftp::{Script, ScriptServer};
+use crate::tests::down_rig::wait_until;
 use crate::tests::quick;
 
 #[test]
@@ -55,16 +58,66 @@ fn a_connection_left_idle_is_closed_and_opened_again_without_a_question() {
     client.pool.trust_test_root(&ftp.server.ca_der());
     ftp.server.put("a.txt", b"x");
 
-    let fs = client.fs_on(RemoteProtocol::Ftps, ftp.server.port());
+    let proxy = ftp.server.proxy();
+    let fs = client.fs_on(RemoteProtocol::Ftps, proxy.port());
 
     assert_eq!(names(&*fs, "/"), ["a.txt"]);
-    assert_eq!(ftp.server.connections(), 1);
+    assert_eq!(proxy.connections(), 1);
 
-    std::thread::sleep(Duration::from_millis(800));
+    // Nothing is asked of the site meanwhile (that would start the idle time again): the connection is watched until it is
+    // closed, as slowly as a busy machine does it.
+    wait_until("the idle connection to be closed", || proxy.open_connections() == 0);
 
     assert_eq!(names(&*fs, "/"), ["a.txt"]);
+    assert_eq!(proxy.connections(), 2);
     assert_eq!(ftp.server.connections(), 2);
     assert_eq!(ftp.server.passwords(), [PASSWORD, PASSWORD]);
+}
+
+/// A site on a scripted server of a file `f.bin` whose data is `bytes`.
+fn serving(script: Script) -> (Client, ScriptServer, std::sync::Arc<dyn pairpane_core::vfs::RemoteFs>) {
+    let client = Client::new();
+    let server = script.start();
+    let fs = client.fs_on(RemoteProtocol::Ftp, server.port());
+
+    (client, server, fs)
+}
+
+#[test]
+fn a_file_whose_data_all_came_is_whole_when_the_control_connection_is_lost_after_it() {
+    let bytes: Vec<u8> = (0..=255).cycle().take(100_000).collect();
+    let (_client, server, fs) = serving(Script::new().file(bytes.clone()).hang_up_after_data());
+
+    assert!(read_file(&*fs, "/f.bin").expect("a whole file") == bytes);
+    assert_eq!(server.connections(), 1);
+
+    // The connection that lost its reply is not used again.
+    assert!(read_file(&*fs, "/f.bin").expect("a whole file") == bytes);
+    assert_eq!(server.connections(), 2);
+}
+
+#[test]
+fn a_file_that_is_short_of_its_size_fails_when_the_control_connection_is_lost_after_it() {
+    let (_client, server, fs) = serving(Script::new().file(vec![b'x'; 100]).size(200).hang_up_after_data());
+    let error = read_file(&*fs, "/f.bin").expect_err("a failure");
+
+    assert_eq!(error.kind(), ErrorKind::ConnectionAborted);
+    assert_clean(&error, server.port(), &[]);
+}
+
+#[test]
+fn a_reply_that_says_the_transfer_failed_fails_the_file_whatever_came() {
+    for (end, kind, text) in [
+        ("426 closed", ErrorKind::Other, "the server ended the transfer"),
+        ("451 local error", ErrorKind::Other, "the server refused it"),
+        ("550 not allowed", ErrorKind::Other, "the server refused it"),
+    ] {
+        let (_client, server, fs) = serving(Script::new().file(vec![b'x'; 100]).transfer_end(end));
+        let error = read_file(&*fs, "/f.bin").expect_err("a failure");
+
+        assert_eq!((error.kind(), error.to_string().as_str()), (kind, text), "{end}");
+        assert_clean(&error, server.port(), &[]);
+    }
 }
 
 #[test]

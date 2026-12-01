@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use pairpane_core::vfs::{RemoteKind, RemoteMeta, RemotePath};
 
 use super::fs::list;
+use super::lease::Leased;
 use super::listing::Listing;
 use super::mlsx::{self, Parsed};
-use super::site::Leased;
 use super::time::utc_ms;
 use crate::error::fail;
 
@@ -152,6 +152,9 @@ fn by_mlst(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
 }
 
 /// What the listing of the folder of `path` says of it; `None` when there is no such folder or name in it.
+///
+/// No call that looks at a path has a flag to cancel with, so the listing is not cancelled; it ends within
+/// [`Limits::listing_time`](super::Limits) on the clock, as every listing does.
 pub(super) fn by_listing(lease: &mut Leased, path: &RemotePath) -> io::Result<Option<Found>> {
     let (Some(dir), Some(name)) = (path.parent(), path.components().last()) else {
         return Ok(None);

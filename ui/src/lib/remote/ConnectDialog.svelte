@@ -12,10 +12,17 @@
   import { defaultPort, toTarget } from './target';
   import '$lib/ops/fields.css';
 
+  /** Said when Connect is tried over plain FTP before the warning is accepted. */
+  const UNCONFIRMED = 'Tick Connect without encryption to connect over plain FTP.';
+
   let { remote }: { remote: Remote } = $props();
 
   let protocol = $state<RemoteProtocol>('sftp');
-  /** Plain FTP is to be used although it is not encrypted; asked again when the protocol or the host changes. */
+  let choice: ProtocolChoice | undefined;
+  /**
+   * Plain FTP is to be used although it is not encrypted. It holds for one attempt: it is asked again when the
+   * protocol, host, port or user changes, and after an attempt that did not end connected.
+   */
   let confirmed = $state(false);
   let host = $state('');
   let user = $state('');
@@ -40,10 +47,17 @@
   /** Why the connection cannot be kept; only SFTP connections can be yet. */
   const unsaveable = $derived(sftp ? undefined : 'FTP connections cannot be saved yet.');
 
-  // What was accepted for one server and protocol is not for another.
+  // What was accepted for one server, account and protocol is not for another.
   $effect(() => {
-    void [protocol, host];
+    void [protocol, host, port, user];
     confirmed = false;
+  });
+
+  // The reminder to tick the box goes once it is ticked, or when there is no box any more.
+  $effect(() => {
+    if (problem === UNCONFIRMED && (confirmed || protocol !== 'ftp')) {
+      problem = undefined;
+    }
   });
 
   // A connection that was forgotten is not edited any more.
@@ -58,6 +72,10 @@
 
   async function submit() {
     if (unconfirmed) {
+      problem = UNCONFIRMED;
+      done = undefined;
+      choice?.focus();
+
       return;
     }
 
@@ -67,6 +85,11 @@
 
     if (typeof target !== 'string') {
       await remote.connect(target);
+      // The acceptance was for this attempt: when it did not end connected (refused, or a secret is asked for and may be
+      // given up), the dialog asks again. A connected one closes the dialog. Not while another attempt is going on.
+      if (!remote.busy) {
+        confirmed = false;
+      }
     }
   }
 
@@ -130,7 +153,7 @@
   {/if}
   <!-- Enter in a field connects; the stack of fields is one column. -->
   <div class="fields" role="presentation" {onkeydown}>
-    <ProtocolChoice bind:protocol bind:confirmed />
+    <ProtocolChoice bind:this={choice} bind:protocol bind:confirmed />
     <label class="labelled">
       Host
       <input

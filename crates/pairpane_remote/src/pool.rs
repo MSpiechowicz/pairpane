@@ -22,7 +22,7 @@ use crate::link::{self, Opened};
 use crate::plan::{Plan, plan};
 use crate::questions::{Question, Questions};
 use crate::resolve::ssh_program;
-use crate::runtime::{Owned, call};
+use crate::runtime::{Owned, call, limited};
 use crate::site::{Fresh, Site, SiteKey};
 use crate::suggestions;
 use crate::terms::Terms;
@@ -374,7 +374,11 @@ impl Shared {
         secrets: Secrets,
         policy: Policy,
     ) -> io::Result<ConnectOutcome> {
-        let _turn = self.connecting.acquire().await.map_err(|_| closed())?;
+        // The others that connect wait their turn, for as long as a connect may take at the most.
+        let _turn = limited(self.config.timeouts.handshake, async {
+            self.connecting.acquire().await.map_err(|_| closed())
+        })
+        .await?;
 
         let (link, home) = match link::open(&self.config, &plan.target, policy, &secrets).await? {
             Opened::Secret {

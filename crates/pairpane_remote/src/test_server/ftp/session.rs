@@ -19,6 +19,9 @@ const DATA_WAIT: Duration = Duration::from_secs(10);
 /// How much goes out in one write on a data connection.
 const CHUNK: usize = 16 * 1024;
 
+/// How long a reply that is sent a byte at a time waits between two bytes: less than any limit a client puts on a read.
+pub(super) const TRICKLE: Duration = Duration::from_millis(50);
+
 /// Serves one control connection until it ends or the server stops.
 pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared) {
     let Ok(writer) = stream.try_clone() else { return };
@@ -29,6 +32,21 @@ pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared) {
         data: None,
     };
     let mut reader = BufReader::new(stream);
+
+    // Counted while the session lasts; a connection over the most is turned away.
+    let _live = Live::enter(shared);
+
+    if shared.live.load(Ordering::Acquire) > shared.max_connections.load(Ordering::Relaxed) {
+        session.say("421 Too many users");
+
+        let _ = session.writer.shutdown(Shutdown::Both);
+
+        return;
+    }
+
+    if script.trickle_greeting {
+        return session.trickle("220-");
+    }
 
     session.say(&script.greeting);
 
@@ -55,6 +73,23 @@ pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared) {
 
             return;
         }
+    }
+}
+
+/// A control connection that is being served.
+struct Live<'a>(&'a Shared);
+
+impl<'a> Live<'a> {
+    fn enter(shared: &'a Shared) -> Self {
+        shared.live.fetch_add(1, Ordering::AcqRel);
+
+        Self(shared)
+    }
+}
+
+impl Drop for Live<'_> {
+    fn drop(&mut self) {
+        self.0.live.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -132,8 +167,28 @@ impl Session<'_> {
         let _ = self.writer.write_all(out.as_bytes());
     }
 
+    /// Sends `start` and then a byte at a time, for as long as the client listens or the server runs: a reply without end,
+    /// whose every read of the client returns in time.
+    fn trickle(&mut self, start: &str) {
+        if self.writer.write_all(start.as_bytes()).is_err() {
+            return;
+        }
+
+        while !self.shared.stopping.load(Ordering::Acquire) {
+            if self.writer.write_all(b"x").is_err() {
+                return;
+            }
+
+            thread::sleep(TRICKLE);
+        }
+    }
+
     /// The script's reply to `verb`, or `default`.
     fn reply(&mut self, verb: &str, default: &str) {
+        if self.script.trickled.contains(verb) {
+            return self.trickle("250-");
+        }
+
         let text = self
             .script
             .replies
@@ -242,7 +297,15 @@ impl Session<'_> {
 
         let _ = data.shutdown(Shutdown::Both);
 
-        if finished {
+        if !finished {
+            return;
+        }
+
+        if self.script.hang_up_after_data {
+            let _ = self.writer.shutdown(Shutdown::Both);
+        } else if self.script.trickle_end {
+            self.trickle("226-");
+        } else {
             let end = self.script.transfer_end.clone();
 
             self.say(&end);

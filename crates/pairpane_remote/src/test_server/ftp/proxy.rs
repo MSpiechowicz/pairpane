@@ -18,6 +18,8 @@ pub struct FtpProxy {
     port: u16,
     sockets: Arc<Mutex<Vec<TcpStream>>>,
     connections: Arc<AtomicUsize>,
+    /// Connections that are still open (the client has not hung up, and the proxy did not).
+    live: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
 }
 
@@ -27,8 +29,10 @@ impl FtpProxy {
         let port = listener.local_addr().expect("an address").port();
         let sockets = Arc::new(Mutex::new(Vec::new()));
         let connections = Arc::new(AtomicUsize::new(0));
+        let live = Arc::new(AtomicUsize::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
         let (kept, counted, stop) = (Arc::clone(&sockets), Arc::clone(&connections), Arc::clone(&stopping));
+        let open = Arc::clone(&live);
 
         thread::spawn(move || {
             for client in listener.incoming() {
@@ -49,8 +53,9 @@ impl FtpProxy {
 
                 kept.lock().expect("sockets").extend([client_copy, upstream_copy]);
 
-                pass(client.try_clone(), upstream.try_clone());
-                pass(upstream.try_clone(), client.try_clone());
+                open.fetch_add(1, Ordering::AcqRel);
+                pass(client.try_clone(), upstream.try_clone(), Some(Arc::clone(&open)));
+                pass(upstream.try_clone(), client.try_clone(), None);
             }
         });
 
@@ -58,6 +63,7 @@ impl FtpProxy {
             port,
             sockets,
             connections,
+            live,
             stopping,
         }
     }
@@ -74,6 +80,11 @@ impl FtpProxy {
     /// Connections the proxy passed on so far.
     pub fn connections(&self) -> usize {
         self.connections.load(Ordering::Relaxed)
+    }
+
+    /// Connections that are open now: the client has not closed them, and neither has the proxy.
+    pub fn open_connections(&self) -> usize {
+        self.live.load(Ordering::Acquire)
     }
 
     /// Hangs up on every connection, at once and without a goodbye, on both sides; the proxy goes on taking new ones.
@@ -94,9 +105,14 @@ impl Drop for FtpProxy {
     }
 }
 
-/// Copies from one socket to the other until either ends, then ends both.
-fn pass(from: std::io::Result<TcpStream>, to: std::io::Result<TcpStream>) {
+/// Copies from one socket to the other until either ends, then ends both. `live` is the count of open connections, which
+/// the end of this direction takes one from.
+fn pass(from: std::io::Result<TcpStream>, to: std::io::Result<TcpStream>, live: Option<Arc<AtomicUsize>>) {
     let (Ok(mut from), Ok(mut to)) = (from, to) else {
+        if let Some(live) = live {
+            live.fetch_sub(1, Ordering::AcqRel);
+        }
+
         return;
     };
 
@@ -111,6 +127,10 @@ fn pass(from: std::io::Result<TcpStream>, to: std::io::Result<TcpStream>) {
 
         let _ = from.shutdown(Shutdown::Both);
         let _ = to.shutdown(Shutdown::Both);
+
+        if let Some(live) = live {
+            live.fetch_sub(1, Ordering::AcqRel);
+        }
     });
 }
 

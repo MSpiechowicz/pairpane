@@ -22,7 +22,7 @@ use crate::auth::Secret;
 use crate::error::closed;
 use crate::held::Held;
 use crate::pool::Shared;
-use crate::runtime::call;
+use crate::runtime::{call, limited};
 use crate::site::SiteKey;
 
 /// Connects to `target` (FTPS or FTP), or says what is needed to: the `secret` is the user's answer to an earlier question,
@@ -59,9 +59,16 @@ fn open_site(
 ) -> io::Result<ConnectOutcome> {
     let handle = shared.runtime.handle();
     let connecting = Arc::clone(&shared.connecting);
-    // How many connections are being set up at once is limited: the others wait their turn.
+    let wait = shared.config.timeouts.handshake;
+    // How many connections are being set up at once is limited: the others wait their turn, for as long as a connect may
+    // take at the most (each of them is over by then, one way or the other), so that a stuck one cannot hold up all that
+    // follow.
     let _turn = call(&handle, async move {
-        connecting.acquire_owned().await.map_err(|_| closed())
+        limited(
+            wait,
+            async move { connecting.acquire_owned().await.map_err(|_| closed()) },
+        )
+        .await
     })?;
     let tls = match target.protocol {
         RemoteProtocol::Ftps => Some(Tls::new(&shared.hooks)?),

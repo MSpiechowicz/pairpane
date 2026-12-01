@@ -10,7 +10,9 @@
 //! [`RETRY_AFTER`]: the callers that come meanwhile get the same failure at once.
 //!
 //! A connection comes back to the site only when it is whole: not after a timeout or a failure of the socket, not in the
-//! middle of a transfer (see [`Leased::spoil`]).
+//! middle of a transfer (see [`Leased::spoil`]). Every exchange on a connection in use is watched (see
+//! [`watch`](super::watch)): a server that answers a byte at a time does not hold it past the request limit, and closing the
+//! site shuts down the connections in use, so that a call that waits on one ends at once.
 
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -19,13 +21,13 @@ use std::time::{Duration, Instant};
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, SiteId};
 
-use super::conn::{Dial, FtpConn, Opened, Transfer, open};
-use super::error::in_step;
+use super::conn::{Dial, FtpConn, Opened, open};
+use super::lease::Leased;
 use super::look::Lookups;
+use super::watch::Cut;
 use super::{Limits, MAX_CONNECTIONS};
 use crate::error::{closed, fail};
 use crate::site::{Failed, SiteKey};
-use suppaftp::types::FtpResult;
 
 /// A connection that was put away longer ago than this is asked whether it is alive before it is used again.
 const PROBE_AFTER: Duration = Duration::from_secs(30);
@@ -51,8 +53,14 @@ struct State {
     idle: Vec<FtpConn>,
     /// The ones put away and the ones in use (and the ones being opened).
     open: usize,
+    /// Of those, the ones that are being opened: not yet known to be there.
+    opening: usize,
     /// The most there may be: [`MAX_CONNECTIONS`], or fewer for a server that has no room for more.
     limit: usize,
+    /// When the limit was lowered, or raised again by one: it is raised again by one after [`Limits::recover`].
+    lowered: Option<Instant>,
+    /// What shuts down each connection that is in use, for [`FtpSite::close`].
+    in_use: Vec<Arc<Cut>>,
     closed: bool,
 }
 
@@ -88,7 +96,10 @@ impl FtpSite {
             state: Mutex::new(State {
                 idle: vec![fresh.conn],
                 open: 1,
+                opening: 0,
                 limit: MAX_CONNECTIONS,
+                lowered: None,
+                in_use: Vec::new(),
                 closed: false,
             }),
             ready: Condvar::new(),
@@ -134,11 +145,13 @@ impl FtpSite {
                 return Err(closed());
             }
 
+            self.recover(&mut state);
+
             if let Some(mut conn) = state.idle.pop() {
                 drop(state);
 
                 if conn.used.elapsed() < PROBE_AFTER || conn.probe() {
-                    return Ok(Leased::new(self, conn));
+                    return self.lend(conn);
                 }
 
                 state = self.state();
@@ -151,17 +164,30 @@ impl FtpSite {
             if state.open < state.limit {
                 self.failed.recent()?;
                 state.open += 1;
+                state.opening += 1;
                 drop(state);
 
-                match self.reopen() {
-                    Ok(conn) => return self.admit(conn),
+                let opened = self.reopen();
+
+                state = self.state();
+                state.opening = state.opening.saturating_sub(1);
+
+                match opened {
+                    Ok(conn) => {
+                        drop(state);
+
+                        return self.admit(conn);
+                    }
                     Err(error) => {
-                        state = self.state();
                         state.open = state.open.saturating_sub(1);
 
-                        // The server has no room for another connection: keep to the ones there are, and wait for one.
-                        if error.kind() == io::ErrorKind::QuotaExceeded && state.open > 0 {
-                            state.limit = state.open;
+                        // The server has no room for another connection: keep to the ones that are there (not the ones
+                        // that other calls are still opening, which may turn out to fit), and wait for one.
+                        let there = state.open.saturating_sub(state.opening);
+
+                        if error.kind() == io::ErrorKind::QuotaExceeded && there > 0 {
+                            state.limit = there;
+                            state.lowered = Some(Instant::now());
 
                             continue;
                         }
@@ -188,17 +214,53 @@ impl FtpSite {
         }
     }
 
-    /// A connection that was opened for a caller; not given out when the site was closed meanwhile.
-    fn admit(self: &Arc<Self>, conn: FtpConn) -> io::Result<Leased> {
-        self.failed.clear();
+    /// Takes back a limit that a server's `421` lowered: all of it when no connection is left, else one connection more each
+    /// time [`Limits::recover`] has passed (a server that has room again is found out, a server that does not lowers it
+    /// again).
+    fn recover(&self, state: &mut State) {
+        if state.open == 0 {
+            state.limit = MAX_CONNECTIONS;
+            state.lowered = None;
 
-        if self.is_closed() {
-            self.give_back(conn, true);
+            return;
+        }
+
+        let Some(since) = state.lowered else {
+            return;
+        };
+
+        if since.elapsed() >= self.limits.recover {
+            state.limit = (state.limit + 1).min(MAX_CONNECTIONS);
+            state.lowered = (state.limit < MAX_CONNECTIONS).then(Instant::now);
+        }
+    }
+
+    /// Gives `conn` (counted in the site already) to a caller; not when the site is closed meanwhile. From now on the site
+    /// can shut it down.
+    fn lend(self: &Arc<Self>, conn: FtpConn) -> io::Result<Leased> {
+        let mut state = self.state();
+
+        if state.closed {
+            state.open = state.open.saturating_sub(1);
+
+            drop(state);
+            self.ready.notify_one();
 
             return Err(closed());
         }
 
+        state.in_use.push(Arc::clone(&conn.cut));
+
+        drop(state);
+
         Ok(Leased::new(self, conn))
+    }
+
+    /// A connection that was opened for a caller; not given out when the site was closed meanwhile.
+    fn admit(self: &Arc<Self>, conn: FtpConn) -> io::Result<Leased> {
+        self.failed.clear();
+
+        self.lend(conn)
     }
 
     /// A new connection, with the sign-in the user gave: no question is asked, and a server that asks for one now (it
@@ -218,8 +280,11 @@ impl FtpSite {
     }
 
     /// A connection that is done with: put away when it is whole, closed when it is not (or the site is).
-    fn give_back(&self, mut conn: FtpConn, spoiled: bool) {
+    pub(super) fn give_back(&self, mut conn: FtpConn, spoiled: bool) {
         let mut state = self.state();
+
+        state.in_use.retain(|cut| !Arc::ptr_eq(cut, &conn.cut));
+
         let gone = if spoiled || state.closed {
             state.open = state.open.saturating_sub(1);
 
@@ -275,17 +340,22 @@ impl FtpSite {
         say_goodbye(stale).await;
     }
 
-    /// Closes the site for good; calls that come later fail, and a connection in use is closed when it is given back.
+    /// Closes the site for good; calls that come later fail. A connection in use is shut down at once (what waits on it ends
+    /// with `NotConnected`) and closed when it is given back.
     pub(crate) async fn close(&self) {
-        let idle = {
+        let (idle, busy) = {
             let mut state = self.state();
             let idle = std::mem::take(&mut state.idle);
 
             state.closed = true;
             state.open = state.open.saturating_sub(idle.len());
 
-            idle
+            (idle, state.in_use.clone())
         };
+
+        for cut in busy {
+            cut.shutdown();
+        }
 
         self.ready.notify_all();
         say_goodbye(idle).await;
@@ -304,93 +374,4 @@ async fn say_goodbye(conns: Vec<FtpConn>) {
         }
     })
     .await;
-}
-
-/// A connection in use. It goes back to the site when it is dropped, unless it was spoiled.
-pub(super) struct Leased {
-    site: Arc<FtpSite>,
-    conn: Option<FtpConn>,
-    spoiled: bool,
-}
-
-impl Leased {
-    fn new(site: &Arc<FtpSite>, conn: FtpConn) -> Self {
-        Self {
-            site: Arc::clone(site),
-            conn: Some(conn),
-            spoiled: false,
-        }
-    }
-
-    pub(super) fn site(&self) -> &Arc<FtpSite> {
-        &self.site
-    }
-
-    pub(super) fn conn(&mut self) -> &mut FtpConn {
-        self.conn
-            .as_mut()
-            .expect("a lease holds its connection until it is dropped")
-    }
-
-    /// Runs one call on the connection. A failure is an error with a fixed text (`looks`: the call asks about a path, see
-    /// [`from_reply`](super::error::from_reply)). The connection is spoiled by any failure but the server's answer.
-    pub(super) fn ask<T>(&mut self, looks: bool, op: impl FnOnce(&mut FtpConn) -> FtpResult<T>) -> io::Result<T> {
-        let conn = self
-            .conn
-            .as_mut()
-            .expect("a lease holds its connection until it is dropped");
-
-        match op(conn) {
-            Ok(value) => {
-                conn.used = Instant::now();
-
-                Ok(value)
-            }
-            Err(error) => {
-                if !in_step(&error) {
-                    self.spoiled = true;
-                }
-
-                Err(conn.explain(&error, looks))
-            }
-        }
-    }
-
-    /// `error` of a data connection, as it is: the refusal of a certificate takes its place, and the connection is spoiled
-    /// by anything that is not the server's answer (`kind` of the error says: a timeout or a lost connection).
-    pub(super) fn data_failed(&mut self, error: io::Error) -> io::Error {
-        self.spoiled = true;
-
-        self.conn().refine(error)
-    }
-
-    /// Whether the connection was spoiled: it will be closed, not put away.
-    pub(super) fn spoiled(&self) -> bool {
-        self.spoiled
-    }
-
-    /// The connection is not to be used again: it timed out, or it is in the middle of something that was left.
-    pub(super) fn spoil(&mut self) {
-        self.spoiled = true;
-    }
-
-    /// Ends a transfer that is not finished: the control connection is cut first, so that dropping the transfer does not
-    /// wait for the server's last reply, and the connection is closed.
-    pub(super) fn abandon(&mut self, transfer: Transfer) {
-        self.spoiled = true;
-
-        if let Some(conn) = &self.conn {
-            conn.cut();
-        }
-
-        drop(transfer);
-    }
-}
-
-impl Drop for Leased {
-    fn drop(&mut self) {
-        if let Some(conn) = self.conn.take() {
-            self.site.give_back(conn, self.spoiled);
-        }
-    }
 }

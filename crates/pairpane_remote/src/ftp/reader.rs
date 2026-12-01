@@ -7,6 +7,17 @@
 //!
 //! FTP has no `fstat`: [`RemoteReader::meta`] gives what the server said when the file was opened. The file is only opened
 //! once (a lost connection fails the item), and not repeated: what was read before is not read again.
+//!
+//! What says that a file was whole is the server's `226` (or `250`) after the data, and the exact size, which the core checks
+//! of what it was given. The control connection is silent for the whole transfer, so a NAT, a firewall or the server's own
+//! idle limit may have dropped it by the time the data has been sent, and the `226` is lost with it. A file whose data ended
+//! (the server closed the data connection, or sent the closing message of TLS, or closed it without one as many servers do)
+//! after exactly the size the server announced, and whose last reply cannot be had because the control connection is lost or
+//! timed out, is taken as whole (and the connection is closed): the bytes are all there, and a stream cut short would not add
+//! up to the size. Any reply of the server that says the transfer failed (`426`, `451`, `550`, ...) still fails the file, as
+//! does a size that is not the announced one with no reply to go by. A secure data stream that ends without its closing
+//! message is an end here too: the exact size and the record checks of TLS stand in for it (see
+//! [`listing`](super::listing) for listings).
 
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,8 +27,8 @@ use pairpane_core::vfs::{RemoteKind, RemoteMeta, RemotePath, RemoteReader};
 use super::conn::Transfer;
 use super::error::from_io;
 use super::fs::FtpFs;
+use super::lease::Leased;
 use super::look::{by_listing, follow, gone, look, mdtm, wire};
-use super::site::Leased;
 use crate::error::{cancelled, closed, fail};
 
 /// Opens `path`: what the server says of it, then `RETR`.
@@ -30,6 +41,7 @@ pub(super) fn open(fs: &FtpFs, path: &RemotePath) -> io::Result<Box<dyn RemoteRe
         transfer: Some(transfer),
         meta,
         secure,
+        received: 0,
         failed: None,
     }))
 }
@@ -93,6 +105,8 @@ struct FtpReader {
     /// The TLS of the data connection ends without its closing message when the server closes the socket (see
     /// [`Reading::secure`](super::listing::Reading)).
     secure: bool,
+    /// How many bytes were read, to compare with the size the server announced when the data ends.
+    received: u64,
     /// How the read failed, for the calls that come after it.
     failed: Option<(io::ErrorKind, String)>,
 }
@@ -118,13 +132,21 @@ impl FtpReader {
     }
 
     /// The data connection ended: the server's reply says whether the whole file was sent, and the connection is put away.
+    /// Without a reply (the control connection is lost or timed out) a file of exactly the announced size is whole anyway
+    /// (see the module's words); the connection is not put away then.
     fn finish(&mut self) -> io::Result<usize> {
         let (Some(transfer), Some(lease)) = (self.transfer.take(), self.lease.as_mut()) else {
             return Ok(0);
         };
 
-        match lease.ask(false, |_| transfer.finish()) {
+        match lease.finish(transfer) {
             Ok(()) => {
+                self.lease = None;
+
+                Ok(0)
+            }
+            Err(error) if self.received == self.meta.size && is_silent(&error) => {
+                lease.spoil();
                 self.lease = None;
 
                 Ok(0)
@@ -140,8 +162,18 @@ impl FtpReader {
     }
 }
 
+/// The control connection gave no reply (it is lost, or timed out), as opposed to a reply that says no.
+fn is_silent(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::ConnectionAborted | io::ErrorKind::TimedOut)
+}
+
 impl RemoteReader for FtpReader {
     fn read(&mut self, buf: &mut [u8], cancel: &AtomicBool) -> io::Result<usize> {
+        // A read of nothing says nothing of the end of the data: it must not end the transfer.
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled());
         }
@@ -161,7 +193,11 @@ impl RemoteReader for FtpReader {
 
             match transfer.read(buf) {
                 Ok(0) => return self.finish(),
-                Ok(count) => return Ok(count),
+                Ok(count) => {
+                    self.received += count as u64;
+
+                    return Ok(count);
+                }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(error) if self.secure && error.kind() == io::ErrorKind::UnexpectedEof => return self.finish(),
                 Err(error) => {

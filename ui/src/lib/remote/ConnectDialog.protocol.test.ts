@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { ConnectOutcome } from '$lib/ipc/bindings/ConnectOutcome';
 import type { SavedSite } from '$lib/ipc/bindings/SavedSite';
 import { PaneTabs } from '$lib/panes/tabs.svelte';
 
@@ -10,12 +11,22 @@ import { saved } from '../../../tests/saved';
 import RemoteDialogs from './RemoteDialogs.svelte';
 import { Remote } from './remote.svelte';
 
-/** The dialogs on a controller whose app answers `Connected` to every try, and keeps `sites`. */
-async function open(sites: SavedSite[] = []) {
+const CONNECTED: ConnectOutcome = { kind: 'connected', site: 5, label: 'ftp://ann@files', home: '/' };
+
+/** The dialogs on a controller whose app answers `Connected` to every try (or what `answers` lists, one per try), and keeps `sites`. */
+async function open(sites: SavedSite[] = [], answers: (ConnectOutcome | Error)[] = []) {
+  const queue = [...answers];
   const backend = fakeBackend({
     remote_hosts: () => [{ alias: 'work', hostName: 'work.example.com', user: 'ann', port: 2222 }],
     sites_list: () => ({ sites, problem: null, keychain: true }),
-    remote_connect: () => ({ kind: 'connected', site: 5, label: 'ftp://ann@files', home: '/' }),
+    remote_connect: () => {
+      const next = queue.shift() ?? CONNECTED;
+      if (next instanceof Error) {
+        throw next;
+      }
+
+      return next;
+    },
   });
   const panes = { left: new PaneTabs(backend.ipc, 'left'), right: new PaneTabs(backend.ipc, 'right') };
   const remote = new Remote(backend.ipc, panes, () => 'left', vi.fn());
@@ -138,6 +149,88 @@ describe('plain FTP', () => {
     await fireEvent.click(screen.getByRole('checkbox', { name: 'Connect without encryption' }));
     await fireEvent.keyDown(screen.getByLabelText('User'), { key: 'Enter' });
     expect(sent()).toHaveLength(1);
+  });
+
+  it('says what to tick when Enter is pressed before it is accepted, takes the focus to the box, and drops the message once it is ticked', async () => {
+    const { choose, type, sent } = await open();
+    await choose(FTP);
+    await type('Host', 'files.example.com');
+    await type('User', 'ann');
+
+    await fireEvent.keyDown(screen.getByLabelText('User'), { key: 'Enter' });
+
+    const accept = screen.getByRole('checkbox', { name: 'Connect without encryption' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Tick Connect without encryption to connect over plain FTP.');
+    expect(accept).toHaveFocus();
+    expect(sent()).toEqual([]);
+
+    await fireEvent.click(accept);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('drops the message when the protocol is changed away from plain FTP', async () => {
+    const { choose, type } = await open();
+    await choose(FTP);
+    await type('Host', 'files.example.com');
+    await fireEvent.keyDown(screen.getByLabelText('Host'), { key: 'Enter' });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await choose(FTPS);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks again when the port or the user changes', async () => {
+    const { choose, type, connect } = await open();
+    await choose(FTP);
+    await type('Host', 'files.example.com');
+
+    for (const label of ['Port', 'User']) {
+      await fireEvent.click(screen.getByRole('checkbox', { name: 'Connect without encryption' }));
+      expect(connect()).toBeEnabled();
+
+      await type(label, label === 'Port' ? '2121' : 'ann');
+      expect(screen.getByRole('checkbox', { name: 'Connect without encryption' })).not.toBeChecked();
+      expect(connect()).toBeDisabled();
+    }
+  });
+
+  it('asks again after an attempt that was refused, without any field changed', async () => {
+    const { choose, type, sent, connect } = await open([], [new Error('Connection refused.')]);
+    await choose(FTP);
+    await type('Host', 'files.example.com');
+    await type('User', 'ann');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Connect without encryption' }));
+
+    await fireEvent.click(connect());
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Connect without encryption' })).not.toBeChecked());
+    expect(sent()).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Connection refused.');
+    expect(connect()).toBeDisabled();
+
+    await fireEvent.keyDown(screen.getByLabelText('User'), { key: 'Enter' });
+    expect(sent()).toHaveLength(1);
+
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Connect without encryption' }));
+    await fireEvent.click(connect());
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('asks again when the password question that followed is given up', async () => {
+    const ask: ConnectOutcome = { kind: 'secretNeeded', reason: null, secret: 'password', wrong: false, other: null };
+    const { remote, choose, type, connect } = await open([], [ask]);
+    await choose(FTP);
+    await type('Host', 'files.example.com');
+    await type('User', 'ann');
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Connect without encryption' }));
+
+    await fireEvent.click(connect());
+    await waitFor(() => expect(remote.prompt).toBeDefined());
+
+    remote.cancelSecret();
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Connect without encryption' })).not.toBeChecked());
+    expect(connect()).toBeDisabled();
   });
 
   it('asks again when the host or the protocol changes', async () => {

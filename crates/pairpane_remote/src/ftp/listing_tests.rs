@@ -273,3 +273,32 @@ fn a_target_that_is_too_long_is_not_kept_and_targets_are_only_kept_when_asked() 
 
     assert!(without.targets.is_empty());
 }
+
+#[test]
+fn where_links_lead_counts_in_the_same_total_as_the_names() {
+    let target = format!("/{}", "t".repeat(4000));
+    let text: String = (0..64)
+        .map(|number| format!("lrwxrwxrwx 1 u g 3 Nov 5 2018 l{number} -> {target}\n"))
+        .collect();
+    let limits = Limits {
+        line: 16 * 1024,
+        name_bytes: 64 * 1024,
+        ..Limits::STANDARD
+    };
+
+    // The names are 64 * 3 bytes: the targets (256 KiB) are what is over the total.
+    let error = run(Format::Unix, limits, text.as_bytes()).expect_err("too large");
+
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert_eq!(error.to_string(), "the folder is too large to list");
+
+    // The same lines are fine when the targets are not kept.
+    let never = AtomicBool::new(false);
+    let mut reading = how(Format::Unix, limits, &never);
+
+    reading.targets = false;
+
+    let listing = read(&mut Cursor::new(text.into_bytes()), &reading).expect("a listing");
+
+    assert_eq!(listing.entries.len(), 64);
+}

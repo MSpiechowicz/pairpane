@@ -12,7 +12,9 @@ mod hostile;
 mod jobs;
 mod lost;
 mod plain;
+mod room;
 mod tls;
+mod trickle;
 
 use std::io;
 use std::ops::Deref;

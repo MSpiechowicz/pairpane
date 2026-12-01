@@ -11,6 +11,7 @@
 //! ```
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -82,6 +83,11 @@ pub struct Script {
     pub(super) transfer_end: String,
     pub(super) stall_after: Option<u64>,
     pub(super) sentinel: Option<String>,
+    pub(super) trickle_greeting: bool,
+    pub(super) trickled: HashSet<String>,
+    pub(super) trickle_end: bool,
+    pub(super) hang_up_after_data: bool,
+    pub(super) max_connections: usize,
 }
 
 impl Default for Script {
@@ -101,6 +107,11 @@ impl Default for Script {
             transfer_end: "226 Transfer complete".to_owned(),
             stall_after: None,
             sentinel: None,
+            trickle_greeting: false,
+            trickled: HashSet::new(),
+            trickle_end: false,
+            hang_up_after_data: false,
+            max_connections: usize::MAX,
         }
     }
 }
@@ -199,11 +210,52 @@ impl Script {
         self
     }
 
+    /// Greets with a reply that never ends: `220-` and then one byte every [`TRICKLE`](super::session::TRICKLE), for as long
+    /// as the client listens. No read of the client waits long, and the reply is never complete.
+    pub fn trickle_greeting(mut self) -> Self {
+        self.trickle_greeting = true;
+
+        self
+    }
+
+    /// Answers the command `verb` the same way: a first reply that never ends (see [`trickle_greeting`](Self::trickle_greeting)).
+    pub fn trickle_reply(mut self, verb: &str) -> Self {
+        self.trickled.insert(verb.to_ascii_uppercase());
+
+        self
+    }
+
+    /// Sends the reply after the data of `LIST`, `NLST`, `MLSD` and `RETR` the same way: one byte at a time, without end.
+    pub fn trickle_transfer_end(mut self) -> Self {
+        self.trickle_end = true;
+
+        self
+    }
+
+    /// Hangs up on the control connection after the data of `LIST`, `NLST`, `MLSD` and `RETR`, in place of the closing reply
+    /// (a connection that a firewall dropped while the data was on its way).
+    pub fn hang_up_after_data(mut self) -> Self {
+        self.hang_up_after_data = true;
+
+        self
+    }
+
+    /// At most `most` control connections at a time: one that would be over gets `421` for a greeting. Can be changed while
+    /// the server runs ([`ScriptServer::allow_connections`]).
+    pub fn max_connections(mut self, most: usize) -> Self {
+        self.max_connections = most;
+
+        self
+    }
+
     /// Starts the server on a port of `127.0.0.1`.
     pub fn start(self) -> ScriptServer {
         let listener = TcpListener::bind((HOST, 0)).expect("a port");
         let port = listener.local_addr().expect("an address").port();
         let shared = Arc::new(Shared::default());
+
+        shared.max_connections.store(self.max_connections, Ordering::Relaxed);
+
         let script = Arc::new(self);
         let (kept, accepted) = (Arc::clone(&shared), Arc::clone(&shared));
 
@@ -237,6 +289,9 @@ pub(super) struct Shared {
     pub(super) stopping: AtomicBool,
     pub(super) connections: AtomicUsize,
     pub(super) data_connections: AtomicUsize,
+    /// Control connections being served now, and the most that are let in.
+    pub(super) live: AtomicUsize,
+    pub(super) max_connections: AtomicUsize,
     pub(super) commands: Mutex<Vec<String>>,
     sockets: Mutex<Vec<TcpStream>>,
 }
@@ -269,6 +324,11 @@ impl ScriptServer {
     /// Data connections accepted.
     pub fn data_connections(&self) -> usize {
         self.shared.data_connections.load(Ordering::Relaxed)
+    }
+
+    /// Lets in `most` control connections at a time from now on (see [`Script::max_connections`]).
+    pub fn allow_connections(&self, most: usize) {
+        self.shared.max_connections.store(most, Ordering::Relaxed);
     }
 }
 

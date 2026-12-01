@@ -1,6 +1,10 @@
 //! [`RemoteFs`] over an FTP site: the calls a pane's listing and a download make, each on a connection of the site that it
 //! holds until it is done.
 //!
+//! Every call ends in time on the clock, whatever pace the server keeps (see [`watch`](super::watch)): an exchange on the
+//! control connection within the request limit, a listing within [`Limits::listing_time`](super::Limits), and a call that is
+//! waiting when the site is closed at once.
+//!
 //! Reads are repeated once on a new connection when the old one turns out to be lost (the connections that were put away
 //! are let go of too: a server that dropped one has probably dropped them all). Nothing here changes the server: the other
 //! calls of [`RemoteFs`] are refused with `Unsupported`.
@@ -9,15 +13,17 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath, RemoteReader};
+use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemoteMeta, RemotePath, RemoteReader};
 use suppaftp::Status;
 
+use crate::error::{fail, timed_out};
 use crate::held::site_identity;
 
+use super::lease::Leased;
 use super::listing::{Format, Listing, Reading, read};
 use super::look::{self, wire};
 use super::reader;
-use super::site::{FtpSite, Leased};
+use super::site::FtpSite;
 
 /// The calls of one site. Blocking, and safe to call from several threads.
 pub(crate) struct FtpFs {
@@ -75,13 +81,22 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
         secure: lease.conn().secure,
     };
 
-    match read(&mut transfer, &how) {
-        Ok(listing) => {
-            lease.ask(false, |_| transfer.finish())?;
+    // The data connection is watched for the whole listing: a server that sends a byte per read never trips the limit of one.
+    let watch = lease.conn().watch(how.limits.listing_time);
+    let read = read(&mut transfer, &how);
+    let fired = watch.end();
+
+    match read {
+        Ok(listing) if !fired => {
+            lease.finish(transfer)?;
 
             Ok(listing)
         }
-        Err(error) => {
+        other => {
+            let error = match other {
+                Err(error) if !fired => error,
+                _ => timed_out(),
+            };
             let error = lease.data_failed(error);
 
             lease.abandon(transfer);
@@ -91,11 +106,23 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
     }
 }
 
+/// `dir` could not be entered: say so when it is a file (or leads to one), and not that it is not there.
+fn refine_missing(lease: &mut Leased, dir: &RemotePath, error: io::Error) -> io::Error {
+    if error.kind() != io::ErrorKind::NotFound || lease.spoiled() {
+        return error;
+    }
+
+    match look::stat(lease, dir) {
+        Ok(Some(meta)) if meta.kind != RemoteKind::Dir => fail(io::ErrorKind::NotADirectory, "this is not a folder"),
+        _ => error,
+    }
+}
+
 impl RemoteFs for FtpFs {
     site_identity!();
 
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
-        self.run(|lease| list(lease, dir, cancel, false))
+        self.run(|lease| list(lease, dir, cancel, false).map_err(|error| refine_missing(lease, dir, error)))
             .map(|listing| listing.entries)
     }
 

@@ -8,9 +8,16 @@
   }: {
     /** What the connection speaks. */
     protocol: RemoteProtocol;
-    /** The user accepted that a plain FTP connection is not encrypted; asked again for every attempt. */
+    /** The user accepted that a plain FTP connection is not encrypted; it holds for one attempt, and the dialog that owns it takes it back. */
     confirmed: boolean;
   } = $props();
+
+  let accept: HTMLInputElement | undefined = $state();
+
+  /** Takes the focus to the box that accepts plain FTP, when there is one. */
+  export function focus() {
+    accept?.focus();
+  }
 
   const CHOICES: { value: RemoteProtocol; label: string }[] = [
     { value: 'sftp', label: 'SFTP' },
@@ -28,7 +35,7 @@
 {#if protocol === 'ftp'}
   <div class="warning" role="note">
     <p>Plain FTP is not encrypted: your password and the files you open travel over the network as they are, and anyone on the way can read them.</p>
-    <label class="check"><input type="checkbox" bind:checked={confirmed} />Connect without encryption</label>
+    <label class="check"><input type="checkbox" bind:this={accept} bind:checked={confirmed} />Connect without encryption</label>
   </div>
 {/if}
 

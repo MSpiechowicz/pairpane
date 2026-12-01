@@ -70,6 +70,12 @@ pub(super) fn sign_in(
     }
 }
 
+/// `USER` and `PASS` by the library's own `login`, and not by `custom_command`, which logs the command it sends (the
+/// password with it) at debug level; `login` logs the user alone.
+///
+/// The library makes short-lived copies of the password that are not zeroized (its `Command::Pass`, the line it writes, and
+/// the buffers of the TLS library) and that this crate cannot reach. They live as long as the call does. What is kept
+/// (the site's copy, for the connections it opens later) is a [`Password`], which is zeroized when it is dropped.
 fn login(stream: &mut RustlsFtpStream, user: &str, password: &str) -> FtpResult<Signed> {
     match stream.login(user, password) {
         Ok(()) => Ok(Signed::In),

@@ -148,6 +148,7 @@ fn a_listing_that_is_too_large_is_refused_within_its_limit_and_the_site_goes_on(
         listing: 1024 * 1024,
         entries: usize::MAX,
         name_bytes: usize::MAX,
+        ..Limits::STANDARD
     };
     let endless = [
         // Lines without end.

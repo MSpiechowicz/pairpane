@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::ErrorKind;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use pairpane_core::model::{Answer, OpKind, Outcome, RemoteProtocol};
@@ -13,6 +14,7 @@ use pretty_assertions::assert_eq;
 use super::jobs::{Jobs, stalling_server, wait_in_the_file};
 use super::{Client, Ftp, assert_clean};
 use crate::Timeouts;
+use crate::test_server::ftp::Script;
 use crate::tests::down_rig::{long_ago, modified, set_times, tree};
 use crate::tests::path;
 use crate::tests::transfer_fs::pattern;
@@ -265,4 +267,19 @@ fn a_file_is_read_whole_for_a_viewer() {
         assert_eq!(error.kind(), ErrorKind::NotFound, "{hidden:?}");
         ftp.assert_clean(&error);
     }
+}
+
+#[test]
+fn a_read_into_nothing_does_not_end_the_file() {
+    let client = Client::new();
+    let server = Script::new().file(b"hello".to_vec()).start();
+    let fs = client.fs_on(RemoteProtocol::Ftp, server.port());
+    let mut reader = fs.open_read(&path("/f.bin")).expect("a file");
+    let cancel = AtomicBool::new(false);
+    let mut buffer = [0_u8; 16];
+
+    assert_eq!(reader.read(&mut [], &cancel).expect("nothing"), 0);
+    assert_eq!(reader.read(&mut buffer, &cancel).expect("the file"), 5);
+    assert_eq!(&buffer[..5], b"hello");
+    assert_eq!(reader.read(&mut buffer, &cancel).expect("the end"), 0);
 }
