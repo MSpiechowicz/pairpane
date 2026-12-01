@@ -12,7 +12,8 @@
 //! look elsewhere, but no data from another file reaches the copy. Listing by handle would close that window too.
 #![allow(
     unsafe_code,
-    reason = "the calls of FindFirstStreamW, FindNextStreamW, FindClose and GetLastError; see `names`"
+    reason = "the calls of FindFirstStreamW, FindNextStreamW, FindClose and GetLastError (see `names`), and of \
+              GetVolumeInformationByHandleW (see `holds_streams`)"
 )]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
@@ -40,7 +41,7 @@ pub(super) fn may_drop(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub(super) use imp::carry;
+pub(super) use imp::{carry, holds_streams};
 
 #[cfg(windows)]
 mod imp {
@@ -49,19 +50,25 @@ mod imp {
     use std::io::{self, Read, Write};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
     use std::path::Path;
 
     use windows_sys::Win32::Foundation::{
         ERROR_HANDLE_EOF, ERROR_INVALID_PARAMETER, GetLastError, INVALID_HANDLE_VALUE,
     };
+
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_OPEN_REPARSE_POINT, FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard,
-        WIN32_FIND_STREAM_DATA,
+        GetVolumeInformationByHandleW, WIN32_FIND_STREAM_DATA,
     };
 
     use super::super::extras::NotKept;
     use super::super::identity::FileId;
     use super::{may_drop, stream_name};
+
+    /// The flag of a file system that holds named streams (`FILE_NAMED_STREAMS`, in a part of `windows-sys` this crate does
+    /// not build).
+    const FILE_NAMED_STREAMS: u32 = 0x0004_0000;
 
     /// The main stream of every file, which is its content.
     const MAIN: &str = "::$DATA";
@@ -178,6 +185,29 @@ mod imp {
         joined.push(name);
         joined.push(":$DATA");
         joined
+    }
+
+    /// Whether the volume of the open file `file` holds named streams. `true` when the system does not say: a caller that
+    /// treats a volume without streams as nothing to do then fails rather than skips.
+    pub(in crate::ops) fn holds_streams(file: &File) -> bool {
+        let mut flags = 0_u32;
+
+        // SAFETY: `file` is an open handle that outlives the call; every buffer is null with a size of 0, which the call
+        // allows, and `flags` is a writable `u32` for the file system's flags.
+        let told = unsafe {
+            GetVolumeInformationByHandleW(
+                file.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut flags,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+
+        told == 0 || flags & FILE_NAMED_STREAMS != 0
     }
 
     /// The names of the streams of the file at `path`, as listed (`:name:$DATA`).

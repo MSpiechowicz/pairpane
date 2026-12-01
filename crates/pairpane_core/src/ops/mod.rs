@@ -421,6 +421,12 @@ pub fn create_file(folder: &Path, name: &str) -> io::Result<PathBuf> {
     items::create_file(folder, name)
 }
 
+/// Marks the file `file`, just written at `path` with bytes from a server, as downloaded from the internet (the minimal
+/// marker of `origin`; nothing on Linux). Best effort: for a copy that is not meant to stay, such as the viewer's.
+pub fn mark_downloaded(file: &std::fs::File, path: &Path) {
+    origin::Origin::downloaded().apply(file, path);
+}
+
 /// Whether the system would run a file with this `name` when it is opened: a program or a script, by its extension
 /// (case does not matter). A fixed list on every system, so the answer does not depend on where the app runs.
 #[must_use]

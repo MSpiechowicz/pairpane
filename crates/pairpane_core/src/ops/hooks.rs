@@ -37,6 +37,8 @@ pub(super) struct Hooks {
     /// Every copy of a file fails with "already exists" once its data is written, as an error after the temporary
     /// file was made, which must not look like a taken name.
     pub(super) taken_after_data: bool,
+    /// The marker of a file or folder downloaded from a server cannot be written, as on a volume that refuses it.
+    pub(super) fail_marker: bool,
     /// The flush to the disk of a file a move copied fails, as a full disk or a network share reports at that point.
     pub(super) fail_flush: bool,
     /// Called with the path of the source of a move once its copy is committed, before the source is removed: a test

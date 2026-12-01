@@ -19,7 +19,7 @@ use std::io::{self, Write};
 use pairpane_core::archive::MAX_VIEW_ENTRY;
 use pairpane_core::listing::platform;
 use pairpane_core::model::{IpcErrorCode, SiteId, ViewOpened};
-use pairpane_core::ops::{Fetched, fetch_server_file};
+use pairpane_core::ops::{Fetched, fetch_server_file, mark_downloaded};
 use pairpane_core::vfs::{RemoteFs, RemotePath};
 use pairpane_core::view::{self as files, Opened, refusal};
 use tauri::State;
@@ -116,6 +116,8 @@ impl Copy {
     fn create(local: &str) -> io::Result<Self> {
         let scratch = Scratch::create(local).map_err(not_copied)?;
         let file = scratch.open_file().map_err(not_copied)?;
+        // Should the copy outlive the viewer (Windows cannot always delete it), it is still known as downloaded.
+        mark_downloaded(&file, &scratch.folder.join(local));
 
         Ok(Self { file, scratch })
     }
