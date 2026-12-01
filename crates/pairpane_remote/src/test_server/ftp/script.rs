@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::HOST;
+use super::script_writes::{WriteLog, Writes};
 use super::session;
 
 /// Bytes a data connection sends.
@@ -68,7 +69,9 @@ impl From<&str> for Payload {
 ///
 /// Without more, the server greets with `220`, takes any user and password, lists the features `EPSV`, `SIZE`, `MDTM`
 /// and `MLST`, has `/` as its folder, and answers `PASV`/`EPSV` with a data port on `127.0.0.1` that serves the payload
-/// of the data command that follows (`LIST` and `NLST` the listing, `MLSD` the MLSD listing, `RETR` the file).
+/// of the data command that follows (`LIST` and `NLST` the listing, `MLSD` the MLSD listing, `RETR` the file, `STOR`
+/// takes the upload and keeps only a log of it; see [`script_writes`](super::script_writes)). The commands that change
+/// things (`RNFR`, `RNTO`, `MKD`, `DELE`, `RMD`, `SITE`, `MFMT`) are answered with success.
 #[derive(Clone, Debug)]
 pub struct Script {
     pub(super) greeting: String,
@@ -91,6 +94,7 @@ pub struct Script {
     pub(super) hang_up_after_data: bool,
     pub(super) end_after_close: bool,
     pub(super) max_connections: usize,
+    pub(super) writes: Writes,
 }
 
 impl Default for Script {
@@ -117,6 +121,7 @@ impl Default for Script {
             hang_up_after_data: false,
             end_after_close: false,
             max_connections: usize::MAX,
+            writes: Writes::default(),
         }
     }
 }
@@ -316,13 +321,14 @@ pub(super) struct Shared {
     pub(super) live: AtomicUsize,
     pub(super) max_connections: AtomicUsize,
     pub(super) commands: Mutex<Vec<String>>,
+    pub(super) writes: WriteLog,
     sockets: Mutex<Vec<TcpStream>>,
 }
 
 /// A running scripted server. Dropping it stops it and hangs up on its clients.
 pub struct ScriptServer {
     port: u16,
-    shared: Arc<Shared>,
+    pub(super) shared: Arc<Shared>,
 }
 
 impl ScriptServer {

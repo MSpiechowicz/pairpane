@@ -31,6 +31,7 @@ impl FtpFixture {
             tls,
             password: Some(PASSWORD.to_owned()),
             cert,
+            chmod: true,
         });
 
         Self {

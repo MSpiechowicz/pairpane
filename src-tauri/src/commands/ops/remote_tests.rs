@@ -1,10 +1,16 @@
 //! Tests of `ops_remote`: what is refused before any job exists, and a download from a server in this process. The
 //! upload has its own tests.
 
+use std::io;
+use std::sync::atomic::AtomicBool;
+
 use pairpane_core::model::{IpcErrorCode, OpKind, Outcome, SiteId, TransferPlace};
+use pairpane_core::ops::MOVE_NEEDS_EXACT;
+use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath};
 use tauri::async_runtime::block_on;
 
-use super::tests::{added_job, running, wait_for_end};
+use super::remote::Plan;
+use super::tests::{added_job, received, running, wait_for_end};
 use super::*;
 use crate::commands::remote::Remotes;
 use crate::commands::remote::fixtures::{Fixture, without_pool};
@@ -186,4 +192,106 @@ fn a_download_move_removes_the_file_from_the_server() {
         b"gone soon"
     );
     assert!(!fixture.server.root.path().join("data/moved.txt").exists());
+}
+
+/// A server in name only, which takes a move or not as it is told; nothing is ever read from it.
+struct Gate {
+    moves: bool,
+}
+
+impl RemoteFs for Gate {
+    fn site(&self) -> SiteId {
+        SiteId(1)
+    }
+
+    fn label(&self) -> &str {
+        "gate"
+    }
+
+    fn can_move(&self) -> bool {
+        self.moves
+    }
+
+    fn read_dir(&self, _dir: &RemotePath, _cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
+        never()
+    }
+
+    fn stat(&self, _path: &RemotePath) -> io::Result<Option<RemoteMeta>> {
+        never()
+    }
+
+    fn read_link(&self, _path: &RemotePath) -> io::Result<String> {
+        never()
+    }
+}
+
+/// The answer of a server that is asked nothing in these tests.
+fn never<T>() -> io::Result<T> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// The checked transfer of `a` between this computer's `local` folder and "/data" on a server, down or up.
+fn plan(down: bool, local: &str) -> Plan {
+    let dir = RemotePath::new("/data").expect("a path");
+    let names = names(&["a"]);
+
+    if down {
+        Plan::Down {
+            dir,
+            to: local.into(),
+            names,
+        }
+    } else {
+        Plan::Up {
+            from: local.into(),
+            dir,
+            names,
+        }
+    }
+}
+
+fn announced(events: &Arc<Mutex<Vec<OpsEvent>>>) -> usize {
+    received(events)
+        .iter()
+        .filter(|event| matches!(event, OpsEvent::Added { .. }))
+        .count()
+}
+
+#[test]
+fn a_move_is_refused_with_a_fixed_text_by_a_server_that_takes_copies_only() {
+    let (ops, target, events) = running();
+    let local = target.path().to_string_lossy().into_owned();
+    let copy_only: Arc<dyn RemoteFs> = Arc::new(Gate { moves: false });
+
+    for down in [true, false] {
+        let error = ops
+            .queue(OpKind::Move, plan(down, &local), Arc::clone(&copy_only), false)
+            .expect_err("refused");
+
+        assert_eq!(error.code(), IpcErrorCode::CopyOnly, "down: {down}");
+        assert_eq!(
+            serde_json::to_value(&error).expect("serializable")["message"],
+            MOVE_NEEDS_EXACT
+        );
+    }
+    assert_eq!(announced(&events), 0, "nothing was queued");
+
+    for down in [true, false] {
+        ops.queue(OpKind::Copy, plan(down, &local), Arc::clone(&copy_only), false)
+            .expect("a copy is taken");
+    }
+    assert_eq!(announced(&events), 2);
+}
+
+#[test]
+fn a_move_is_queued_for_a_server_that_takes_moves() {
+    let (ops, target, events) = running();
+    let local = target.path().to_string_lossy().into_owned();
+    let exact: Arc<dyn RemoteFs> = Arc::new(Gate { moves: true });
+
+    for down in [true, false] {
+        ops.queue(OpKind::Move, plan(down, &local), Arc::clone(&exact), false)
+            .expect("a move is taken");
+    }
+    assert_eq!(announced(&events), 2);
 }

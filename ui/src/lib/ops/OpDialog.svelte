@@ -49,7 +49,13 @@
     }
   }
 
-  async function submit() {
+  /** A move to or from a server that cannot tell the exact size and time of a file was refused: it can still be copied. */
+  const copyInstead = $derived(request.kind === 'remote' && request.move && submission.failureCode === 'copyOnly');
+
+  const submit = () => start(request);
+
+  /** Asks for `asked`, which is `request` or, for Copy instead, the same as a copy. */
+  async function start(asked: OpRequest) {
     if (submission.busy || value.trim() === '') {
       return;
     }
@@ -61,17 +67,17 @@
     }
 
     await submission.run(async () => {
-      let asked = false;
+      let sent = false;
       let done;
       try {
         done = await perform(
-          watched(ipc, () => (asked = true)),
-          request,
+          watched(ipc, () => (sent = true)),
+          asked,
           value,
           verify,
         );
       } catch (error) {
-        if (asked) {
+        if (sent) {
           onFailed?.();
         }
         throw error;
@@ -84,6 +90,12 @@
       onDone(done.name);
     });
   }
+
+  const copy = () => {
+    if (request.kind === 'remote') {
+      void start({ ...request, move: false });
+    }
+  };
 
   function onkeydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
@@ -114,7 +126,15 @@
   {#if spec.hint}
     <p class="hint">{spec.hint}</p>
   {/if}
-  <DialogFooter failure={submission.failure} busy={submission.busy} confirm={spec.confirm} onConfirm={submit} onCancel={submission.close} />
+  <DialogFooter
+    failure={submission.failure}
+    busy={submission.busy}
+    confirm={spec.confirm}
+    alternate={copyInstead ? 'Copy instead' : undefined}
+    onConfirm={submit}
+    onAlternate={copy}
+    onCancel={submission.close}
+  />
 </Modal>
 
 <style>

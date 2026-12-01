@@ -7,11 +7,12 @@
 //! takes the pool's lock); a site that is gone is a fixed error, never a job that fails later. The engine does the
 //! rest, on its own worker.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use pairpane_core::model::{IpcErrorCode, JobId, OpKind, SiteId, TransferPlace};
-use pairpane_core::ops::{Request, check_server_name};
-use pairpane_core::vfs::{RemotePath, is_remote_name};
+use pairpane_core::ops::{MOVE_NEEDS_EXACT, Request, check_server_name};
+use pairpane_core::vfs::{RemoteFs, RemotePath, is_remote_name};
 use tauri::State;
 
 use super::{Ops, check_name, failed, unique_names, unnamed};
@@ -53,27 +54,62 @@ impl Ops {
                 "only a copy or a move goes between a server and this computer",
             ));
         }
-        let request = match direction(from, to)? {
+        let (plan, site) = match direction(from, to)? {
             Way::Down { site, dir, to } => {
                 let dir = server_folder(&dir)?;
                 let to = resolve(Some(to), None)?;
                 let names = unique_names(names, |name| if is_remote_name(name) { Ok(()) } else { Err(unnamed()) })?;
-                let fs = remotes.fs_of(site).await?;
 
-                Request::download(kind, fs, dir, names, to, verify)
+                (Plan::Down { dir, to, names }, site)
             }
             Way::Up { from, site, dir } => {
                 let dir = server_folder(&dir)?;
                 let from = resolve(Some(from), None)?;
                 let names = unique_names(names, |name| check_upload_name(&from, name))?;
-                let fs = remotes.fs_of(site).await?;
 
-                Request::upload(kind, from, names, fs, dir, verify)
+                (Plan::Up { from, dir, names }, site)
             }
+        };
+        let fs = remotes.fs_of(site).await?;
+
+        self.queue(kind, plan, fs, verify)
+    }
+
+    /// Queues the checked `plan` against the `fs` of its site, unless the server takes no move and this is one.
+    pub(super) fn queue(&self, kind: OpKind, plan: Plan, fs: Arc<dyn RemoteFs>, verify: bool) -> CommandResult<JobId> {
+        check_move(kind, fs.as_ref())?;
+
+        let request = match plan {
+            Plan::Down { dir, to, names } => Request::download(kind, fs, dir, names, to, verify),
+            Plan::Up { from, dir, names } => Request::upload(kind, from, names, fs, dir, verify),
         };
 
         self.engine.submit(request).map_err(failed)
     }
+}
+
+/// A move to or from a server that does not tell the exact size and time of a file is refused with a fixed text, before
+/// anything is queued: a move removes the original only after comparing them (`RemoteFs::can_move`). A copy is not asked.
+fn check_move(kind: OpKind, fs: &dyn RemoteFs) -> CommandResult<()> {
+    if kind == OpKind::Move && !fs.can_move() {
+        return Err(CommandError::new(IpcErrorCode::CopyOnly, MOVE_NEEDS_EXACT));
+    }
+
+    Ok(())
+}
+
+/// A checked transfer, ready for the site's file system.
+pub(super) enum Plan {
+    Down {
+        dir: RemotePath,
+        to: PathBuf,
+        names: Vec<String>,
+    },
+    Up {
+        from: PathBuf,
+        dir: RemotePath,
+        names: Vec<String>,
+    },
 }
 
 /// The two ways a transfer goes, with the places it is between.

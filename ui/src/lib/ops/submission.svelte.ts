@@ -1,3 +1,4 @@
+import type { IpcErrorCode } from '$lib/ipc/bindings/IpcErrorCode';
 import { IpcFailure } from '$lib/ipc/transport';
 
 /**
@@ -7,6 +8,8 @@ import { IpcFailure } from '$lib/ipc/transport';
 export class Submission {
   busy = $state(false);
   failure = $state<string | undefined>();
+  /** The category of the backend's refusal that is `failure`; none for a refusal of the page's own. */
+  failureCode = $state<IpcErrorCode | undefined>();
 
   readonly #leave: () => void;
 
@@ -30,10 +33,13 @@ export class Submission {
 
     this.busy = true;
     this.failure = undefined;
+    this.failureCode = undefined;
     try {
       await work();
     } catch (error) {
-      this.failure = IpcFailure.from(error).message;
+      const failure = IpcFailure.from(error);
+      this.failure = failure.message;
+      this.failureCode = failure.code;
     } finally {
       this.busy = false;
     }
@@ -42,6 +48,7 @@ export class Submission {
   /** Shows a refusal the page found itself, before anything was asked. */
   refuse(message: string) {
     this.failure = message;
+    this.failureCode = undefined;
   }
 }
 
