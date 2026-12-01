@@ -1,3 +1,10 @@
+# [0.42.0](https://github.com/MSpiechowicz/pairpane/compare/v0.41.0...v0.42.0) (2026-12-01)
+
+
+### Features
+
+* **remote:** mark files downloaded from a server as coming from the internet (#101) ([598cf02](https://github.com/MSpiechowicz/pairpane/commit/598cf021b91a65e5341c5f46e41463e4fb5aaf21)), closes [#92](https://github.com/MSpiechowicz/pairpane/issues/92)
+
 # [0.41.0](https://github.com/MSpiechowicz/pairpane/compare/v0.40.0...v0.41.0) (2026-11-30)
 
 
