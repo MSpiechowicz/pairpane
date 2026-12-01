@@ -2,14 +2,17 @@
 //! that certificate (its SHA-256), on the control connection and on every data connection, and for nothing else: not for
 //! another certificate, not before the pin was given, and not for a server that is connected under another pin.
 
+use std::fs;
 use std::io::{self, ErrorKind};
+use std::sync::atomic::AtomicBool;
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, RemoteProtocol, SecretKind};
+use pairpane_core::vfs::WriteEnd;
 use pretty_assertions::assert_eq;
 
 use super::ftp::{Ftp, PASSWORD, list, names, read_file};
-use super::{Prompt, needed};
+use super::{Prompt, needed, path};
 use crate::test_server::ftp::{CertKind, FtpSettings, Tls};
 use crate::{CertPin, CertProblem, Secret, refused_certificate};
 
@@ -293,4 +296,35 @@ fn a_saved_password_is_offered_to_a_server_held_by_a_pin_and_to_no_other() {
     assert!(matches!(outcome, ConnectOutcome::Connected { .. }), "{outcome:?}");
     assert_eq!(asked.get(), 1);
     assert_eq!(ftp.server.passwords(), [PASSWORD]);
+}
+
+#[test]
+fn files_written_and_moved_go_over_data_connections_that_are_held_to_the_pin() {
+    let ftp = serving(CertKind::SelfSigned, Tls::Required);
+    let pin = pin_of(&ftp);
+    let outcome = connect(&ftp, Some(&pin), Some(PASSWORD)).expect("connected");
+    let fs = site_of(&ftp, outcome);
+    let never = AtomicBool::new(false);
+
+    // The server refuses the data of a store without TLS (`PROT P`), and the certificate of it is judged on its own.
+    let mut writer = fs.create_new(&path("/up.bin"), 0o600).expect("created");
+
+    writer.write(b"over a pinned TLS", &never).expect("written");
+
+    let end = WriteEnd {
+        mode: 0o640,
+        modified_s: None,
+        sync: true,
+    };
+
+    assert_eq!(writer.finish(&end, &never).meta.expect("whole").size, 17);
+    assert_eq!(
+        fs::read(ftp.server.root().join("up.bin")).expect("file"),
+        b"over a pinned TLS"
+    );
+
+    assert!(fs.can_move(), "FTPS moves");
+    fs.rename(&path("/up.bin"), &path("/moved.bin")).expect("moved");
+    assert_eq!(read_file(&*fs, "/moved.bin").expect("a file"), b"over a pinned TLS");
+    assert!(!ftp.server.root().join("up.bin").exists());
 }
