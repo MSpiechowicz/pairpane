@@ -1,3 +1,10 @@
+# [0.45.0](https://github.com/MSpiechowicz/pairpane/compare/v0.44.0...v0.45.0) (2026-12-01)
+
+
+### Features
+
+* **remote:** saved FTP and FTPS connections with certificate pinning (#104) ([b947af9](https://github.com/MSpiechowicz/pairpane/commit/b947af9eacfbd238d61a3303b1211f3717abbd61)), closes [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96)
+
 # [0.44.0](https://github.com/MSpiechowicz/pairpane/compare/v0.43.0...v0.44.0) (2026-12-01)
 
 
