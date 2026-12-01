@@ -17,6 +17,7 @@ use crate::commands::remote::fixtures::{BAD_FOLDERS, Fixture, bad_names, not_fil
 use crate::commands::testing::wait_until;
 use crate::error::CommandResult;
 
+mod ftp;
 mod places;
 
 /// `remote_edit_open` as the page calls it, for files of at most `most` bytes.

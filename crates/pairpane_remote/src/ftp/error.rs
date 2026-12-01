@@ -25,6 +25,12 @@ pub(super) fn secure() -> io::Error {
     fail(io::ErrorKind::Other, "the secure connection could not be set up")
 }
 
+/// What a server that does not do what was asked says (`500`, `502`, `504`), and what a caller says of what it knows a server
+/// cannot do.
+pub(super) fn unsupported() -> io::Error {
+    fail(io::ErrorKind::Unsupported, "the server does not support this")
+}
+
 /// What a reply that no other line here names says.
 const REFUSED: &str = "the server refused it";
 
@@ -62,7 +68,9 @@ pub(super) fn from_reply(code: u32, looks: bool) -> io::Error {
             "the server asks for an account, which is not supported",
         ),
         530 => fail(io::ErrorKind::PermissionDenied, "permission denied"),
-        500 | 502 | 504 => fail(io::ErrorKind::Unsupported, "the server does not support this"),
+        500 | 502 | 504 => unsupported(),
+        552 => fail(io::ErrorKind::StorageFull, "the server's storage limit is used up"),
+        452 => fail(io::ErrorKind::StorageFull, "the server has no room for it"),
         553 => fail(io::ErrorKind::InvalidInput, "the server does not accept this name"),
         _ => fail(io::ErrorKind::Other, REFUSED),
     }

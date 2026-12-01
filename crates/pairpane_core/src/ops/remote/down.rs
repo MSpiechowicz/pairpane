@@ -65,6 +65,11 @@ struct Alias {
 
 impl Run<'_> {
     pub(super) fn download(&mut self, job: &RemoteJob) -> Result<(), Stop> {
+        // Before anything is written here or removed there: a move needs what the server does not tell.
+        if self.moving() && !job.fs.can_move() {
+            return Err(refusal(io::ErrorKind::Unsupported, job.fs.move_refusal()).into());
+        }
+
         let request = &self.job.request;
 
         platform::check_folder(&request.to).map_err(|reason| refusal(io::ErrorKind::InvalidInput, reason))?;
@@ -88,7 +93,7 @@ impl Run<'_> {
         };
 
         // The target is made and the probe laid; nothing of the server is written yet, and a refusal here undoes both.
-        refuse_if_alias(&down, &job.dir.join(down.probe)?)?;
+        refuse_if_alias(&down, &job.dir.join(down.probe)?, self.moving())?;
         let items = self.look_up(&mut down, &job.dir)?;
 
         self.phase(JobPhase::Scanning);
@@ -374,8 +379,19 @@ impl Run<'_> {
 }
 
 /// Fails the job when the server's file `probe` is there: the target folder is the folder of the items.
-fn refuse_if_alias(down: &Down<'_>, probe: &RemotePath) -> Result<(), Stop> {
-    if down.fs.lstat(probe)?.is_some() {
+///
+/// A server that cannot be asked about the name (`Unsupported`: an FTP server with no `MLST` whose `SIZE` it does not do) is
+/// taken to have no such file in a copy only. There the server is only read from, the probe only tells that the target is
+/// inside the folder of the items, and an alias it did not tell reaches the ordinary question about a target that exists.
+/// A move removes from the server what it copied, and an alias that was not told could remove the only copy: it is refused,
+/// before anything is written here or removed there. Every other failure is still the job's.
+fn refuse_if_alias(down: &Down<'_>, probe: &RemotePath, moving: bool) -> Result<(), Stop> {
+    let found = match down.fs.lstat(probe) {
+        Err(error) if !moving && error.kind() == io::ErrorKind::Unsupported => None,
+        other => other?,
+    };
+
+    if found.is_some() {
         return Err(refusal(
             io::ErrorKind::InvalidInput,
             "the folder of the items is the target folder",

@@ -11,7 +11,7 @@ use pretty_assertions::assert_eq;
 use super::super::testing::{read, tree};
 use super::replace::{NEW_MAYBE, OLD_KEPT, OLD_LEFT, OLD_MAYBE};
 use super::save::{MODE_NOT_TAKEN, NOT_ANSWERED_AFTER, NOT_ANSWERED_BEFORE, NOT_THE_TEXT, NOT_WHOLE};
-use super::save_tests::{assert_untouched, save, save_now, saved, temporary, told, with_old};
+use super::save_tests::{assert_untouched, forbid_creating, save, save_now, saved, temporary, told, with_old};
 use super::testing::{Fake, Switches};
 
 #[test]
@@ -75,6 +75,34 @@ fn a_failure_before_the_file_is_put_in_place_leaves_the_old_file_and_nothing_els
         assert_eq!(server.renames(), 0, "{what}: nothing was moved");
         assert_untouched(&server, what);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_private_file_is_not_written_where_the_server_makes_files_open_and_takes_no_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = with_old();
+    fs::set_permissions(server.at("a.txt"), fs::Permissions::from_mode(0o600)).expect("mode");
+    server.switch(|switches| {
+        switches.open_files = true;
+        switches.mode_known_unsettable = true;
+    });
+    // A file made at all would fail with another error than the refusal.
+    forbid_creating(&server);
+
+    let error = save_now(&server, "a.txt", b"new text").expect_err("refused");
+
+    assert_eq!(told(&error), (ErrorKind::Unsupported, MODE_NOT_TAKEN.to_owned()));
+    assert_eq!(server.renames(), 0);
+    assert_untouched(&server, "private, refused early");
+
+    // A file that is not private has nothing to keep: it is saved.
+    fs::set_permissions(server.at("a.txt"), fs::Permissions::from_mode(0o644)).expect("mode");
+    server.switch(|switches| switches.create_errors.clear());
+
+    saved(save_now(&server, "a.txt", b"new text"));
+    assert_eq!(read(&server.at("a.txt")), b"new text");
 }
 
 #[test]

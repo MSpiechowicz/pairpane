@@ -27,6 +27,7 @@ use tokio::sync::watch;
 
 use super::Limits;
 use super::error::{code_of, from_ftp};
+use super::mlsx;
 use super::signin::{Signed, check_password, sign_in};
 use super::target::FtpTarget;
 use super::tls::{Slot, Tls};
@@ -68,6 +69,11 @@ pub(super) struct Features {
     pub(super) machine: bool,
     /// `EPSV`: the extended passive mode, which names no address (the server's own is used).
     pub(super) epsv: bool,
+    /// `MFMT`: the time of a file can be set (see [`attrs`](super::attrs)).
+    pub(super) mfmt: bool,
+    /// `MLST` and `MLSD` give the size and the time of modification: they were asked for and the server took them, or the
+    /// server lists them among the facts it has. Only meaningful with `machine`.
+    pub(super) facts: bool,
 }
 
 /// An open connection that is signed in.
@@ -185,15 +191,17 @@ fn data_socket(address: SocketAddr, connect: Duration, cut: &Cut) -> FtpResult<T
     Ok(socket)
 }
 
-/// An option the server may refuse: only a failure of the connection is an error.
-fn option(stream: &mut Stream, command: &str) -> FtpResult<()> {
+/// An option the server may refuse: only a failure of the connection is an error. Whether it took it.
+fn option(stream: &mut Stream, command: &str) -> FtpResult<bool> {
     match stream.custom_command(command, &[Status::CommandOk]) {
-        Ok(_) | Err(FtpError::UnexpectedResponse(_)) => Ok(()),
+        Ok(_) => Ok(true),
+        Err(FtpError::UnexpectedResponse(_)) => Ok(false),
         Err(error) => Err(error),
     }
 }
 
-/// The names of the features the server lists (`FEAT`); none for a server that does not know the command.
+/// The features the server lists (`FEAT`), each as its line says it (`MLST type*;size*;`); none for a server that does not
+/// know the command.
 ///
 /// The library's own `feat` reads on after a reply of one line (`211 No features`, which RFC 2389 allows) for lines that
 /// never come, and the connection fails when its read times out. So the reply is asked for as one the library does not
@@ -207,8 +215,8 @@ fn features_listed(stream: &mut Stream) -> FtpResult<Vec<String>> {
 
             Ok(inside
                 .iter()
-                .filter_map(|line| line.split_whitespace().next())
-                .map(str::to_owned)
+                .map(|line| line.trim().to_owned())
+                .filter(|line| !line.is_empty())
                 .collect())
         }
         Ok(_) | Err(FtpError::UnexpectedResponse(_)) => Ok(Vec::new()),
@@ -331,13 +339,22 @@ fn handshake(
     step(&stream)?;
 
     let listed = features_listed(&mut stream).map_err(fail_with)?;
-    let has = |name: &str| {
-        !dial.hidden.iter().any(|hidden| hidden.eq_ignore_ascii_case(name))
-            && listed.iter().any(|listed| listed.eq_ignore_ascii_case(name))
+    let line_of = |name: &str| {
+        listed
+            .iter()
+            .find(|line| {
+                line.split_whitespace()
+                    .next()
+                    .is_some_and(|first| first.eq_ignore_ascii_case(name))
+            })
+            .filter(|_| !dial.hidden.iter().any(|hidden| hidden.eq_ignore_ascii_case(name)))
     };
-    let features = Features {
+    let has = |name: &str| line_of(name).is_some();
+    let mut features = Features {
         machine: has("MLST"),
         epsv: has("EPSV") && !dial.pasv_only.load(Ordering::Relaxed),
+        mfmt: has("MFMT"),
+        facts: false,
     };
 
     if has("UTF8") {
@@ -347,7 +364,11 @@ fn handshake(
 
     if features.machine {
         step(&stream)?;
-        option(&mut stream, "OPTS MLST type;size;modify;UNIX.mode;").map_err(fail_with)?;
+
+        // A server that refuses the choice of facts may still give the two a move compares by default.
+        let chosen = option(&mut stream, "OPTS MLST type;size;modify;UNIX.mode;").map_err(fail_with)?;
+
+        features.facts = mlsx::facts_in_use(chosen, line_of("MLST").map(String::as_str));
     }
 
     stream.set_mode(if features.epsv {
@@ -378,6 +399,11 @@ fn handshake(
 }
 
 impl FtpConn {
+    /// The server tells a file's exact size and time over this connection: it has `MLST` and its facts include both.
+    pub(super) fn exact(&self) -> bool {
+        self.features.machine && self.features.facts
+    }
+
     /// What `error` of this connection says (see [`Slot::explain`]).
     pub(super) fn explain(&self, error: &FtpError, looks: bool) -> io::Error {
         self.slot.explain(error, looks)

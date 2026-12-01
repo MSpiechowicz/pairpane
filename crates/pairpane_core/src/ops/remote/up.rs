@@ -151,6 +151,11 @@ impl Visitor for Uploader<'_> {
 
 impl Run<'_> {
     pub(super) fn upload(&mut self, job: &RemoteJob) -> Result<(), Stop> {
+        // Before anything is written to the server or removed here: a move needs what the server does not tell.
+        if self.moving() && !job.fs.can_move() {
+            return Err(refusal(io::ErrorKind::Unsupported, job.fs.move_refusal()).into());
+        }
+
         let from = self.open_folders(&[&self.job.request.from])?;
         let parent = Held::root(&from)?;
 

@@ -3,15 +3,18 @@
 //! when it starts ([`cert`]); nothing here is real, and nothing touches the user's files.
 //!
 //! Three more servers help the tests: [`FtpProxy`] sits in front of the control port and can hang up on the client,
-//! [`ScriptServer`] answers with what a test wrote down (a hostile or odd server), and [`Certs`] are the certificates
-//! alone.
+//! [`ScriptServer`] answers with what a test wrote down (a hostile or odd server, also one that takes uploads), and
+//! [`Certs`] are the certificates alone.
 
 pub mod cert;
+mod chmod;
 #[cfg(test)]
 mod probe;
 mod proxy;
 mod script;
+mod script_writes;
 mod session;
+mod store;
 #[cfg(test)]
 mod tls_tests;
 
@@ -33,6 +36,7 @@ use unftp_sbe_fs::Filesystem;
 pub use self::cert::{CertKind, Certs};
 pub use self::proxy::FtpProxy;
 pub use self::script::{Payload, Script, ScriptServer};
+pub use self::script_writes::Received;
 
 /// The user name the server accepts, and any other that begins with it (`me2`).
 pub const USER: &str = "me";
@@ -60,6 +64,9 @@ pub struct FtpSettings {
     pub password: Option<String>,
     /// The certificate it serves when [`tls`](Self::tls) is not `Off`.
     pub cert: CertKind,
+    /// Whether `SITE CHMOD <octal> <path>` is there (it is not part of `libunftp`; see [`chmod`]). Without it the server
+    /// answers `502` like one that does not have the command. On a system without Unix modes it is `502` either way.
+    pub chmod: bool,
 }
 
 impl Default for FtpSettings {
@@ -68,6 +75,7 @@ impl Default for FtpSettings {
             tls: Tls::Offered,
             password: Some("correct horse".to_owned()),
             cert: CertKind::Trusted,
+            chmod: true,
         }
     }
 }
@@ -125,6 +133,7 @@ struct Build {
     certs: Option<(PathBuf, PathBuf)>,
     passive: std::ops::RangeInclusive<u16>,
     authenticator: Arc<Accepting>,
+    chmod: bool,
 }
 
 impl Build {
@@ -143,6 +152,10 @@ impl Build {
             if self.tls == Tls::Required {
                 builder = builder.ftps_required(FtpsRequired::All, FtpsRequired::All);
             }
+        }
+
+        if self.chmod {
+            builder = builder.site_command("CHMOD", chmod::Chmod::new(self.root.clone()));
         }
 
         builder.build().expect("an FTP server")
@@ -191,6 +204,7 @@ impl FtpTestServer {
                 password: settings.password,
                 counts: Arc::clone(&counts),
             }),
+            chmod: settings.chmod,
         };
         let listener = std::net::TcpListener::bind((HOST, 0)).expect("a port");
         let addr = listener.local_addr().expect("an address");

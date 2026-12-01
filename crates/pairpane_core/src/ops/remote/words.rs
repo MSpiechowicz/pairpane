@@ -19,6 +19,22 @@ pub(super) struct Words {
     pub(super) after: (&'static str, &'static str),
 }
 
+/// What a move to or from a server refuses with when the server does not tell the exact size and time of a file (see
+/// `RemoteFs::can_move`): a move removes the original only after it has seen the copy to be whole and the original
+/// unchanged, which needs both. Said before anything is written or removed, with the code `IpcErrorCode::CopyOnly`.
+pub const MOVE_NEEDS_EXACT: &str = "This server does not tell the exact size and time of a file, so items cannot be moved to or from it. They can be copied.";
+
+/// What a move to or from a server refuses with when the server tells the exact size and time of a file but the connection
+/// is not encrypted (plain FTP): what the comparison sees is only as good as what carries it, and anyone on the way can
+/// change both. The same code and the same moment as [`MOVE_NEEDS_EXACT`].
+pub const MOVE_NEEDS_SECURE: &str =
+    "Items cannot be moved to or from a server reached without encryption. They can be copied.";
+
+/// What an item says that was not copied because the server cannot keep it private: it was asked to be (a mode with no
+/// permission for the group or others), the server did not take the mode, and it does not show that the file is private
+/// (see `RemoteFs::creates_private`). The copy on the server is removed.
+pub(super) const NOT_KEPT_PRIVATE: &str = "Not copied: the server cannot keep this private file private";
+
 /// What the job says when it ends because a folder on the server was seen to be swapped, one for each job that goes on after
 /// an item that failed. Fixed texts, with no path in them.
 pub(super) const DOWNLOAD_STOPPED: &str =

@@ -26,6 +26,7 @@ use super::super::transfer::{Run, Stop};
 use super::random_name;
 use super::read_back::{NOT_AS_LARGE_AS_HERE, hash_of};
 use super::up::Up;
+use super::words::NOT_KEPT_PRIVATE;
 
 /// Names tried for a file laid on the server before giving up.
 const MAX_NAMES: u32 = 10;
@@ -33,9 +34,19 @@ const MAX_NAMES: u32 = 10;
 /// The mode a temporary file is made with: nobody else reads it before it is whole.
 pub(super) const PRIVATE_MODE: u32 = 0o600;
 
+/// The permission bits of the group and of others: a mode with none of them is private.
+pub(super) const OTHERS: u32 = 0o077;
+
 /// The permission to read for the file's owner: the job is that owner on the server, and cannot read its own file back
 /// without it.
 pub(super) const OWNER_READ: u32 = 0o400;
+
+/// Whether the file that was finished with `end` is readable by others against what was asked: the mode was a private one, the
+/// server does not make a private file private (`RemoteFs::creates_private`), did not take the mode (`unset`), and `meta`, what
+/// it holds, does not show a mode without permission for the group and others.
+fn left_open(fs: &dyn RemoteFs, end: &WriteEnd, unset: bool, meta: &RemoteMeta) -> bool {
+    unset && !fs.creates_private() && end.mode & OTHERS == 0 && meta.mode.is_none_or(|mode| mode & OTHERS != 0)
+}
 
 /// A file of the server that this job made, or may have made, removed again (best effort, see `RemoteFs::discard_file`) when
 /// this is dropped, unless it was put in place (`keep`).
@@ -169,6 +180,12 @@ impl Run<'_> {
         (dir, size): (&RemotePath, u64),
         end: &WriteEnd,
     ) -> Result<Sent<'u>, Stop> {
+        // A private file for a server that has said it cannot give a mode, and makes files with its own: it would be open to
+        // others while it is sent, and cannot be made private after. It is refused before a byte is sent or a file is made.
+        if !up.fs.creates_private() && end.mode & OTHERS == 0 && up.fs.can_set_mode() == Some(false) {
+            return Err(refusal(io::ErrorKind::Unsupported, NOT_KEPT_PRIVATE).into());
+        }
+
         let Made {
             path: temp,
             mut writer,
@@ -200,6 +217,12 @@ impl Run<'_> {
 
         if !whole(&meta, size) {
             return Err(refusal(io::ErrorKind::InvalidData, NOT_AS_LARGE_AS_HERE).into());
+        }
+
+        // The copy is not left to be read by others on a server that made it with its own defaults and did not take the mode:
+        // `leftover` removes it as this returns.
+        if left_open(up.fs, &written, finished.meta_set.is_err(), &meta) {
+            return Err(refusal(io::ErrorKind::Unsupported, NOT_KEPT_PRIVATE).into());
         }
 
         if let Some(hash) = sent {

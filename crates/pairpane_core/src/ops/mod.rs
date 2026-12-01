@@ -308,8 +308,8 @@ pub(crate) use open::create_new;
 pub(crate) use partial::{Partial, run_token};
 pub(crate) use plan::{Child, Kind, is_inside, read_children, real};
 pub use remote::{
-    Expected, Fetched, check_server_name, check_server_target, fetch_server_file, make_server_folders,
-    rename_on_server, save_on_server, server_folder_steps, server_revision,
+    Expected, Fetched, MOVE_NEEDS_EXACT, MOVE_NEEDS_SECURE, check_server_name, check_server_target, fetch_server_file,
+    make_server_folders, rename_on_server, save_on_server, server_folder_steps, server_revision,
 };
 pub use rename_log::RenameLog;
 pub use request::{

@@ -22,9 +22,11 @@ use std::time::{Duration, Instant};
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, SiteId};
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 use super::conn::{Dial, FtpConn, Opened, open};
+use super::learned::Learned;
 use super::lease::Leased;
 use super::look::Lookups;
 use super::watch::Cut;
@@ -79,6 +81,8 @@ pub(crate) struct FtpSite {
     pub(super) limits: Limits,
     /// The listings of folders that the last looks at a path used (see [`Lookups`]).
     pub(super) lookups: Lookups,
+    /// What the connections found out about the server (see [`Learned`]).
+    pub(super) learned: Learned,
     dial: Dial,
     password: Option<Password>,
     state: Mutex<State>,
@@ -98,6 +102,7 @@ impl FtpSite {
             key: fresh.key,
             limits: fresh.dial.limits,
             lookups: Lookups::default(),
+            learned: Learned::new(fresh.conn.exact(), fresh.conn.secure),
             dial: fresh.dial,
             password: fresh.password,
             state: Mutex::new(State {
@@ -135,6 +140,11 @@ impl FtpSite {
     /// The limit of a request, which also ends the wait for a free connection.
     pub(super) fn request(&self) -> Duration {
         self.dial.config.timeouts.request
+    }
+
+    /// The runtime of the site, for what is done in the background.
+    pub(super) fn runtime(&self) -> &Handle {
+        &self.dial.runtime
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -332,6 +342,10 @@ impl FtpSite {
         match opened {
             Ok(Opened::Open { conn, .. }) => {
                 tracing::debug!(site = self.id.0, "a connection to a site was opened");
+
+                if !conn.exact() {
+                    self.learned.lacks_exact();
+                }
 
                 Ok(*conn)
             }

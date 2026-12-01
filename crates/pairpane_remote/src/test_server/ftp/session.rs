@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::HOST;
 use super::script::{Payload, Script, Shared};
+use super::script_writes::success;
 
 /// The longest command line read; a longer one is read to its end and dropped, so a client cannot make the server hold it.
 const MAX_LINE: u64 = 8192;
@@ -20,7 +21,7 @@ const DATA_WAIT: Duration = Duration::from_secs(10);
 const CLOSE_WAIT: Duration = Duration::from_secs(4);
 
 /// How much goes out in one write on a data connection.
-const CHUNK: usize = 16 * 1024;
+pub(super) const CHUNK: usize = 16 * 1024;
 
 /// How long a reply that is sent a byte at a time waits between two bytes: less than any limit a client puts on a read.
 pub(super) const TRICKLE: Duration = Duration::from_millis(50);
@@ -34,6 +35,7 @@ pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared, ordinal
         shared,
         writer,
         data: None,
+        folder: "/".to_owned(),
     };
     let mut reader = BufReader::new(stream);
 
@@ -140,17 +142,19 @@ fn read_command(reader: &mut BufReader<TcpStream>) -> Option<String> {
     Some(String::from_utf8_lossy(&line).trim_end_matches(['\r', '\n']).to_owned())
 }
 
-struct Session<'a> {
-    script: &'a Script,
-    shared: &'a Shared,
+pub(super) struct Session<'a> {
+    pub(super) script: &'a Script,
+    pub(super) shared: &'a Shared,
     writer: TcpStream,
     /// The data listener opened by the last `PASV` or `EPSV`.
-    data: Option<TcpListener>,
+    pub(super) data: Option<TcpListener>,
+    /// The folder the last successful `CWD` went into (as it was asked): what `PWD` says, as a server that keeps the path says it.
+    folder: String,
 }
 
 impl Session<'_> {
     /// Sends `text` (whole lines, with the script's sentinel on the lines that begin with a code).
-    fn say(&mut self, text: &str) {
+    pub(super) fn say(&mut self, text: &str) {
         let mut out = String::new();
 
         for line in text.lines() {
@@ -189,21 +193,35 @@ impl Session<'_> {
 
     /// The script's reply to `verb`, or `default`.
     fn reply(&mut self, verb: &str, default: &str) {
+        self.replied(verb, default);
+    }
+
+    /// Sends the reply to `verb` as [`reply`](Self::reply) does; what was sent.
+    pub(super) fn replied(&mut self, verb: &str, default: &str) -> String {
         if self.script.trickled.contains(verb) {
-            return self.trickle("250-");
+            self.trickle("250-");
+
+            return String::new();
         }
 
         let text = self
             .script
-            .replies
-            .get(verb)
-            .map_or_else(|| default.to_owned(), Clone::clone);
+            .answer(verb, self.shared)
+            .unwrap_or_else(|| default.to_owned());
 
         self.say(&text);
+
+        text
     }
 
     /// Answers one command; whether the connection goes on.
     fn command(&mut self, verb: &str, argument: &str) -> bool {
+        if self.script.writes.is_missing(verb, argument) {
+            self.say("550 No such file or folder");
+
+            return true;
+        }
+
         match verb {
             "QUIT" => {
                 self.reply(verb, "221 Goodbye");
@@ -230,16 +248,21 @@ impl Session<'_> {
                 self.reply(verb, &text);
             }
             "OPTS" | "TYPE" | "NOOP" => self.reply(verb, "200 Done"),
-            "PWD" => self.reply(verb, "257 \"/\" is the current folder"),
-            "CWD" | "CDUP" => self.reply(verb, "250 Done"),
-            "SIZE" => {
-                let size = self.script.size.unwrap_or_else(|| self.script.file.len());
+            "PWD" => {
+                let text = format!("257 \"{}\" is the current folder", self.folder.replace('"', "\"\""));
 
-                self.reply(verb, &format!("213 {size}"));
+                self.reply(verb, &text);
             }
+            "CWD" => {
+                if self.replied(verb, "250 Done").starts_with('2') && argument.starts_with('/') {
+                    argument.clone_into(&mut self.folder);
+                }
+            }
+            "CDUP" => self.reply(verb, "250 Done"),
+            "SIZE" => self.reply(verb, &format!("213 {}", self.size_now())),
             "MDTM" => self.reply(verb, "213 20240102030405"),
             "MLST" => {
-                let size = self.script.size.unwrap_or_else(|| self.script.file.len());
+                let size = self.size_now();
 
                 self.reply(
                     verb,
@@ -252,6 +275,8 @@ impl Session<'_> {
             "LIST" | "NLST" => self.transfer(verb, &self.script.listing.clone()),
             "MLSD" => self.transfer(verb, &self.script.mlsd.clone()),
             "RETR" => self.transfer(verb, &self.script.file.clone()),
+            "STOR" => self.store(argument),
+            "RNFR" | "RNTO" | "MKD" | "DELE" | "RMD" | "SITE" | "MFMT" => self.reply(verb, &success(verb, argument)),
             _ => self.reply(verb, "502 Not implemented"),
         }
 
@@ -313,19 +338,24 @@ impl Session<'_> {
             return;
         }
 
+        let end = self.script.transfer_end.clone();
+
+        self.end_reply(&end);
+    }
+
+    /// The reply that closes a data command: `end`, or what the script does in its place.
+    pub(super) fn end_reply(&mut self, end: &str) {
         if self.script.hang_up_after_data {
             let _ = self.writer.shutdown(Shutdown::Both);
         } else if self.script.trickle_end {
             self.trickle("226-");
         } else {
-            let end = self.script.transfer_end.clone();
-
-            self.say(&end);
+            self.say(end);
         }
     }
 
     /// The client's data connection, waiting for it up to [`DATA_WAIT`].
-    fn accept(&self, listener: &TcpListener) -> Option<TcpStream> {
+    pub(super) fn accept(&self, listener: &TcpListener) -> Option<TcpStream> {
         listener.set_nonblocking(true).ok()?;
 
         let deadline = Instant::now() + DATA_WAIT;
@@ -419,7 +449,7 @@ impl Session<'_> {
     }
 
     /// Holds the data connection open and silent until the client closes it or the server stops.
-    fn stall(&self, data: &TcpStream) {
+    pub(super) fn stall(&self, data: &TcpStream) {
         if data.set_nonblocking(true).is_err() {
             return;
         }

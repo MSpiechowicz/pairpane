@@ -10,6 +10,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::model::SiteId;
+use crate::ops::MOVE_NEEDS_EXACT;
 
 use super::remote_write::RemoteWriter;
 
@@ -214,6 +215,37 @@ pub struct RemoteEntry {
 /// - Where there is no `lsetstat@openssh.com` ([`RemoteFs::set_folder_meta`]), setting a folder's mode and time follows
 ///   a link put in its place, and changes what the link leads to.
 ///
+/// An FTP server (`pairpane_remote`) leaves more open than SFTP does, because the protocol has no call that does what
+/// SFTP's do in one step:
+///
+/// - There is no exclusive create. [`RemoteFs::create_new`] looks at the name first (with `MLST` where the server has it,
+///   else with `SIZE` and `CWD`) and then stores to it, so a file made at the name in the gap between the two is
+///   overwritten. The names an upload and a save choose are random 64-bit ones, which makes that negligible; it is not
+///   impossible for a name a caller chose itself.
+/// - A file is made with the server's own default permissions, whatever `mode` says: `STOR` carries none. The file is
+///   readable by whoever the server's defaults allow until it is finished, when the mode is set (`SITE CHMOD`, where the
+///   server has it). A server that has none leaves the mode as it was made, and [`Finished::meta_set`] says so.
+/// - The same window is open in [`RemoteFs::rename`] as in the first item: the target is looked at, and `RNFR` and `RNTO`
+///   follow as one exchange; `RNTO` replaces a file put at the target in between (and a server that refuses to replace
+///   is told apart from one that does by looking at the target again after a refusal). A caller's `lstat` right before is
+///   all there is, as on SFTP.
+/// - A name that a server answers `550` for to `SIZE`, `CWD` and `MLST` but accepts as the target of `RNTO` (a name it hides, or
+///   one that it denies the user, as some servers do for dot files or for a folder that the user may not enter) is taken to
+///   be free: a file that is there is replaced. The listing that a rename looks at on a server with no `MLST` finds the name
+///   where the server lists it, which costs a listing of the folder for each rename.
+/// - There is no flush to the disk: [`WriteEnd::sync`] is not done and [`Finished::synced`] is `false`. A move to an FTP
+///   server removes the original once the server has told, after the transfer, the size the file has.
+/// - `SITE CHMOD` and `MFMT`, which set a file's mode and time (and a folder's, [`RemoteFs::set_folder_meta`]), follow a
+///   link at the path: a link put in the place of a folder between a check and the call changes what it leads to. Nothing
+///   on the server can be asked to do otherwise (the residual of `set_folder_meta` above applies to every FTP server).
+/// - `PWD`, which [`RemoteFs::realpath`] reads after changing into the folder, is spelled by the server: one that keeps
+///   the logical path it was given (a link is not resolved) shows a folder swapped for a link as the folder it was. The
+///   caller compares the path with where it expects the folder to be, and refuses to move through a link where the
+///   server does not resolve them (see above).
+/// - A server whose `MLST` follows links (it shows what a link leads to in place of the link) and whose `PWD` is logical
+///   (`ShowSymlinks` off in ProFTPD) hides a folder swapped for a link from every check there is; a move or an upload to
+///   a folder that others can change is not safe on such a server.
+///
 /// `lstat`, `realpath`, `open_read`, `remove_file`, `remove_dir`, `create_new`, `rename`, `make_dir`
 /// and `set_folder_meta` have a default that fails with `Unsupported`, so a server that only browses implements the first
 /// five methods. A caller that removes or renames things also asks `read_link` of each
@@ -226,6 +258,40 @@ pub trait RemoteFs: Send + Sync {
 
     /// What the path bar calls the server.
     fn label(&self) -> &str;
+
+    /// Whether a move to or from this server is allowed: the server tells a file's exact size and time. A move removes
+    /// the original only after it has seen the copy whole and the original unchanged, which compares sizes and times
+    /// (see the residual above); a server that does not tell them exactly (an FTP server without `MLST`) takes copies
+    /// but no move, and a job that moves is refused before anything is written or removed. An FTP server also has to be
+    /// reached over FTPS: what the comparison sees over a connection that is not encrypted can be changed on the way. The
+    /// default is `true`.
+    fn can_move(&self) -> bool {
+        true
+    }
+
+    /// The fixed words of the refusal of a move when [`can_move`](Self::can_move) is `false`: the server does not tell the
+    /// exact size and time of a file ([`MOVE_NEEDS_EXACT`]), unless it says that of a connection that is not encrypted.
+    fn move_refusal(&self) -> &'static str {
+        MOVE_NEEDS_EXACT
+    }
+
+    /// Whether a file made by [`create_new`](Self::create_new) with a private mode (no permission for the group or others) is
+    /// private from the moment it exists, as an SFTP file that is opened with its mode is. An FTP server makes it with its
+    /// own defaults, as `STOR` carries no mode, and the file is only private once the mode is set afterwards
+    /// ([`Finished::meta_set`]): an upload then fails the item of a private file whose mode the server did not take (and
+    /// whose `meta.mode` does not show a private one), and removes the copy. The default is `true`.
+    fn creates_private(&self) -> bool {
+        true
+    }
+
+    /// Whether this server is known to take the mode of a file made by [`create_new`](Self::create_new) (the mode a writer is
+    /// finished with): `Some(false)` when it has said that it does not (an FTP server that does not do `SITE CHMOD`), so an
+    /// upload of a private file to a server that does not make it private ([`creates_private`](Self::creates_private)) is
+    /// refused before the file is made, `None` when it is not known yet. The answer holds for any file the job makes (the
+    /// names it makes are always ones the mode can be given to). The default is `None`.
+    fn can_set_mode(&self) -> Option<bool> {
+        None
+    }
 
     /// The entries of `dir`, in no particular order and without `.` and `..` when the server leaves them out (a caller
     /// drops them anyway). The attributes are those of the entries themselves (`lstat`): a symbolic link is

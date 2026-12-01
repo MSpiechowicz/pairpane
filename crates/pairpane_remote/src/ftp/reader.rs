@@ -21,8 +21,8 @@
 //! what someone on the way makes of a file that has grown since its size was announced: they cut the stream after a whole
 //! number of records that add up to the old size, and drop the control connection, and nothing says that the file ended
 //! there. With a reply (`226`) the server says it was sent whole, and that is believed; with no reply such a file fails. A
-//! plain FTP stream has no integrity to lose, and keeps the rule as it was (see [`is_whole_without_reply`]). Listings rest
-//! on the server's reply alone (see [`listing`](super::listing)).
+//! plain FTP stream has no integrity to lose, and keeps the rule as it was (see [`is_whole_without_reply`]). A listing
+//! that ends without the closing message fails (see [`listing`](super::listing)), as the reply is no proof that it is whole.
 //!
 //! The reply is not enough for the one case that remains: a secure stream that was `Cut` and a `226` that came. The server's
 //! reply says what it sent, not what arrived, and someone on the way who cut the data connection after a whole number of
