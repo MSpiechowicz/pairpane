@@ -1,3 +1,10 @@
+# [0.43.0](https://github.com/MSpiechowicz/pairpane/compare/v0.42.0...v0.43.0) (2026-12-01)
+
+
+### Features
+
+* **remote:** FTP and FTPS servers in a pane: connect, browse and copy from them (#102) ([f9eea09](https://github.com/MSpiechowicz/pairpane/commit/f9eea09bc68a1b7176b8ded9342de0d7b9be770f)), closes [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96) [#96](https://github.com/MSpiechowicz/pairpane/issues/96)
+
 # [0.42.0](https://github.com/MSpiechowicz/pairpane/compare/v0.41.0...v0.42.0) (2026-12-01)
 
 
