@@ -2,6 +2,7 @@
 
 mod browse;
 mod connect;
+mod connect_turns;
 mod down_rig;
 mod ftp;
 mod hardening;

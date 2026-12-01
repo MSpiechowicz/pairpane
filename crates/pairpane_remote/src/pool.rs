@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, RemoteProtocol, SecretKind, SiteId, SshHost};
 use pairpane_core::vfs::{RemoteFs, RemotePath};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
 use crate::auth::{Secret, Secrets};
 use crate::config::PoolConfig;
-use crate::error::{closed, fail};
+use crate::error::{closed, fail, others_connecting};
 use crate::ftp::{self, Hooks};
 use crate::held::Held;
 use crate::known_hosts::KnownHosts;
@@ -22,7 +22,7 @@ use crate::link::{self, Opened};
 use crate::plan::{Plan, plan};
 use crate::questions::{Question, Questions};
 use crate::resolve::ssh_program;
-use crate::runtime::{Owned, call, limited};
+use crate::runtime::{Owned, call};
 use crate::site::{Fresh, Site, SiteKey};
 use crate::suggestions;
 use crate::terms::Terms;
@@ -96,7 +96,7 @@ impl Pool {
     /// check, other `known_hosts` files, fewer ways of signing in), `Unsupported` (a host that `ssh_config` sends through
     /// a proxy or whose keys it has others judge, a configuration with no way of signing in that is supported, no SFTP),
     /// `TimedOut`, `ConnectionRefused`, `NotConnected` (unreachable), `PermissionDenied` (no way of signing in worked, the key was
-    /// not trusted, or `ssh_config` forbids the question that was needed), `QuotaExceeded` (too many sites).
+    /// not trusted, or `ssh_config` forbids the question that was needed), `QuotaExceeded` (too many sites, or too many other connects still being set up to get a turn).
     ///
     /// A target whose protocol is FTPS or FTP is connected by the `ftp` module instead: no `ssh_config` or host key is
     /// involved, a user name is required, and the only secret asked for is the password. `PermissionDenied` is also a
@@ -374,11 +374,7 @@ impl Shared {
         secrets: Secrets,
         policy: Policy,
     ) -> io::Result<ConnectOutcome> {
-        // The others that connect wait their turn, for as long as a connect may take at the most.
-        let _turn = limited(self.config.timeouts.handshake, async {
-            self.connecting.acquire().await.map_err(|_| closed())
-        })
-        .await?;
+        let _turn = wait_turn(Arc::clone(&self.connecting), self.config.timeouts.handshake).await?;
 
         let (link, home) = match link::open(&self.config, &plan.target, policy, &secrets).await? {
             Opened::Secret {
@@ -418,6 +414,17 @@ impl Shared {
         }
 
         Ok(held.outcome())
+    }
+}
+
+/// Waits for a place among the connects that are being set up at once, for as long as a connect may take at the most (each
+/// of those ahead is over by then, one way or the other), so that a stuck one cannot hold up all that follow. When the
+/// wait ends first the others are busy, not slow: `QuotaExceeded` with its own text (see [`others_connecting`]), not a
+/// server that did not answer.
+pub(crate) async fn wait_turn(connecting: Arc<Semaphore>, wait: Duration) -> io::Result<OwnedSemaphorePermit> {
+    match tokio::time::timeout(wait, connecting.acquire_owned()).await {
+        Ok(permit) => permit.map_err(|_| closed()),
+        Err(_) => Err(others_connecting()),
     }
 }
 

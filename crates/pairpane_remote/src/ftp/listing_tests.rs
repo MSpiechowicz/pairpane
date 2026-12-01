@@ -1,5 +1,6 @@
 use std::io::{self, Cursor, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use pairpane_core::vfs::RemoteKind;
 use pretty_assertions::assert_eq;
@@ -12,6 +13,7 @@ fn how(format: Format, limits: Limits, cancel: &AtomicBool) -> Reading<'_> {
         format,
         limits,
         cancel,
+        wait: Duration::from_secs(5),
         targets: true,
         secure: false,
     }

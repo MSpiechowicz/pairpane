@@ -13,16 +13,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, ConnectTarget, RemoteProtocol, SecretKind, SiteId};
+use tokio::sync::watch;
 
 use super::conn::{Dial, Opened, open};
 use super::site::{Fresh, FtpSite};
 use super::target::{FtpTarget, check};
 use super::tls::Tls;
 use crate::auth::Secret;
-use crate::error::closed;
 use crate::held::Held;
-use crate::pool::Shared;
-use crate::runtime::{call, limited};
+use crate::pool::{Shared, wait_turn};
+use crate::runtime::call;
 use crate::site::SiteKey;
 
 /// Connects to `target` (FTPS or FTP), or says what is needed to: the `secret` is the user's answer to an earlier question,
@@ -60,21 +60,14 @@ fn open_site(
     let handle = shared.runtime.handle();
     let connecting = Arc::clone(&shared.connecting);
     let wait = shared.config.timeouts.handshake;
-    // How many connections are being set up at once is limited: the others wait their turn, for as long as a connect may
-    // take at the most (each of them is over by then, one way or the other), so that a stuck one cannot hold up all that
-    // follow.
-    let _turn = call(&handle, async move {
-        limited(
-            wait,
-            async move { connecting.acquire_owned().await.map_err(|_| closed()) },
-        )
-        .await
-    })?;
+    // How many connections are being set up at once is limited: the others wait their turn (see `wait_turn`).
+    let _turn = call(&handle, wait_turn(connecting, wait))?;
     let tls = match target.protocol {
         RemoteProtocol::Ftps => Some(Tls::new(&shared.hooks)?),
         _ => None,
     };
     let label = target.label();
+    let (closing, closing_seen) = watch::channel(false);
     let dial = Dial {
         target,
         config: Arc::clone(&shared.config),
@@ -83,8 +76,9 @@ fn open_site(
         hidden: shared.hooks.hidden(),
         limits: shared.hooks.limits(),
         pasv_only: Arc::new(AtomicBool::new(false)),
+        closing: closing_seen,
     };
-    let (conn, home) = match open(&dial, password.as_ref())? {
+    let (conn, home) = match open(&dial, password.as_ref(), |_| Ok(()))? {
         Opened::Open { conn, home } => (*conn, home),
         Opened::Password { wrong } => {
             return Ok(ConnectOutcome::SecretNeeded {
@@ -103,6 +97,7 @@ fn open_site(
         dial,
         password,
         conn,
+        closing,
     })));
     let owned = Arc::clone(shared);
     let admitted = call(&handle, async move { owned.admit(site).await })?;

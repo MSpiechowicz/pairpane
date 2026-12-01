@@ -11,7 +11,8 @@
 //! - Nothing waits for a server without end, however slowly it answers: a socket's limit is one read's, so the opening of a
 //!   connection, each exchange on the control connection and each listing also have a deadline on the clock, which shuts
 //!   the connection down when it passes (see [`watch`]); closing a site shuts down the connections in use. The wait for the
-//!   turn to connect is limited too.
+//!   turn to connect is limited too: when it runs out the others that connect are busy (`QuotaExceeded`, which the app
+//!   shows as busy), which is not a server that was slow.
 //! - A socket that timed out is never used again (on Windows a read that timed out may have left the socket in an unknown
 //!   state), and neither is a connection that left a transfer unfinished.
 //! - Errors have fixed texts (see [`error`]): never the server's own words, host, user, password or a path.
@@ -29,6 +30,7 @@ mod look;
 mod ls;
 mod mlsx;
 mod open;
+mod poll;
 mod reader;
 mod signin;
 mod site;

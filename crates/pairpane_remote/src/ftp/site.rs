@@ -12,7 +12,9 @@
 //! A connection comes back to the site only when it is whole: not after a timeout or a failure of the socket, not in the
 //! middle of a transfer (see [`Leased::spoil`]). Every exchange on a connection in use is watched (see
 //! [`watch`](super::watch)): a server that answers a byte at a time does not hold it past the request limit, and closing the
-//! site shuts down the connections in use, so that a call that waits on one ends at once.
+//! site shuts down the connections in use, so that a call that waits on one ends at once. That holds for a connection that is
+//! being opened (from the moment its TCP connection is made, and the wait for that one ends too) or asked whether it is still
+//! alive, as for one that is lent out.
 
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -20,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use pairpane_core::archive::Password;
 use pairpane_core::model::{ConnectOutcome, SiteId};
+use tokio::sync::watch;
 
 use super::conn::{Dial, FtpConn, Opened, open};
 use super::lease::Leased;
@@ -46,6 +49,8 @@ pub(crate) struct Fresh {
     pub(crate) password: Option<Password>,
     /// The connection that signed in.
     pub(super) conn: FtpConn,
+    /// Says to the connections that are being opened that the site is closed (the other end is in the site's [`Dial`]).
+    pub(super) closing: watch::Sender<bool>,
 }
 
 /// The connections of a site: the ones put away, and how many exist.
@@ -59,7 +64,8 @@ struct State {
     limit: usize,
     /// When the limit was lowered, or raised again by one: it is raised again by one after [`Limits::recover`].
     lowered: Option<Instant>,
-    /// What shuts down each connection that is in use, for [`FtpSite::close`].
+    /// What shuts down each connection that is in use, being opened or being asked whether it is alive, for
+    /// [`FtpSite::close`].
     in_use: Vec<Arc<Cut>>,
     closed: bool,
 }
@@ -80,6 +86,7 @@ pub(crate) struct FtpSite {
     ready: Condvar,
     /// The last time opening a connection failed, and why.
     failed: Failed,
+    closing: watch::Sender<bool>,
 }
 
 impl FtpSite {
@@ -104,6 +111,7 @@ impl FtpSite {
             }),
             ready: Condvar::new(),
             failed: Failed::default(),
+            closing: fresh.closing,
         }
     }
 
@@ -150,7 +158,7 @@ impl FtpSite {
             if let Some(mut conn) = state.idle.pop() {
                 drop(state);
 
-                if conn.used.elapsed() < PROBE_AFTER || conn.probe() {
+                if conn.used.elapsed() < PROBE_AFTER || self.probed(&mut conn) {
                     return self.lend(conn);
                 }
 
@@ -180,6 +188,14 @@ impl FtpSite {
                     }
                     Err(error) => {
                         state.open = state.open.saturating_sub(1);
+
+                        // The site was closed while the connection was being opened: that is what ended it.
+                        if state.closed {
+                            drop(state);
+                            self.ready.notify_one();
+
+                            return Err(closed());
+                        }
 
                         // The server has no room for another connection: keep to the ones that are there (not the ones
                         // that other calls are still opening, which may turn out to fit), and wait for one.
@@ -236,12 +252,13 @@ impl FtpSite {
     }
 
     /// Gives `conn` (counted in the site already) to a caller; not when the site is closed meanwhile. From now on the site
-    /// can shut it down.
+    /// can shut it down (it could already, if the connection was opened or asked about for this call).
     fn lend(self: &Arc<Self>, conn: FtpConn) -> io::Result<Leased> {
         let mut state = self.state();
 
         if state.closed {
             state.open = state.open.saturating_sub(1);
+            state.in_use.retain(|cut| !Arc::ptr_eq(cut, &conn.cut));
 
             drop(state);
             self.ready.notify_one();
@@ -249,11 +266,49 @@ impl FtpSite {
             return Err(closed());
         }
 
-        state.in_use.push(Arc::clone(&conn.cut));
+        if !state.in_use.iter().any(|cut| Arc::ptr_eq(cut, &conn.cut)) {
+            state.in_use.push(Arc::clone(&conn.cut));
+        }
 
         drop(state);
 
         Ok(Leased::new(self, conn))
+    }
+
+    /// Has the site keep `cut` to shut down when it is closed. `NotConnected` if it is closed already.
+    fn track(&self, cut: &Arc<Cut>) -> io::Result<()> {
+        let mut state = self.state();
+
+        if state.closed {
+            return Err(closed());
+        }
+
+        if !state.in_use.iter().any(|kept| Arc::ptr_eq(kept, cut)) {
+            state.in_use.push(Arc::clone(cut));
+        }
+
+        Ok(())
+    }
+
+    /// The site no longer keeps `cut`.
+    fn untrack(&self, cut: &Arc<Cut>) {
+        self.state().in_use.retain(|kept| !Arc::ptr_eq(kept, cut));
+    }
+
+    /// Whether a connection that was put away a while ago is still alive; the site can shut it down while it is asked. One
+    /// that is not alive (or the site is closed) is not kept.
+    fn probed(&self, conn: &mut FtpConn) -> bool {
+        if self.track(&conn.cut).is_err() {
+            return false;
+        }
+
+        let alive = conn.probe();
+
+        if !alive {
+            self.untrack(&conn.cut);
+        }
+
+        alive
     }
 
     /// A connection that was opened for a caller; not given out when the site was closed meanwhile.
@@ -266,16 +321,34 @@ impl FtpSite {
     /// A new connection, with the sign-in the user gave: no question is asked, and a server that asks for one now (it
     /// changed, or the password was changed) is refused with `PermissionDenied`.
     fn reopen(&self) -> io::Result<FtpConn> {
-        match open(&self.dial, self.password.as_ref())? {
-            Opened::Open { conn, .. } => {
+        let mut tracked = None;
+        let opened = open(&self.dial, self.password.as_ref(), |cut| {
+            self.track(cut)?;
+            tracked = Some(Arc::clone(cut));
+
+            Ok(())
+        });
+
+        match opened {
+            Ok(Opened::Open { conn, .. }) => {
                 tracing::debug!(site = self.id.0, "a connection to a site was opened");
 
                 Ok(*conn)
             }
-            Opened::Password { .. } => Err(fail(
-                io::ErrorKind::PermissionDenied,
-                "the server no longer accepts the sign-in",
-            )),
+            other => {
+                // Nothing came of it: the site has no use for the means to shut it down.
+                if let Some(cut) = tracked {
+                    self.untrack(&cut);
+                }
+
+                match other {
+                    Err(error) => Err(error),
+                    _ => Err(fail(
+                        io::ErrorKind::PermissionDenied,
+                        "the server no longer accepts the sign-in",
+                    )),
+                }
+            }
         }
     }
 
@@ -340,8 +413,8 @@ impl FtpSite {
         say_goodbye(stale).await;
     }
 
-    /// Closes the site for good; calls that come later fail. A connection in use is shut down at once (what waits on it ends
-    /// with `NotConnected`) and closed when it is given back.
+    /// Closes the site for good; calls that come later fail. A connection in use, being opened or being asked whether it is
+    /// alive is shut down at once (what waits on it ends with `NotConnected`) and closed when it is given back.
     pub(crate) async fn close(&self) {
         let (idle, busy) = {
             let mut state = self.state();
@@ -352,6 +425,9 @@ impl FtpSite {
 
             (idle, state.in_use.clone())
         };
+
+        // The ones that are waiting for a server to be reached stop waiting; the ones that are connected are shut down.
+        self.closing.send_replace(true);
 
         for cut in busy {
             cut.shutdown();

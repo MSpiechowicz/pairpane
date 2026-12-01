@@ -16,6 +16,9 @@ const MAX_LINE: u64 = 8192;
 /// How long a data connection is waited for after `PASV`.
 const DATA_WAIT: Duration = Duration::from_secs(10);
 
+/// How long the closing reply waits for the client to close the data connection, for a script that waits for it.
+const CLOSE_WAIT: Duration = Duration::from_secs(4);
+
 /// How much goes out in one write on a data connection.
 const CHUNK: usize = 16 * 1024;
 
@@ -23,7 +26,8 @@ const CHUNK: usize = 16 * 1024;
 pub(super) const TRICKLE: Duration = Duration::from_millis(50);
 
 /// Serves one control connection until it ends or the server stops.
-pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared) {
+/// `ordinal` is the place of this connection among the ones the server accepted, from 1.
+pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared, ordinal: usize) {
     let Ok(writer) = stream.try_clone() else { return };
     let mut session = Session {
         script,
@@ -44,7 +48,7 @@ pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared) {
         return;
     }
 
-    if script.trickle_greeting {
+    if script.trickle_greeting || script.trickle_greeting_after.is_some_and(|after| ordinal > after) {
         return session.trickle("220-");
     }
 
@@ -295,6 +299,14 @@ impl Session<'_> {
 
         let finished = self.send(&data, payload);
 
+        if self.script.end_after_close && finished {
+            // Our side is closed, and the client's is waited for: the reply comes after it (or after the limit, for a client
+            // that never closes).
+            let _ = data.shutdown(Shutdown::Write);
+
+            self.await_close(&data);
+        }
+
         let _ = data.shutdown(Shutdown::Both);
 
         if !finished {
@@ -330,6 +342,24 @@ impl Session<'_> {
         }
 
         None
+    }
+
+    /// Waits until the client has closed its side of `data`, at most [`CLOSE_WAIT`].
+    fn await_close(&self, data: &TcpStream) {
+        if data.set_nonblocking(true).is_err() {
+            return;
+        }
+
+        let deadline = Instant::now() + CLOSE_WAIT;
+        let mut byte = [0u8; 1];
+
+        while Instant::now() < deadline && !self.shared.stopping.load(Ordering::Acquire) {
+            if matches!(data.peek(&mut byte), Ok(0)) {
+                return;
+            }
+
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Writes the payload; whether it was all sent (not when the client hung up, the server stopped, or the script stalls).

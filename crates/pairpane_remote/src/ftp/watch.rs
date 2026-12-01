@@ -8,7 +8,7 @@
 //! was cut then says it timed out and the connection is not used again.
 //!
 //! One thread serves every watch of the process (started with the first one); it sleeps until the nearest deadline. A watch
-//! costs a lock and a notification, not a thread.
+//! costs a lock, and a notification when it is the nearest one, not a thread.
 
 use std::collections::HashMap;
 use std::net::{Shutdown, TcpStream};
@@ -66,6 +66,20 @@ struct Watches {
     entries: HashMap<u64, Entry>,
 }
 
+impl Watches {
+    /// The nearest deadline of the watches that are running.
+    fn earliest(&self) -> Option<Instant> {
+        self.entries.values().map(|entry| entry.deadline).min()
+    }
+
+    /// Whether the timer must be woken for a watch that has `deadline`, when the nearest deadline of the others is `earliest`:
+    /// only when it would sleep past it (or has nothing to wait for). A later deadline is reached by the timer anyway, and
+    /// one that is moved later or ended is found out by the timer when it wakes at the old one.
+    fn wakes(earliest: Option<Instant>, deadline: Instant) -> bool {
+        earliest.is_none_or(|earliest| deadline < earliest)
+    }
+}
+
 struct Timer {
     watches: Mutex<Watches>,
     wake: Condvar,
@@ -108,7 +122,7 @@ impl Timer {
                 continue;
             }
 
-            watches = match watches.entries.values().map(|entry| entry.deadline).min() {
+            watches = match watches.earliest() {
                 Some(next) => {
                     self.wake
                         .wait_timeout(watches, next.saturating_duration_since(now))
@@ -131,10 +145,17 @@ fn timer() -> &'static Arc<Timer> {
         });
         let thread = Arc::clone(&timer);
 
-        // If the thread cannot start, nothing is watched: the limits of the sockets still end each read.
-        let _ = std::thread::Builder::new()
+        // If the thread cannot start, nothing is watched on the clock: the limits of the control sockets still end each read
+        // and the waits for data end by their own limit, but a reply that comes a byte at a time is no longer cut short.
+        if std::thread::Builder::new()
             .name("pairpane-ftp-watch".to_owned())
-            .spawn(move || thread.run());
+            .spawn(move || thread.run())
+            .is_err()
+        {
+            tracing::warn!(
+                "the clock that limits the FTP connections could not start; only the limits of single reads apply"
+            );
+        }
 
         timer
     })
@@ -145,6 +166,7 @@ pub(super) fn start(cut: &Arc<Cut>, deadline: Instant) -> Watch {
     let timer = timer();
     let mut watches = timer.lock();
     let id = watches.next;
+    let wake = Watches::wakes(watches.earliest(), deadline);
 
     watches.next += 1;
     watches.entries.insert(
@@ -156,7 +178,10 @@ pub(super) fn start(cut: &Arc<Cut>, deadline: Instant) -> Watch {
     );
 
     drop(watches);
-    timer.wake.notify_one();
+
+    if wake {
+        timer.wake.notify_one();
+    }
 
     Watch { id }
 }
@@ -171,12 +196,18 @@ impl Watch {
     /// Moves the deadline (the next step of something that has several, each with its own).
     pub(super) fn extend(&self, deadline: Instant) {
         let timer = timer();
+        let mut watches = timer.lock();
+        let wake = Watches::wakes(watches.earliest(), deadline);
 
-        if let Some(entry) = timer.lock().entries.get_mut(&self.id) {
+        if let Some(entry) = watches.entries.get_mut(&self.id) {
             entry.deadline = deadline;
-        }
 
-        timer.wake.notify_one();
+            drop(watches);
+
+            if wake {
+                timer.wake.notify_one();
+            }
+        }
     }
 
     /// Ends the watch; whether it fired first: the connection was shut down (or is being), and is not to be used again.
@@ -248,6 +279,17 @@ mod tests {
 
         assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
         assert!(watch.end());
+    }
+
+    #[test]
+    fn the_timer_is_woken_only_for_a_deadline_that_is_nearer_than_the_ones_it_waits_for() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(5);
+
+        assert!(Watches::wakes(None, later), "it waits for nothing");
+        assert!(Watches::wakes(Some(later), now), "a nearer deadline");
+        assert!(!Watches::wakes(Some(now), later), "a later deadline");
+        assert!(!Watches::wakes(Some(now), now), "the same deadline");
     }
 
     #[test]

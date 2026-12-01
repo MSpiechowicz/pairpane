@@ -8,6 +8,7 @@
 mod browse;
 mod connect;
 mod download;
+mod ending;
 mod hostile;
 mod jobs;
 mod lost;

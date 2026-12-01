@@ -3,19 +3,20 @@
 //! The server is not trusted: it may send a line without end, a name that is not text, a million entries or bytes without
 //! end. A line longer than [`Limits::line`] is skipped to its end (and counted), a line that is not UTF-8 or not an entry is
 //! skipped, a name that could not be used (a slash, a NUL or a line break in it) is left out, and a listing that takes more
-//! than its limits is refused. Nothing waits longer than the socket's own time limit for one read, a cancel is looked at
-//! before every read, and the caller puts a limit on the clock on the whole listing ([`Limits::listing_time`]; see
+//! than its limits is refused. Nothing waits longer than [`Reading::wait`] for one read, a cancel is looked at
+//! before every read (and the waits for data are short, see [`poll`]), and the caller puts a limit on the clock on the whole listing ([`Limits::listing_time`]; see
 //! [`watch`](super::watch)): a server that sends a byte per read is not stopped by the limit of a read.
 
 use std::collections::HashMap;
 use std::io::{self, Read};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use pairpane_core::vfs::{MAX_REMOTE_PATH, RemoteEntry, RemoteKind};
 
 use super::error::from_io;
 use super::mlsx::{self, Parsed};
-use super::{Limits, ls};
+use super::{Limits, ls, poll};
 use crate::error::{cancelled, fail};
 use crate::names::Collected;
 
@@ -45,6 +46,8 @@ pub(super) struct Reading<'a> {
     pub(super) format: Format,
     pub(super) limits: Limits,
     pub(super) cancel: &'a AtomicBool,
+    /// How long a read may wait for the server to send more (see [`poll`]).
+    pub(super) wait: Duration,
     /// Keep where a link leads (for a caller that asks).
     pub(super) targets: bool,
     /// A TLS stream that ends without its closing message is a stream that ended, as many servers close a data connection
@@ -139,8 +142,8 @@ impl Lines {
 ///
 /// # Errors
 ///
-/// `Other` when the listing takes more than a limit; `Interrupted` once `cancel` is set; `TimedOut`, a lost connection or
-/// a TLS failure as the socket says (see [`from_io`]).
+/// `Other` when the listing takes more than a limit; `Interrupted` once `cancel` is set (a read that waits for the server
+/// notices it within a moment); `TimedOut`, a lost connection or a TLS failure as the socket says (see [`from_io`]).
 pub(super) fn read(source: &mut impl Read, how: &Reading<'_>) -> io::Result<Listing> {
     let limits = how.limits;
     let mut collected = Collected::new(limits.name_bytes);
@@ -182,14 +185,10 @@ pub(super) fn read(source: &mut impl Read, how: &Reading<'_>) -> io::Result<List
     };
 
     loop {
-        if how.cancel.load(Ordering::Relaxed) {
-            return Err(cancelled());
-        }
-
-        let count = match source.read(&mut buffer) {
+        let count = match poll::read(source, &mut buffer, how.cancel, how.wait) {
             Ok(0) => break,
             Ok(count) => count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(cancelled()),
             Err(error) if how.secure && error.kind() == io::ErrorKind::UnexpectedEof => break,
             Err(error) => return Err(from_io(&error)),
         };

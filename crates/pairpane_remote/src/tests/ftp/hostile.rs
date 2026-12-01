@@ -17,7 +17,7 @@ use crate::test_server::ftp::{Payload, Script, ScriptServer};
 use crate::tests::path;
 
 /// A site on a scripted server (plain FTP, the password is the one it takes).
-fn site(script: Script) -> (Client, ScriptServer, Arc<dyn RemoteFs>) {
+pub(super) fn site(script: Script) -> (Client, ScriptServer, Arc<dyn RemoteFs>) {
     let client = Client::new();
     let server = script.start();
     let fs = client.fs_on(RemoteProtocol::Ftp, server.port());

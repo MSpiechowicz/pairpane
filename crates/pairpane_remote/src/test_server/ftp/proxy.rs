@@ -5,6 +5,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use super::HOST;
 
@@ -21,6 +22,8 @@ pub struct FtpProxy {
     /// Connections that are still open (the client has not hung up, and the proxy did not).
     live: Arc<AtomicUsize>,
     stopping: Arc<AtomicBool>,
+    /// While set, what the server says on a control connection is held back (not passed on to the client).
+    holding: Arc<AtomicBool>,
 }
 
 impl FtpProxy {
@@ -31,8 +34,10 @@ impl FtpProxy {
         let connections = Arc::new(AtomicUsize::new(0));
         let live = Arc::new(AtomicUsize::new(0));
         let stopping = Arc::new(AtomicBool::new(false));
+        let holding = Arc::new(AtomicBool::new(false));
         let (kept, counted, stop) = (Arc::clone(&sockets), Arc::clone(&connections), Arc::clone(&stopping));
         let open = Arc::clone(&live);
+        let hold = (Arc::clone(&holding), Arc::clone(&stopping));
 
         thread::spawn(move || {
             for client in listener.incoming() {
@@ -54,8 +59,8 @@ impl FtpProxy {
                 kept.lock().expect("sockets").extend([client_copy, upstream_copy]);
 
                 open.fetch_add(1, Ordering::AcqRel);
-                pass(client.try_clone(), upstream.try_clone(), Some(Arc::clone(&open)));
-                pass(upstream.try_clone(), client.try_clone(), None);
+                pass(client.try_clone(), upstream.try_clone(), Some(Arc::clone(&open)), None);
+                pass(upstream.try_clone(), client.try_clone(), None, Some(hold.clone()));
             }
         });
 
@@ -65,6 +70,7 @@ impl FtpProxy {
             connections,
             live,
             stopping,
+            holding,
         }
     }
 
@@ -87,6 +93,12 @@ impl FtpProxy {
         self.live.load(Ordering::Acquire)
     }
 
+    /// Holds back what the server says on the control connections from now on (`true`), or passes it on again (`false`): a
+    /// reply that does not come, which a test then makes a lost connection of with [`drop_connections`](Self::drop_connections).
+    pub fn hold_replies(&self, hold: bool) {
+        self.holding.store(hold, Ordering::Release);
+    }
+
     /// Hangs up on every connection, at once and without a goodbye, on both sides; the proxy goes on taking new ones.
     pub fn drop_connections(&self) {
         for socket in self.sockets.lock().expect("sockets").drain(..) {
@@ -106,8 +118,14 @@ impl Drop for FtpProxy {
 }
 
 /// Copies from one socket to the other until either ends, then ends both. `live` is the count of open connections, which
-/// the end of this direction takes one from.
-fn pass(from: std::io::Result<TcpStream>, to: std::io::Result<TcpStream>, live: Option<Arc<AtomicUsize>>) {
+/// the end of this direction takes one from. `hold` is the flag that holds what is read back while it is set (and the flag
+/// that the proxy is stopping, which ends the holding).
+fn pass(
+    from: std::io::Result<TcpStream>,
+    to: std::io::Result<TcpStream>,
+    live: Option<Arc<AtomicUsize>>,
+    hold: Option<(Arc<AtomicBool>, Arc<AtomicBool>)>,
+) {
     let (Ok(mut from), Ok(mut to)) = (from, to) else {
         if let Some(live) = live {
             live.fetch_sub(1, Ordering::AcqRel);
@@ -120,6 +138,12 @@ fn pass(from: std::io::Result<TcpStream>, to: std::io::Result<TcpStream>, live: 
         let mut buffer = [0u8; 8192];
 
         while let Ok(read) = from.read(&mut buffer) {
+            if let Some((holding, stopping)) = &hold {
+                while holding.load(Ordering::Acquire) && !stopping.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+
             if read == 0 || to.write_all(&buffer[..read]).is_err() {
                 break;
             }
@@ -137,7 +161,6 @@ fn pass(from: std::io::Result<TcpStream>, to: std::io::Result<TcpStream>, live: 
 #[cfg(test)]
 mod tests {
     use std::io::{BufRead, BufReader};
-    use std::time::Duration;
 
     use super::super::{FtpSettings, FtpTestServer, Tls};
     use super::*;

@@ -77,6 +77,7 @@ pub(super) fn list(lease: &mut Leased, dir: &RemotePath, cancel: &AtomicBool, ta
         format: if machine { Format::Machine } else { Format::Unix },
         limits: lease.site().limits,
         cancel,
+        wait: lease.conn().request(),
         targets,
         secure: lease.conn().secure,
     };

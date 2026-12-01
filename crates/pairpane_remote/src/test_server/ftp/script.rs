@@ -84,9 +84,12 @@ pub struct Script {
     pub(super) stall_after: Option<u64>,
     pub(super) sentinel: Option<String>,
     pub(super) trickle_greeting: bool,
+    /// The control connections after this many (counted from the first) greet like [`trickle_greeting`](Self::trickle_greeting).
+    pub(super) trickle_greeting_after: Option<usize>,
     pub(super) trickled: HashSet<String>,
     pub(super) trickle_end: bool,
     pub(super) hang_up_after_data: bool,
+    pub(super) end_after_close: bool,
     pub(super) max_connections: usize,
 }
 
@@ -108,9 +111,11 @@ impl Default for Script {
             stall_after: None,
             sentinel: None,
             trickle_greeting: false,
+            trickle_greeting_after: None,
             trickled: HashSet::new(),
             trickle_end: false,
             hang_up_after_data: false,
+            end_after_close: false,
             max_connections: usize::MAX,
         }
     }
@@ -218,6 +223,15 @@ impl Script {
         self
     }
 
+    /// Greets the first `connections` control connections as usual and every one after them with a reply that never ends
+    /// (see [`trickle_greeting`](Self::trickle_greeting)): a server that stops answering while a site is in use, and a
+    /// client that opens one more connection finds it out.
+    pub fn trickle_greeting_after(mut self, connections: usize) -> Self {
+        self.trickle_greeting_after = Some(connections);
+
+        self
+    }
+
     /// Answers the command `verb` the same way: a first reply that never ends (see [`trickle_greeting`](Self::trickle_greeting)).
     pub fn trickle_reply(mut self, verb: &str) -> Self {
         self.trickled.insert(verb.to_ascii_uppercase());
@@ -236,6 +250,15 @@ impl Script {
     /// (a connection that a firewall dropped while the data was on its way).
     pub fn hang_up_after_data(mut self) -> Self {
         self.hang_up_after_data = true;
+
+        self
+    }
+
+    /// Sends the reply after the data of `LIST`, `NLST`, `MLSD` and `RETR` only once the client has closed the data
+    /// connection (which the server closes its own side of first, so that the client sees the end): a server that waits for
+    /// the close, as some do.
+    pub fn end_after_client_closes(mut self) -> Self {
+        self.end_after_close = true;
 
         self
     }
@@ -267,7 +290,7 @@ impl Script {
 
                 let Ok(stream) = stream else { continue };
 
-                accepted.connections.fetch_add(1, Ordering::Relaxed);
+                let ordinal = accepted.connections.fetch_add(1, Ordering::Relaxed) + 1;
 
                 if let Ok(copy) = stream.try_clone() {
                     accepted.sockets.lock().expect("sockets").push(copy);
@@ -275,7 +298,7 @@ impl Script {
 
                 let (script, shared) = (Arc::clone(&script), Arc::clone(&accepted));
 
-                thread::spawn(move || session::serve(stream, &script, &shared));
+                thread::spawn(move || session::serve(stream, &script, &shared, ordinal));
             }
         });
 

@@ -78,12 +78,18 @@ impl Leased {
     }
 
     /// Ends the transfer that is on its way, with the server's last reply (see [`ask`](Self::ask)).
+    ///
+    /// The copy of the data socket that the connection's cut holds is let go first: while it is held, closing the transfer
+    /// does not close the data connection (no `FIN` goes out), and a server that sends its last reply only after the client
+    /// closed it would wait for us while we wait for it.
     pub(super) fn finish(&mut self, transfer: Transfer) -> io::Result<()> {
-        let result = self.ask(false, |_| transfer.finish());
+        let cut = Arc::clone(&self.conn().cut);
 
-        self.conn().cut.clear_data();
+        self.ask(false, move |_| {
+            cut.clear_data();
 
-        result
+            transfer.finish()
+        })
     }
 
     /// `error` of a data connection, as it is: the refusal of a certificate takes its place, and the connection is spoiled
