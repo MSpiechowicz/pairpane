@@ -132,6 +132,10 @@ impl RemoteFs for Fake {
             return Err(io::Error::other("the server could not look at it"));
         }
 
+        if path.as_str().ends_with("-probe") && self.shared.switches().probe_unsupported {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+
         let seen = self.look(path);
         let hook = {
             let mut switches = self.shared.switches();

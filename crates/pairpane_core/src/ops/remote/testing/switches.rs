@@ -118,6 +118,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) slow_discard: bool,
     /// Every look at one path (`lstat`) from the n-th on fails (the first is number 1).
     pub(in super::super) fail_lstats_from: Option<usize>,
+    /// A look (`lstat`) at the file a download lays to tell an alias (its name ends `-probe`) fails with `Unsupported`.
+    pub(in super::super) probe_unsupported: bool,
     /// Run once, right after the server answered a look (`lstat`) at the path named here.
     pub(in super::super) after_lstat: Option<(String, Arc<dyn Fn() + Send + Sync>)>,
 }

@@ -58,15 +58,24 @@ fn folder_in(reply: &[u8]) -> io::Result<RemotePath> {
     })
 }
 
+/// Where the connection is now, by `PWD`.
+///
+/// # Errors
+///
+/// `Unsupported` for a reply that tells no folder, what the server's refusal says otherwise.
+pub(super) fn here(lease: &mut Leased) -> io::Result<RemotePath> {
+    let reply = lease.ask(false, |conn| conn.stream.custom_command("PWD", &[Status::PathCreated]))?;
+
+    folder_in(&reply.body)
+}
+
 /// Where the folder `path` is, by `CWD` and `PWD`. `NotFound` when the server cannot go into it.
 pub(super) fn realpath(lease: &mut Leased, path: &RemotePath) -> io::Result<RemotePath> {
     let wire = wire(path.as_str())?;
 
     lease.ask(true, |conn| conn.stream.cwd(wire))?;
 
-    let reply = lease.ask(false, |conn| conn.stream.custom_command("PWD", &[Status::PathCreated]))?;
-
-    folder_in(&reply.body)
+    here(lease)
 }
 
 #[cfg(test)]

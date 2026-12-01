@@ -35,7 +35,7 @@ const MAX_NAMES: u32 = 10;
 pub(super) const PRIVATE_MODE: u32 = 0o600;
 
 /// The permission bits of the group and of others: a mode with none of them is private.
-const OTHERS: u32 = 0o077;
+pub(super) const OTHERS: u32 = 0o077;
 
 /// The permission to read for the file's owner: the job is that owner on the server, and cannot read its own file back
 /// without it.

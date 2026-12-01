@@ -69,15 +69,16 @@ pub(super) fn count(server: &ScriptServer, verb: &str) -> usize {
         .count()
 }
 
-/// Whether the server was asked `SITE CHMOD` with `rest` (the mode and the name) right after the `CWD` to `dir`: the name is
-/// given alone, from the folder above it.
+/// Whether the server was asked `SITE CHMOD` with `rest` (the mode and the name) right after the `CWD` to `dir` and the `PWD`
+/// that checks it: the name is given alone, as `./name`, from the folder above it.
 pub(super) fn chmod_in(server: &ScriptServer, dir: &str, rest: &str) -> bool {
-    let (cwd, site) = (format!("CWD {dir}"), format!("SITE CHMOD {rest}"));
+    let (mode, name) = rest.split_once(' ').expect("a mode and a name");
+    let (cwd, site) = (format!("CWD {dir}"), format!("SITE CHMOD {mode} ./{name}"));
 
     server
         .commands()
-        .windows(2)
-        .any(|pair| pair[0] == cwd && pair[1] == site)
+        .windows(3)
+        .any(|trio| trio[0] == cwd && trio[1] == "PWD" && trio[2] == site)
 }
 
 /// Waits for a removal of `FILE` to be asked of the server (the writer that is dropped does it in the background).

@@ -1,7 +1,7 @@
 //! What the writer of an FTP file and the folder calls do with `SITE CHMOD` and with a server that closes the data of an
 //! upload (a scripted plain-FTP server): `500`, `502` and `504` say that the command is not there, `SITE CHMOD` is given the
-//! name alone (after a `CWD` of the folder above it), a name that `SITE` may misread is never sent to it, and a server that
-//! runs out of room in the middle of a file says so.
+//! name alone as `./name` (after a `CWD` of the folder above it, which `PWD` confirms), a name that `SITE` may misread is
+//! never sent to it, and a server that runs out of room in the middle of a file says so.
 
 use std::io::ErrorKind;
 use std::sync::Arc;
@@ -74,6 +74,9 @@ fn a_name_site_may_read_as_more_than_a_name_is_never_given_to_it() {
         "/back\\slash",
         "/dir/ in ",
         "/-opt",
+        "/~",
+        "/~root",
+        "/d/~",
     ] {
         let error = finished_with(&*fs, name, 0o640).expect_err(name);
 
@@ -132,6 +135,30 @@ fn a_file_below_a_folder_with_odd_characters_in_its_name_is_given_its_mode_by_it
         "{:?}",
         server.commands()
     );
+}
+
+#[test]
+fn a_mode_is_not_given_when_the_server_is_not_in_the_folder_that_was_entered() {
+    // A server that trims the end of the path of `CWD` is in `/x/b` after `CWD /x/b `: the name would be a file there.
+    let (_client, server, fs) = site(taking_files(1).reply("PWD", "257 \"/x/b\" is the current folder"));
+
+    let error = finished_with(&*fs, "/x/b /f.bin", 0o640).expect_err("not given");
+
+    assert_eq!(error.kind(), ErrorKind::Unsupported);
+    assert!(
+        server.commands().contains(&"CWD /x/b ".to_owned()),
+        "{:?}",
+        server.commands()
+    );
+    assert_eq!(count(&server, "SITE"), 0, "{:?}", server.commands());
+    assert_eq!(count(&server, "DELE"), 0, "the file stays");
+
+    // A server that says where it is, as it was asked, is given the mode.
+    let (_client, server, fs) = site(taking_files(1));
+
+    finished_with(&*fs, "/x/b /f.bin", 0o640).expect("set");
+
+    assert!(chmod_in(&server, "/x/b ", "640 f.bin"), "{:?}", server.commands());
 }
 
 /// A site on a server that takes `taken` bytes of an upload, says `reply` (nothing when it is empty) and closes the data

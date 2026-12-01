@@ -13,7 +13,7 @@ use super::super::testing::{Rig, read, temp, tree};
 use super::super::testing::{long_ago, set_times};
 #[cfg(unix)]
 use super::testing::{FOLDER_CHANGED as CHANGED, MOVE_STOPPED, assert_stopped};
-use super::testing::{Fake, download, failure, fetch, said};
+use super::testing::{Fake, answered, download, failure, fetch, said};
 
 /// The server swaps its folder `sub` for a link to its folder `victim` when the first file is read.
 #[cfg(unix)]
@@ -379,4 +379,43 @@ fn the_file_laid_to_tell_an_alias_has_a_name_that_says_nothing_of_this_computer(
         "only a random number: {names:?}"
     );
     assert_eq!(tree(local.path()), ["a.txt"], "the probe is removed");
+}
+
+/// A server that is this computer's own folder and cannot be asked about the file that tells an alias.
+fn alias_not_told(local: &std::path::Path) -> Arc<Fake> {
+    let server = Fake::over(local);
+
+    server.switch(|switches| switches.probe_unsupported = true);
+
+    server
+}
+
+#[test]
+fn a_move_whose_alias_cannot_be_told_is_refused_before_anything_is_written_or_removed() {
+    let local = temp();
+    fs::write(local.path().join("a.txt"), b"mine").expect("file");
+    let server = alias_not_told(local.path());
+
+    let ended = fetch(&mut Rig::new(), OpKind::Move, &server, &["a.txt"], local.path());
+
+    assert!(matches!(ended.outcome, Outcome::Failed { .. }), "{:?}", ended.outcome);
+    assert_eq!(tree(local.path()), ["a.txt"], "no probe is left");
+    assert_eq!(read(&local.path().join("a.txt")), b"mine");
+    assert_eq!((server.removes(), server.rmdirs()), (0, 0), "nothing was removed there");
+}
+
+#[test]
+fn a_copy_whose_alias_cannot_be_told_goes_on_and_a_target_that_exists_is_asked_about_not_replaced() {
+    let local = temp();
+    fs::write(local.path().join("a.txt"), b"mine").expect("file");
+    let server = alias_not_told(local.path());
+    let request = download(OpKind::Copy, &server, "/", &["a.txt"], local.path());
+
+    let (question, ended) = answered(&mut Rig::new(), request, Answer::Skip);
+
+    assert_eq!(question.name, "a.txt", "the target that exists is asked about");
+    assert_eq!(ended.outcome, Outcome::Done);
+    assert_eq!(tree(local.path()), ["a.txt"], "no probe and no temporary file is left");
+    assert_eq!(read(&local.path().join("a.txt")), b"mine");
+    assert_eq!((server.removes(), server.rmdirs()), (0, 0));
 }

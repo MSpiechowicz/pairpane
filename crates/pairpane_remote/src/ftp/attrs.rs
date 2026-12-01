@@ -10,13 +10,16 @@
 //!
 //! `SITE` is a command whose argument some servers read as more than a name (ProFTPD expands wildcards in the path of
 //! `SITE CHMOD` and folds runs of spaces), so it is never given a path: the folder above the file is entered with `CWD` (an
-//! absolute path, which is a command and not a pattern), and only the file's own name is given to `SITE CHMOD`. The name must
+//! absolute path, which is a command and not a pattern), `PWD` says that the server is in exactly that folder (a server that
+//! trims or folds the path of `CWD` would be in another, and the name would be given to a file there), and only the file's
+//! own name is given to `SITE CHMOD`, as `./name`, which no server reads as an option or as a home folder (`~`). The name must
 //! be one that nothing can misread (see [`chmod_safe`]); a name that is not is never sent, and the mode is reported as not
-//! applied. A file that was asked to be private is then refused by the caller (see
-//! [`RemoteFs::creates_private`](pairpane_core::vfs::RemoteFs::creates_private)) instead of being left readable.
+//! applied, as it is when the server is not where it was sent. A file that was asked to be private is then refused by the
+//! caller (see [`RemoteFs::creates_private`](pairpane_core::vfs::RemoteFs::creates_private)) instead of being left readable.
 //!
 //! The `CWD` is harmless to the calls that follow on the connection: every other command names its path in full (a
-//! listing, [`realpath`](super::realpath) and a look at a link already enter folders the same way).
+//! listing, [`realpath`](super::realpath) and a look at a link already enter folders the same way). The `PWD` is one more
+//! round trip for each mode that is set.
 
 use std::io;
 
@@ -28,6 +31,7 @@ use suppaftp::types::FtpError;
 use super::error::{code_of, unsupported};
 use super::lease::Leased;
 use super::look::{by_mlst, gone, mdtm, wire};
+use super::realpath::here;
 use crate::error::{fail, lost};
 
 /// The permission bits a mode may carry (the file type and the special bits are the server's).
@@ -50,10 +54,10 @@ fn mfmt_time(seconds: u32) -> String {
 /// Whether `name` (a file's own name, with no folder) can be given to `SITE CHMOD` as it is. An allow-list: nothing a server
 /// may read as more than a name: no control character, no white space but a single ASCII space inside the name (a server may
 /// fold runs of them or trim the ends), no `"` or `\` (quoting), no character a server may expand (`*`, `?`, `[`, `]`, `{`,
-/// `}`), and no `-` first (an option).
+/// `}`), and no `-` first (an option) or `~` first (a home folder; the name is given as `./name` too).
 fn chmod_safe(name: &str) -> bool {
     !name.is_empty()
-        && !name.starts_with('-')
+        && !name.starts_with(['-', '~'])
         && !name.chars().any(|c| {
             c.is_control()
                 || (c.is_whitespace() && c != ' ')
@@ -63,12 +67,14 @@ fn chmod_safe(name: &str) -> bool {
         && name.trim() == name
 }
 
-/// Gives `path` the permission bits `mode` with `SITE CHMOD`: the folder above is entered, and the name is given alone.
+/// Gives `path` the permission bits `mode` with `SITE CHMOD`: the folder above is entered and checked with `PWD`, and the name
+/// is given alone, as `./name`.
 ///
 /// # Errors
 ///
-/// `Unsupported` when the server does not do it (or said so before), or the name is one that `SITE` may misread (see the
-/// module's words), what the server's refusal says otherwise (and of the `CWD`, which fails for a folder that is gone).
+/// `Unsupported` when the server does not do it (or said so before), the name is one that `SITE` may misread (see the
+/// module's words), or the server is not in the folder after the `CWD` (or does not say where it is); what the server's
+/// refusal says otherwise (and of the `CWD`, which fails for a folder that is gone).
 pub(super) fn set_mode(lease: &mut Leased, path: &RemotePath, mode: u32) -> io::Result<()> {
     let (Some(dir), Some(name)) = (path.parent(), path.components().last()) else {
         return Err(unsupported());
@@ -78,11 +84,19 @@ pub(super) fn set_mode(lease: &mut Leased, path: &RemotePath, mode: u32) -> io::
         return Err(unsupported());
     }
 
-    let dir = wire(dir.as_str())?;
+    let wired = wire(dir.as_str())?;
 
-    lease.ask(true, |conn| conn.stream.cwd(dir))?;
+    lease.ask(true, |conn| conn.stream.cwd(wired))?;
 
-    let command = format!("SITE CHMOD {:03o} {name}", mode & MODE_BITS);
+    // A server that trims or folds what it is given enters another folder than the one that was asked for, and the name
+    // would be the name of a file there.
+    match here(lease) {
+        Ok(there) if there == dir => {}
+        Err(error) if lease.spoiled() => return Err(error),
+        _ => return Err(unsupported()),
+    }
+
+    let command = format!("SITE CHMOD {:03o} ./{name}", mode & MODE_BITS);
     let mut code = 0;
     let done = lease.ask(false, |conn| {
         let reply = conn
@@ -240,6 +254,9 @@ mod tests {
             ("x \"y z\"", false),
             ("b\\c", false),
             ("-R", false),
+            ("~", false),
+            ("~root", false),
+            ("a~b", true),
             ("a-b", true),
             ("", false),
         ] {

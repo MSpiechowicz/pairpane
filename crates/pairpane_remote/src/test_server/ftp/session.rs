@@ -35,6 +35,7 @@ pub(super) fn serve(stream: TcpStream, script: &Script, shared: &Shared, ordinal
         shared,
         writer,
         data: None,
+        folder: "/".to_owned(),
     };
     let mut reader = BufReader::new(stream);
 
@@ -147,6 +148,8 @@ pub(super) struct Session<'a> {
     writer: TcpStream,
     /// The data listener opened by the last `PASV` or `EPSV`.
     pub(super) data: Option<TcpListener>,
+    /// The folder the last successful `CWD` went into (as it was asked): what `PWD` says, as a server that keeps the path says it.
+    folder: String,
 }
 
 impl Session<'_> {
@@ -245,8 +248,17 @@ impl Session<'_> {
                 self.reply(verb, &text);
             }
             "OPTS" | "TYPE" | "NOOP" => self.reply(verb, "200 Done"),
-            "PWD" => self.reply(verb, "257 \"/\" is the current folder"),
-            "CWD" | "CDUP" => self.reply(verb, "250 Done"),
+            "PWD" => {
+                let text = format!("257 \"{}\" is the current folder", self.folder.replace('"', "\"\""));
+
+                self.reply(verb, &text);
+            }
+            "CWD" => {
+                if self.replied(verb, "250 Done").starts_with('2') && argument.starts_with('/') {
+                    argument.clone_into(&mut self.folder);
+                }
+            }
+            "CDUP" => self.reply(verb, "250 Done"),
             "SIZE" => self.reply(verb, &format!("213 {}", self.size_now())),
             "MDTM" => self.reply(verb, "213 20240102030405"),
             "MLST" => {

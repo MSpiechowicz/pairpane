@@ -43,7 +43,7 @@ use super::home::{CANCEL_GRACE, Home};
 use super::read_back::hash_of;
 use super::replace::{NotReplaced, OLD_LEFT, Replaced, replace_moving_aside};
 use super::up_local::check_server_name;
-use super::up_send::{Discard, Made, OWNER_READ, create_unique, whole};
+use super::up_send::{Discard, Made, OTHERS, OWNER_READ, create_unique, whole};
 use super::words::SAVE;
 
 /// The longest name a server's file system takes, in bytes.
@@ -241,6 +241,12 @@ fn write_temp<'a>(
     bytes: &[u8],
     mode: u32,
 ) -> io::Result<(RemotePath, Discard<'a>, Written)> {
+    // A private file for a server that has said it cannot give a mode, and makes files with its own: it would be open to others
+    // while it is written, and cannot be made private after. It is refused before a file is made, as an upload is.
+    if !fs.creates_private() && mode & OTHERS == 0 && fs.can_set_mode() == Some(false) {
+        return Err(refusal(io::ErrorKind::Unsupported, MODE_NOT_TAKEN));
+    }
+
     let never = AtomicBool::new(false);
     let Made {
         path,
