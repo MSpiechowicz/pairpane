@@ -15,7 +15,10 @@
 //! The record is read again, under the lock, wherever it matters after a connect that may have taken a long while (a dialog,
 //! a slow server): the saved password is read only for a record that still has one and still leads to the server the connect
 //! began with; one that is gone or leads elsewhere is left alone and a password is not kept for it. The record the page is
-//! given is the one that is there when the connect is done (`null` when it was forgotten meanwhile).
+//! given is the one that is there when the connect is done (`null` when it was forgotten meanwhile). A password typed is
+//! kept (or dropped) only for a record that still has the certificate the sign-in used (the one the record had when the
+//! connect began, none for a sign-in under a certificate kept in memory only), so that a connect that began before another
+//! trusted a certificate cannot leave a password for it: trusting forgets the saved password and none is kept after.
 //!
 //! A password goes to the keychain first and the record says so after: a crash between the two leaves an entry no record
 //! points to. It is under the account of the server it was for (see `PasswordStore`), so it is never given to another one,
@@ -136,11 +139,11 @@ impl Saved {
                 }
             };
             let mut trusted = None;
-            let first = attempt(pin.as_ref().or(accepted.as_ref()), answer);
+            let first = attempt(pin.as_ref().or(accepted.as_ref().map(|taken| &taken.pin)), answer);
 
             // Asked for the password again (it was wrong): the answer after it is still under the certificate.
-            if let (Some(kept), Ok(ConnectOutcome::SecretNeeded { .. })) = (&accepted, &first) {
-                parts.give_back(&start, kept.clone());
+            if let (Some(taken), Ok(ConnectOutcome::SecretNeeded { .. })) = (accepted, &first) {
+                parts.give_back(&start, taken);
             }
 
             let outcome = match first {
@@ -241,8 +244,13 @@ impl Parts {
         }
 
         let _held = held(&self.lock);
-        let Some(current) = self.same_record(start) else {
-            // A record that is gone or leads elsewhere has no password of this connection to keep or drop.
+        // A record that is gone, leads elsewhere, or has another certificate than the sign-in used (another connect trusted
+        // one meanwhile: the record has `start`'s, which is none for a sign-in under a certificate that was only kept in
+        // memory) has no password of this connection to keep or drop.
+        let Some(current) = self
+            .same_record(start)
+            .filter(|current| current.certificate == start.certificate)
+        else {
             return remember.then_some(CHANGED);
         };
 

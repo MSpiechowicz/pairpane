@@ -15,8 +15,15 @@
 //! server that asks for one gets the question for it, and the user types it once (and may tick Remember password: a
 //! connect that has the certificate kept uses a saved password as before).
 //!
-//! A certificate that could not be written to the record is trusted for the connect that was asked and is kept in memory
-//! for the next one that has an answer to its question (see [`Accepted`]), so that the password typed signs in under it.
+//! A record that says it has no password gets the same removal, best effort: an entry that a crash left in the keychain (the
+//! password is kept before the record says so) is removed too, and whatever the keychain answers, the certificate is trusted.
+//!
+//! A certificate that could not be written to the record (its saved password was forgotten by then, as above) is trusted for
+//! the connect that was asked and is kept in memory for the next one that has an answer to its question (see [`Accepted`]),
+//! so that the password typed signs in under it. It is used once: it ends when the question is asked again, when the record
+//! is changed or forgotten (also while a connect that took it is signing in: what it gives back is dropped), and when an
+//! answered connect used it and signed in or was refused. A password typed under it may be kept (the record has no
+//! certificate then, and is asked about again at the next connect without an answer).
 //!
 //! The fingerprint is shown in the dialog only. It is kept in the record (`certificate`, which the page can read but never
 //! write), and no error, note or log has it.
@@ -74,31 +81,65 @@ pub(in crate::commands::remote) fn question_text(question: &UntrustedCertificate
 
 /// The certificates that the user trusted and that could not be written to their record, by the id of the record, for the
 /// next connect that has an answer to its question in this run of the app. Each is for the server the record led to then,
-/// is used once (a connect that took it and was asked for the password again gives it back), and is dropped when the record
-/// is changed or forgotten, when it is asked about again, and when the app ends.
+/// is used once (a connect that took it and was asked for the password again gives it back, see [`Taken`]), and is dropped
+/// when the record is changed or forgotten, when it is asked about again, and when the app ends.
 #[derive(Default)]
-pub(in crate::commands::remote) struct Accepted(Mutex<HashMap<String, (SavedSite, CertPin)>>);
+pub(in crate::commands::remote) struct Accepted(Mutex<Kept>);
+
+#[derive(Default)]
+struct Kept {
+    entries: HashMap<String, (SavedSite, CertPin)>,
+    /// How many times each record was cleared (see [`Accepted::clear`]), so that what a connect took before a clear is not
+    /// given back after it.
+    generations: HashMap<String, u64>,
+}
+
+/// A certificate taken from [`Accepted`] and the generation of its record at that time.
+pub(super) struct Taken {
+    pub(super) pin: CertPin,
+    generation: u64,
+}
 
 impl Accepted {
-    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, (SavedSite, CertPin)>> {
+    fn state(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Keeps `pin` for the next answered connect of the record `site`, in place of what was kept for it.
     pub(super) fn put(&self, site: &SavedSite, pin: CertPin) {
-        self.entries().insert(site.id.clone(), (site.clone(), pin));
+        self.state().entries.insert(site.id.clone(), (site.clone(), pin));
     }
 
     /// Takes the certificate kept for `site`, when it was kept for the server `site` leads to.
-    pub(super) fn take(&self, site: &SavedSite) -> Option<CertPin> {
-        let (kept, pin) = self.entries().remove(&site.id)?;
+    pub(super) fn take(&self, site: &SavedSite) -> Option<Taken> {
+        let mut state = self.state();
+        let (kept, pin) = state.entries.remove(&site.id)?;
+        let generation = state.generations.get(&site.id).copied().unwrap_or_default();
 
-        same_server(&kept, site).then_some(pin)
+        same_server(&kept, site).then_some(Taken { pin, generation })
     }
 
-    /// Forgets what was kept for the record `id`.
+    /// Gives `taken` back for `site`, unless the record was cleared since it was taken (an edit, a forget or a new question
+    /// is the end of what was trusted before it) or something else is kept for it now.
+    pub(super) fn give_back(&self, site: &SavedSite, taken: Taken) {
+        let mut state = self.state();
+
+        if state.generations.get(&site.id).copied().unwrap_or_default() == taken.generation
+            && !state.entries.contains_key(&site.id)
+        {
+            state.entries.insert(site.id.clone(), (site.clone(), taken.pin));
+        }
+    }
+
+    /// Forgets what was kept for the record `id`, and what a connect has taken for it and not given back yet.
     pub(in crate::commands::remote) fn clear(&self, id: &str) {
-        self.entries().remove(id);
+        let mut state = self.state();
+
+        state.entries.remove(id);
+
+        let generation = state.generations.entry(id.to_owned()).or_default();
+
+        *generation = generation.wrapping_add(1);
     }
 }
 
@@ -154,8 +195,14 @@ impl Parts {
         }
 
         // The password out of the keychain first, then the record says so with the certificate (the order of `drop_kept`).
-        if current.has_password && self.passwords.delete(&current).is_err() {
-            return Trusting::Refused(NOT_FORGOTTEN);
+        if current.has_password {
+            if self.passwords.delete(&current).is_err() {
+                return Trusting::Refused(NOT_FORGOTTEN);
+            }
+        } else {
+            // An entry that no record points to (a crash between the keychain and the record when a password was kept) must
+            // not be found by a connect that has the certificate: removed when it can be, and trust never waits on it.
+            let _ = self.passwords.delete(&current);
         }
 
         let kept = self
@@ -176,12 +223,13 @@ impl Parts {
         Trusting::Yes(pin, NOT_KEPT)
     }
 
-    /// Gives back what [`Accepted::take`] took for `start`, when the record is still the one it was taken for.
-    pub(super) fn give_back(&self, start: &SavedSite, pin: CertPin) {
+    /// Gives back what [`Accepted::take`] took for `start`, when the record is still the one it was taken for and was not
+    /// changed, forgotten or asked about since.
+    pub(super) fn give_back(&self, start: &SavedSite, taken: Taken) {
         let _held = held(&self.lock);
 
         if self.same_record(start).is_some() {
-            self.accepted.put(start, pin);
+            self.accepted.give_back(start, taken);
         }
     }
 }

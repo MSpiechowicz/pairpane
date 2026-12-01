@@ -135,14 +135,24 @@ connection that has no password typed yet, never after one.
 **Trusting a certificate forgets the connection's saved password.** If the connection has a saved password, the question
 says so: when you answer yes, the password is removed from the system keychain (and `sites.json` stops saying it has one)
 together with writing the certificate, so that the password is never sent to a server that was trusted only at that moment,
-not then and not at a later connection. The connection asks for the password; you type it again and may tick **Remember
-password** to keep it again, and the connections after that use the certificate and the saved password together without a
-question. If the keychain cannot remove the password, the certificate is not trusted, nothing is written, and the error says
-so. A certificate that the system reports as revoked is never offered and cannot be kept (how a revocation is reported
-depends on the platform). If the file cannot be written, the certificate is trusted for that connection only: the password
-you type next signs in under it (once, and only until the connection is edited or forgotten or the app is closed), and
-after that you are asked again. If the connection fails after you trusted the certificate, the error says that the
-certificate is trusted from now on.
+not then and not at a later connection. Whether the question warns about this is decided when it is asked: by whether a
+password is saved at that moment. The connection asks for the password; you type it again (**Remember password** starts
+ticked when the connection had a saved password before) and may untick or keep it, and the connections after that use the
+certificate and the saved password together without a question. If the keychain cannot remove the password, the certificate
+is not trusted, nothing is written, and the error says so. If a connection that says it has no saved password still has a
+stale keychain entry (left by a crash while a password was being saved), trusting a certificate removes that entry too, as
+well as it can, and never fails because of it. A certificate that the system reports as revoked is never offered and cannot
+be kept (how a revocation is reported depends on the platform). If the file cannot be written, the certificate is trusted
+for that connection only, and the saved password is gone by then, as the password is removed first and the certificate
+written after: the password you type next signs in under it. This in-memory certificate is used once. It ends when the
+connection is edited or forgotten, when the question is asked again, when an answered connection used it (a wrong password
+gives it back for the next try, unless the connection was edited or forgotten meanwhile), and when the app is closed; after
+that you are asked again. If the connection fails after you trusted the certificate, the error says that the certificate is
+trusted from now on.
+
+A password you type is saved only while the connection still has the certificate that the sign-in used (the one it had when
+the connection began; none for a sign-in under a certificate that was only kept in memory). If another connection trusted a
+certificate for the same saved connection meanwhile, the password is not saved and you are told the connection changed.
 
 - A kept certificate is checked like an SSH host key: the server must present exactly that end-entity certificate (its
   SHA-256 fingerprint) and prove in the TLS handshake that it holds its key. The name, the dates and the chain are not
