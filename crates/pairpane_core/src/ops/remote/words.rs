@@ -19,6 +19,11 @@ pub(super) struct Words {
     pub(super) after: (&'static str, &'static str),
 }
 
+/// What a move to or from a server refuses with when the server does not tell the exact size and time of a file (see
+/// `RemoteFs::can_move`): a move removes the original only after it has seen the copy to be whole and the original
+/// unchanged, which needs both. Said before anything is written or removed, with the code `IpcErrorCode::CopyOnly`.
+pub const MOVE_NEEDS_EXACT: &str = "This server does not tell the exact size and time of a file, so items cannot be moved to or from it. They can be copied.";
+
 /// What the job says when it ends because a folder on the server was seen to be swapped, one for each job that goes on after
 /// an item that failed. Fixed texts, with no path in them.
 pub(super) const DOWNLOAD_STOPPED: &str =

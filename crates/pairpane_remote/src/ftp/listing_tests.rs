@@ -6,6 +6,7 @@ use pairpane_core::vfs::RemoteKind;
 use pretty_assertions::assert_eq;
 
 use super::Limits;
+use super::error::from_io;
 use super::listing::{Format, Reading, read};
 
 fn how(format: Format, limits: Limits, cancel: &AtomicBool) -> Reading<'_> {
@@ -234,21 +235,83 @@ fn a_stalled_or_broken_data_connection_is_a_timeout_or_a_lost_connection_without
     }
 }
 
+/// A source that gives its bytes and then ends with an error (a TLS stream cut without its closing message).
+struct Cut {
+    bytes: Vec<u8>,
+    kind: io::ErrorKind,
+}
+
+impl Read for Cut {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.bytes.is_empty() {
+            return Err(self.kind.into());
+        }
+
+        let count = self.bytes.len().min(buf.len());
+
+        buf[..count].copy_from_slice(&self.bytes[..count]);
+        self.bytes.drain(..count);
+
+        Ok(count)
+    }
+}
+
 #[test]
-fn a_tls_stream_that_ends_without_its_closing_message_is_an_end_only_when_secure() {
+fn a_secure_listing_that_ends_without_the_closing_message_fails_with_no_entry_and_no_name() {
     let never = AtomicBool::new(false);
-    let mut secure = how(Format::Unix, Limits::STANDARD, &never);
+    let mut reading = how(Format::Machine, Limits::STANDARD, &never);
 
-    assert!(read(&mut Fails(io::ErrorKind::UnexpectedEof), &secure).is_err());
+    reading.secure = true;
 
-    secure.secure = true;
+    for bytes in [&b""[..], b"type=file; a\n", b"type=file; a\ntype=file; secret-na"] {
+        let mut source = Cut {
+            bytes: bytes.to_vec(),
+            kind: io::ErrorKind::UnexpectedEof,
+        };
+        let error = read(&mut source, &reading).expect_err("a cut listing");
 
-    assert!(
-        read(&mut Fails(io::ErrorKind::UnexpectedEof), &secure)
-            .expect("an end")
-            .entries
-            .is_empty()
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert_eq!(
+            error.to_string(),
+            "the server's listing ended without its secure closing, so it may be incomplete"
+        );
+    }
+}
+
+#[test]
+fn a_secure_listing_that_ends_with_the_closing_message_keeps_a_last_line_with_no_line_break() {
+    let never = AtomicBool::new(false);
+    let mut reading = how(Format::Machine, Limits::STANDARD, &never);
+
+    reading.secure = true;
+
+    let listing = read(&mut Cursor::new(b"type=file; a\ntype=file; b".to_vec()), &reading).expect("a listing");
+
+    assert_eq!(names(&listing), ["a", "b"]);
+}
+
+#[test]
+fn a_plain_listing_that_ends_without_the_closing_message_is_a_lost_connection_as_before() {
+    let never = AtomicBool::new(false);
+    let reading = how(Format::Unix, Limits::STANDARD, &never);
+    let mut source = Cut {
+        bytes: b"-rw-r--r-- 1 u g 12 Nov 5 2018 one\n".to_vec(),
+        kind: io::ErrorKind::UnexpectedEof,
+    };
+    let error = read(&mut source, &reading).expect_err("fails");
+
+    assert_ne!(
+        error.to_string(),
+        "the server's listing ended without its secure closing, so it may be incomplete"
     );
+    assert_eq!(
+        error.to_string(),
+        from_io(&io::ErrorKind::UnexpectedEof.into()).to_string()
+    );
+
+    let listing = run(Format::Unix, Limits::STANDARD, b"-rw-r--r-- 1 u g 12 Nov 5 2018 one").expect("a listing");
+
+    assert_eq!(names(&listing), ["one"]);
 }
 
 #[test]

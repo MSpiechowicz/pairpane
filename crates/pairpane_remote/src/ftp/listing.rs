@@ -50,8 +50,7 @@ pub(super) struct Reading<'a> {
     pub(super) wait: Duration,
     /// Keep where a link leads (for a caller that asks).
     pub(super) targets: bool,
-    /// A TLS stream that ends without its closing message is a stream that ended, as many servers close a data connection
-    /// without one (see [`read`]).
+    /// A TLS stream that ends without its closing message is a listing that may be cut, and fails (see [`read`]).
     pub(super) secure: bool,
 }
 
@@ -133,16 +132,16 @@ impl Lines {
 
 /// Reads a listing from `source` until it ends.
 ///
-/// A secure stream that ends without its closing message (`close_notify`) is taken as ended, though that is also what a
-/// stream cut by someone on the way looks like: many servers close the data connection without the message, and refusing
-/// those would refuse their listings. So a listing's completeness rests on the server's `226` after it (read by the
-/// caller, which fails the listing on anything else), not on the end of the stream; an attacker who can cut the stream and
-/// also forge the reply of the (encrypted) control connection is not in the threat model of FTPS, and a listing is only a
-/// view. For a file the contents are protected by the exact size the core checks (see [`reader`](super::reader)).
+/// A secure stream that ends without its closing message (`close_notify`) is a listing that cannot be trusted: that is
+/// also what a stream cut by someone on the way looks like, and the server's `226` after it does not help, as whoever cut the
+/// stream only has to relay the server's genuine reply (the control connection says what the server sent, not what arrived).
+/// So the listing fails, with no entry and no part of a name. A stream that ends with the message (or a plain one that
+/// ends) is complete, and its last line, if the server left out the line break, is a line. Servers that close a data
+/// connection without the message cannot be listed over FTPS.
 ///
 /// # Errors
 ///
-/// `Other` when the listing takes more than a limit; `Interrupted` once `cancel` is set (a read that waits for the server
+/// `Other` when the listing takes more than a limit, or when a secure stream ended without its closing message; `Interrupted` once `cancel` is set (a read that waits for the server
 /// notices it within a moment); `TimedOut`, a lost connection or a TLS failure as the socket says (see [`from_io`]).
 pub(super) fn read(source: &mut impl Read, how: &Reading<'_>) -> io::Result<Listing> {
     let limits = how.limits;
@@ -189,7 +188,12 @@ pub(super) fn read(source: &mut impl Read, how: &Reading<'_>) -> io::Result<List
             Ok(0) => break,
             Ok(count) => count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(cancelled()),
-            Err(error) if how.secure && error.kind() == io::ErrorKind::UnexpectedEof => break,
+            Err(error) if how.secure && error.kind() == io::ErrorKind::UnexpectedEof => {
+                return Err(fail(
+                    io::ErrorKind::Other,
+                    "the server's listing ended without its secure closing, so it may be incomplete",
+                ));
+            }
             Err(error) => return Err(from_io(&error)),
         };
 
@@ -202,7 +206,7 @@ pub(super) fn read(source: &mut impl Read, how: &Reading<'_>) -> io::Result<List
         lines.feed(&buffer[..count], &mut take)?;
     }
 
-    // The last line has no line break.
+    // The stream ended as it should: the last line may have no line break.
     lines.finish(&mut take)?;
 
     Ok(Listing {

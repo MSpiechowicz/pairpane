@@ -24,6 +24,10 @@ impl RemoteFs for Fake {
         "tester@fake"
     }
 
+    fn can_move(&self) -> bool {
+        !self.shared.switches().copy_only
+    }
+
     fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
         self.shared.looks.fetch_add(1, Ordering::SeqCst);
         let listing = self.shared.listings.fetch_add(1, Ordering::SeqCst) + 1;

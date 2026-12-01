@@ -214,6 +214,33 @@ pub struct RemoteEntry {
 /// - Where there is no `lsetstat@openssh.com` ([`RemoteFs::set_folder_meta`]), setting a folder's mode and time follows
 ///   a link put in its place, and changes what the link leads to.
 ///
+/// An FTP server (`pairpane_remote`) leaves more open than SFTP does, because the protocol has no call that does what
+/// SFTP's do in one step:
+///
+/// - There is no exclusive create. [`RemoteFs::create_new`] looks at the name first (with `MLST` where the server has it,
+///   else with `SIZE` and `CWD`) and then stores to it, so a file made at the name in the gap between the two is
+///   overwritten. The names an upload and a save choose are random 64-bit ones, which makes that negligible; it is not
+///   impossible for a name a caller chose itself.
+/// - A file is made with the server's own default permissions, whatever `mode` says: `STOR` carries none. The file is
+///   readable by whoever the server's defaults allow until it is finished, when the mode is set (`SITE CHMOD`, where the
+///   server has it). A server that has none leaves the mode as it was made, and [`Finished::meta_set`] says so.
+/// - The same window is open in [`RemoteFs::rename`] as in the first item: the target is looked at, and `RNFR` and `RNTO`
+///   follow as one exchange; `RNTO` replaces a file put at the target in between (and a server that refuses to replace
+///   is told apart from one that does by looking at the target again after a refusal). A caller's `lstat` right before is
+///   all there is, as on SFTP.
+/// - There is no flush to the disk: [`WriteEnd::sync`] is not done and [`Finished::synced`] is `false`. A move to an FTP
+///   server removes the original once the server has told, after the transfer, the size the file has.
+/// - `SITE CHMOD` and `MFMT`, which set a file's mode and time (and a folder's, [`RemoteFs::set_folder_meta`]), follow a
+///   link at the path: a link put in the place of a folder between a check and the call changes what it leads to. Nothing
+///   on the server can be asked to do otherwise (the residual of `set_folder_meta` above applies to every FTP server).
+/// - `PWD`, which [`RemoteFs::realpath`] reads after changing into the folder, is spelled by the server: one that keeps
+///   the logical path it was given (a link is not resolved) shows a folder swapped for a link as the folder it was. The
+///   caller compares the path with where it expects the folder to be, and refuses to move through a link where the
+///   server does not resolve them (see above).
+/// - A server whose `MLST` follows links (it shows what a link leads to in place of the link) and whose `PWD` is logical
+///   (`ShowSymlinks` off in ProFTPD) hides a folder swapped for a link from every check there is; a move or an upload to
+///   a folder that others can change is not safe on such a server.
+///
 /// `lstat`, `realpath`, `open_read`, `remove_file`, `remove_dir`, `create_new`, `rename`, `make_dir`
 /// and `set_folder_meta` have a default that fails with `Unsupported`, so a server that only browses implements the first
 /// five methods. A caller that removes or renames things also asks `read_link` of each
@@ -226,6 +253,14 @@ pub trait RemoteFs: Send + Sync {
 
     /// What the path bar calls the server.
     fn label(&self) -> &str;
+
+    /// Whether a move to or from this server is allowed: the server tells a file's exact size and time. A move removes
+    /// the original only after it has seen the copy whole and the original unchanged, which compares sizes and times
+    /// (see the residual above); a server that does not tell them exactly (an FTP server without `MLST`) takes copies
+    /// but no move, and a job that moves is refused before anything is written or removed. The default is `true`.
+    fn can_move(&self) -> bool {
+        true
+    }
 
     /// The entries of `dir`, in no particular order and without `.` and `..` when the server leaves them out (a caller
     /// drops them anyway). The attributes are those of the entries themselves (`lstat`): a symbolic link is

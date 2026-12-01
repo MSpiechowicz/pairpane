@@ -33,7 +33,7 @@ use super::home::{CANCEL_GRACE, Home};
 use super::own::{Own, same_name};
 use super::strikes::Strikes;
 use super::walk::{Budget, Listed, refuse_inside};
-use super::words::{DOWNLOAD, DOWNLOAD_STOPPED};
+use super::words::{DOWNLOAD, DOWNLOAD_STOPPED, MOVE_NEEDS_EXACT};
 use super::{random_name, usable_here};
 
 /// The permission bits of a folder whose server states none.
@@ -65,6 +65,11 @@ struct Alias {
 
 impl Run<'_> {
     pub(super) fn download(&mut self, job: &RemoteJob) -> Result<(), Stop> {
+        // Before anything is written here or removed there: a move needs what the server does not tell.
+        if self.moving() && !job.fs.can_move() {
+            return Err(refusal(io::ErrorKind::Unsupported, MOVE_NEEDS_EXACT).into());
+        }
+
         let request = &self.job.request;
 
         platform::check_folder(&request.to).map_err(|reason| refusal(io::ErrorKind::InvalidInput, reason))?;

@@ -58,6 +58,8 @@ pub(in super::super) struct Switches {
     pub(in super::super) at_listing: Option<(usize, Arc<dyn Fn() + Send + Sync>)>,
     /// Run once, right after the server removed a file (not a folder).
     pub(in super::super) after_remove: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The server does not tell the exact size and time of a file, so it takes copies but no move (`RemoteFs::can_move`).
+    pub(in super::super) copy_only: bool,
     /// A listing shows files as items of a kind that is neither a file nor a folder.
     pub(in super::super) files_as_other: bool,
     /// Run once, by the first read of a file.

@@ -53,6 +53,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod zip_tests;
 
+pub use dos::civil_from_days;
 pub use sevenz::SevenZWriter;
 pub use tar::TarWriter;
 pub use zip::{Limits, ZipWriter};

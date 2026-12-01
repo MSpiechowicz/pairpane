@@ -2,6 +2,11 @@
 //! ([`WriteEnd`], [`Finished`]). The file is made by [`RemoteFs::create_new`](super::RemoteFs::create_new); the
 //! rest of what an upload does to a server (rename, make a folder, set a folder's mode and time, discard a file) is
 //! on [`RemoteFs`](super::RemoteFs) itself.
+//!
+//! On an FTP server a writer has no handle: the file is stored on a data connection of its own, which the writer holds
+//! until it is finished. The mode and the time are set after the transfer ended (`SITE CHMOD` and `MFMT`, where the server
+//! has them), what the server says of the file is asked of it then (`MLST`, else `SIZE` and `MDTM`), and nothing is
+//! flushed to the disk; see the residuals on [`RemoteFs`](super::RemoteFs).
 
 use std::io;
 use std::sync::atomic::AtomicBool;
@@ -43,7 +48,9 @@ pub trait RemoteWriter: Send {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WriteEnd {
     /// The permission bits to give the file, as `0o644`: only the lowest nine are used. A caller makes the file with a
-    /// private mode (`0o600`) so that nobody reads it before its bytes are all there, and gives it this one here.
+    /// private mode (`0o600`) so that nobody reads it before its bytes are all there, and gives it this one here. An FTP
+    /// server makes the file with its own default (the private mode is not carried), so the file may be readable until
+    /// then.
     pub mode: u32,
     /// The time of last modification to give the file, in whole seconds since the Unix epoch (all SFTP carries);
     /// `None` leaves the time the server gave it, for a time that is not one of a `u32` (before 1970 or after 2106).
@@ -64,7 +71,8 @@ pub struct Finished {
     pub meta: io::Result<RemoteMeta>,
     /// Whether the server took the mode and time of the [`WriteEnd`]. They are best effort: a failure here leaves a
     /// whole file (see `meta`) with other permissions or time than were asked, which the caller reports. A server
-    /// that does not do the call is an error here too. Of no meaning while `meta` is an error.
+    /// that does not do the call is an error here too (on FTP: no `SITE CHMOD`, or no `MFMT`, for a part that was asked
+    /// for, and a link at the path is followed). Of no meaning while `meta` is an error.
     pub meta_set: io::Result<()>,
     /// The server flushed the file to its disk: `false` when it was not asked to or cannot. Of no meaning while `meta` is
     /// an error.

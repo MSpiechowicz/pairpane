@@ -31,8 +31,10 @@ pub fn fields(modified: Option<i64>) -> (u16, u16) {
     (date as u16, time as u16)
 }
 
-/// The `(year, month, day)` of the proleptic Gregorian calendar `days` days after 1970-01-01.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+/// The `(year, month, day)` of the proleptic Gregorian calendar `days` days after 1970-01-01 (before it for a negative
+/// count). Public for a caller that spells a moment as text (the FTP client writes the time of `MFMT`); reached as
+/// `pairpane_core::archive::write::civil_from_days`.
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let era = shifted.div_euclid(146_097);
     let day_of_era = shifted.rem_euclid(146_097);

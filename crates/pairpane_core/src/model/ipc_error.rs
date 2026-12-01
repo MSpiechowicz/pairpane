@@ -29,6 +29,9 @@ pub enum IpcErrorCode {
     Busy,
     /// The archive needs a password, or the one given is wrong (the message says which). Ask for it and try again.
     PasswordRequired,
+    /// A move was refused because the server cannot tell the exact size and time of a file; copying works. The UI offers to
+    /// copy instead.
+    CopyOnly,
 }
 
 impl IpcError {
@@ -75,6 +78,7 @@ mod tests {
             (IpcErrorCode::Internal, "internal"),
             (IpcErrorCode::Busy, "busy"),
             (IpcErrorCode::PasswordRequired, "passwordRequired"),
+            (IpcErrorCode::CopyOnly, "copyOnly"),
         ];
 
         for (code, wire) in codes {
