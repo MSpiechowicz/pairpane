@@ -21,13 +21,16 @@ use crate::listing::platform;
 use crate::ops::below::{self, Folder};
 
 pub use crate::ops::below::Hidden;
+pub use crate::ops::below_write::{ItemId, is_refused};
+
+pub use super::share_root_write::{NewFile, Written};
 
 use super::{RemoteEntry, RemoteKind, RemoteMeta};
 
 /// A folder that is shared, held open.
 pub struct ShareRoot {
-    folder: Folder,
-    hidden: Hidden,
+    pub(super) folder: Folder,
+    pub(super) hidden: Hidden,
 }
 
 impl ShareRoot {
@@ -129,7 +132,7 @@ pub fn meta_of(file: &File) -> io::Result<RemoteMeta> {
 }
 
 /// An error of this module, with a text that is fixed.
-fn refuse(kind: io::ErrorKind, text: &'static str) -> io::Error {
+pub(super) fn refuse(kind: io::ErrorKind, text: &'static str) -> io::Error {
     io::Error::new(kind, text)
 }
 
@@ -149,7 +152,7 @@ fn fixed(error: io::Error) -> io::Error {
 }
 
 /// Checks that every name is one plain name that may be opened on this platform.
-fn check_names(names: &[&str]) -> io::Result<()> {
+pub(super) fn check_names(names: &[&str]) -> io::Result<()> {
     if names.iter().all(|name| is_askable(name)) {
         Ok(())
     } else {

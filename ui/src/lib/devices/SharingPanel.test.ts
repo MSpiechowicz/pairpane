@@ -31,10 +31,12 @@ describe('SharingPanel', () => {
     await open();
 
     expect(choice('Inbox only')).toBeChecked();
-    expect(choice('Inbox only')).toHaveAccessibleDescription('Sees only your Inbox (Downloads/Pairpane).');
+    expect(choice('Inbox only')).toHaveAccessibleDescription('Sees only the Inbox folder.');
     expect(choice('Selected folders')).not.toBeChecked();
-    expect(choice('Full access')).toHaveAccessibleDescription('Your home folder and the whole disk.');
-    expect(screen.getByText('Links inside shared folders are never followed. The device can only read for now.')).toBeInTheDocument();
+    expect(choice('Full access')).toHaveAccessibleDescription('Sees and changes everything in your home folder and on the whole disk.');
+    expect(screen.getByText(/Links inside shared folders are never followed\./)).toBeInTheDocument();
+    expect(screen.getByText(/the device can add, change and delete files there/)).toBeInTheDocument();
+    expect(screen.queryByText(/can only read/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add folder…' })).toBeNull();
   });
 
@@ -56,6 +58,23 @@ describe('SharingPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Full access was not confirmed.');
     await waitFor(() => expect(choice('Inbox only')).toBeChecked());
     expect(choice('Full access')).not.toBeChecked();
+  });
+
+  it('shows a declined writing question as a failure and keeps the folder as it was', async () => {
+    const { backend } = await open(sharingOf(ONE, 'folders', [docs]), {
+      devices_sharing_change: () => Promise.reject({ code: 'forbidden', message: 'Writing was not allowed.' }),
+      devices_share_add: () => Promise.reject({ code: 'forbidden', message: 'Writing was not allowed.' }),
+    });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Change Docs to read & write' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Writing was not allowed.');
+    expect(screen.getByRole('button', { name: 'Change Docs to read & write' })).toHaveTextContent('Read-only');
+
+    await fireEvent.click(screen.getByRole('checkbox', { name: 'Allow writing in it' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Add folder…' }));
+    await waitFor(() => expect(backend.calls('devices_share_add')).toHaveLength(1));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Writing was not allowed.');
+    expect(screen.getByRole('list', { name: 'Shared folders' })).toHaveTextContent('Docs');
   });
 
   it('lists the shared folders with their names, paths and whether the device may write', async () => {

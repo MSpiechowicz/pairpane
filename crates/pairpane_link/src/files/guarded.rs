@@ -56,6 +56,20 @@ pub(super) async fn run<T: Send + 'static>(
     }
 }
 
+/// Runs `work`, a look at what is in memory that touches no disk and opens no folder (the device list and the sharing file
+/// are locked, and a write of them holds the lock), on a thread meant for blocking work that is not counted among the calls
+/// of `node`: a device that has all its places taken is not told `busy` for it. `busy` when it did not return in time.
+pub(super) async fn quick<T: Send + 'static>(
+    ctx: &Arc<Ctx>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, WireError> {
+    match timeout(wait(ctx), tokio::task::spawn_blocking(work)).await {
+        Ok(Ok(done)) => Ok(done),
+        Ok(Err(_)) => Err(WireError::Other),
+        Err(_) => Err(WireError::Busy),
+    }
+}
+
 /// [`run`] for work on the files of a root, which a test can hold up (a disk that hangs).
 pub(super) async fn files<T: Send + 'static>(
     ctx: &Arc<Ctx>,
@@ -75,13 +89,13 @@ pub(super) async fn files<T: Send + 'static>(
 }
 
 #[cfg(not(test))]
-fn wait(_ctx: &Ctx) -> Duration {
+pub(super) fn wait(_ctx: &Ctx) -> Duration {
     BLOCKING_WAIT
 }
 
 /// The wait that a test shortens.
 #[cfg(test)]
-fn wait(ctx: &Ctx) -> Duration {
+pub(super) fn wait(ctx: &Ctx) -> Duration {
     use std::sync::atomic::Ordering;
 
     match ctx.hooks.blocking_wait_ms.load(Ordering::Relaxed) {

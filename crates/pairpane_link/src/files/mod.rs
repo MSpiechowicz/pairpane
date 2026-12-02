@@ -1,27 +1,38 @@
-//! Browsing and copying the files of a paired device over the link: a request and answer protocol of its own on QUIC
-//! streams (ALPN [`FILES_ALPN`]), read-only.
+//! Browsing, copying and changing the files of a paired device over the link: a request and answer protocol of its own
+//! on QUIC streams (ALPN [`FILES_ALPN`]).
 //!
 //! This computer answers ([`serve`]): a paired device sees the roots it was granted (`Inbox`, the folders the user shared
 //! with it, or with full access `Home` and the whole disk), looked at again for every request; a link below a root is
-//! shown and never followed. The asking side ([`DeviceSite`]) is a [`RemoteFs`](pairpane_core::vfs::RemoteFs), so a pane
-//! lists a device like a server and a copy reads from it, the bytes checked against a BLAKE3 sent after them.
+//! shown and never followed. It may change what a root allows ([`access::Rights`]): the folders shared as writable and,
+//! under full access, `Home` and the disk, as the user does; the Inbox is a drop box, which takes new files and folders and
+//! lets the device that made them change them, and nothing else. The asking side ([`DeviceSite`]) is a
+//! [`RemoteFs`](pairpane_core::vfs::RemoteFs), so a pane lists a device like a server, a copy reads from it, and an upload,
+//! a rename, a deletion and a new folder work on it as on any other server; the bytes that go either way are checked
+//! against a BLAKE3 sent after them.
 //!
 //! The wire is described in [`proto`] and [`frame`].
 
 mod access;
 mod bridge;
 mod client;
+mod client_fs;
+mod client_write;
 mod error;
 mod frame;
 mod guarded;
 #[cfg(test)]
 mod hostile;
+mod made;
 mod proto;
 mod reader;
 mod serve;
 mod serve_read;
+mod serve_upload;
+mod serve_write;
 mod slots;
+mod space;
 mod taken;
+mod writer;
 
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
@@ -32,8 +43,12 @@ pub use client::DeviceSite;
 pub(crate) use guarded::MAX_BLOCKING_PER_DEVICE;
 #[cfg(test)]
 pub(crate) use hostile::Flood;
+pub(crate) use made::Made;
 pub(crate) use serve::serve_files;
 pub use slots::Slots;
+pub(crate) use space::Reserved;
+#[cfg(test)]
+pub(crate) use space::floor;
 
 #[cfg(test)]
 pub(crate) use client::Limits;
@@ -68,4 +83,16 @@ pub struct Hooks {
     pub roots_checked: AtomicUsize,
     /// A listing is answered with this instead of the folder.
     pub flood: Mutex<Option<hostile::Flood>>,
+    /// The requests that change something, and `realpath`, are answered `unsupported`, as an older Pairpane does.
+    pub old_device: AtomicBool,
+    /// The task that writes the file of an upload does not write while this is set (a disk that hangs).
+    pub hang_write: Arc<AtomicBool>,
+    /// How many milliseconds an upload may wait for the next frame, instead of the usual limit; 0 for the usual.
+    pub upload_stall_ms: AtomicU64,
+    /// An upload is answered as one whose file did not take the permissions and the time it was given.
+    pub meta_not_set: AtomicBool,
+    /// The free space of the disk, in bytes, that an upload sees instead of the real one; 0 for the real one.
+    pub free_space: AtomicU64,
+    /// An upload is held back after the message that ends it, until this is cleared (an end that is slow to arrive).
+    pub hold_end: AtomicBool,
 }

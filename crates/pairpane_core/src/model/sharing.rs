@@ -52,3 +52,14 @@ pub enum SharingChange {
     /// Allows or forbids changes in the folder called `name`.
     Writable { name: String, writable: bool },
 }
+
+/// Where the Inbox of this computer is: the folder that receives what paired devices send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InboxSetting {
+    /// The folder the Inbox is in now, shown here and never sent to a device. Empty when the link cannot say.
+    pub path: Option<String>,
+    /// Whether the user chose the folder (`false` for the default one).
+    pub chosen: bool,
+}

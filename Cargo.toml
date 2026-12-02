@@ -77,7 +77,9 @@ same-file = "1.0.6"
 # `same-file` already locks.
 winapi-util = "0.1.11"
 # Windows only: setting the hidden, system and archive attributes through a handle (`SetFileInformationByHandle`, an
-# `unsafe` block in pairpane_core::ops::win_attrs), the Job Object that holds the HEIC helper process
+# `unsafe` block in pairpane_core::ops::win_attrs), deleting a file a device did not send whole through its handle
+# and reading a file's 128-bit id (`SetFileInformationByHandle` with `FileDispositionInfo`, `GetFileInformationByHandleEx`
+# with `FileIdInfo`, pairpane_core::ops::below_write_win), the Job Object that holds the HEIC helper process
 # (pairpane_core::view::heic::job) and the AppContainer the thumbnail helper runs in (pairpane_core::view::thumb::
 # appcontainer: the container's profile and SID, the access list entry for it on the executable, `CreateProcessW` with an
 # attribute list and the pipes) and the cancel of the I/O pending on a socket that is shut down (`CancelIoEx`, pairpane_remote::ftp::win_cancel). Only the features those calls need; already in the lockfile through other dependencies.

@@ -57,6 +57,37 @@ pub(super) fn needs_update() -> io::Error {
     )
 }
 
+/// The words of the refusal of a change (and of a move) to a device whose Pairpane does not know how to take them.
+pub(super) const UPDATE_TO_CHANGE: &str = "update Pairpane on that device to change its files";
+
+/// What an error of the kind `Unsupported` carries when it says the device is an older Pairpane, so it is told from any
+/// other.
+#[derive(Debug)]
+struct OldDevice;
+
+impl std::fmt::Display for OldDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(UPDATE_TO_CHANGE)
+    }
+}
+
+impl std::error::Error for OldDevice {}
+
+/// The device answers files requests but not the ones that change them: its Pairpane is older.
+pub(super) fn needs_update_to_change() -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, OldDevice)
+}
+
+/// Whether `error` is [`needs_update_to_change`].
+pub(super) fn is_old_device(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<OldDevice>())
+}
+
+/// The device made the file whole but did not give it the permissions or the time.
+pub(super) fn meta_not_set() -> io::Error {
+    fail(io::ErrorKind::Other, "the device did not take the permissions or time")
+}
+
 /// The device could not be reached.
 pub(super) fn unreachable() -> io::Error {
     fail(io::ErrorKind::NotConnected, "the device could not be reached")

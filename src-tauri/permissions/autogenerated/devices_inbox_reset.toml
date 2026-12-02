@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devices-inbox-reset"
+description = "Enables the devices_inbox_reset command without any pre-configured scope."
+commands.allow = ["devices_inbox_reset"]
+
+[[permission]]
+identifier = "deny-devices-inbox-reset"
+description = "Denies the devices_inbox_reset command without any pre-configured scope."
+commands.deny = ["devices_inbox_reset"]

@@ -11,15 +11,15 @@ use tempfile::TempDir;
 use super::{MAX_FOLDERS, SHARING_FILE_NAME, SharingStore, check_share_name};
 use crate::error::Error;
 
-fn id() -> EndpointId {
+pub(super) fn id() -> EndpointId {
     SecretKey::generate().public()
 }
 
-fn file(dir: &Path) -> PathBuf {
+pub(super) fn file(dir: &Path) -> PathBuf {
     dir.join(SHARING_FILE_NAME)
 }
 
-fn folder(parent: &TempDir, name: &str) -> PathBuf {
+pub(super) fn folder(parent: &TempDir, name: &str) -> PathBuf {
     let path = parent.path().join(name);
     fs::create_dir_all(&path).unwrap();
 
@@ -34,11 +34,11 @@ fn store_sharing(dir: &TempDir, node: &EndpointId, path: &Path) -> SharingStore 
     store
 }
 
-fn set_access(store: &mut SharingStore, node: &EndpointId, access: ShareAccess) {
+pub(super) fn set_access(store: &mut SharingStore, node: &EndpointId, access: ShareAccess) {
     store.change(node, SharingChange::Access { access }).unwrap();
 }
 
-fn names(store: &SharingStore, node: &EndpointId) -> Vec<String> {
+pub(super) fn names(store: &SharingStore, node: &EndpointId) -> Vec<String> {
     store
         .sharing(node)
         .folders
@@ -108,7 +108,7 @@ fn the_file_has_the_documented_shape_and_is_private() {
     store_sharing(&dir, &node, &folder(&shared, "Photos"));
 
     let value: serde_json::Value = serde_json::from_slice(&fs::read(file(dir.path())).unwrap()).unwrap();
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     assert_eq!(value["inbox"], serde_json::Value::Null);
     let entry = &value["devices"][node.to_string()];
     assert_eq!(entry["access"], "inbox");
@@ -330,7 +330,7 @@ fn a_file_of_a_newer_version_is_left_alone_and_nothing_beyond_the_inbox_is_share
     let dir = TempDir::new().unwrap();
     let shared = TempDir::new().unwrap();
     let node = id();
-    let newer = format!(r#"{{"version":2,"devices":{{"{node}":{{"access":"full","somethingNew":1}}}},"future":true}}"#);
+    let newer = format!(r#"{{"version":3,"devices":{{"{node}":{{"access":"full","somethingNew":1}}}},"future":true}}"#);
     fs::write(file(dir.path()), &newer).unwrap();
 
     let mut store = SharingStore::open(dir.path()).unwrap();
@@ -370,23 +370,67 @@ fn forgetting_a_device_brings_it_back_to_the_inbox_only() {
     );
 }
 
+/// Writes the sharing file as the first version wrote it: `access` and one writable folder `Photos` at `path`. Gives its text.
+fn first_version_file(dir: &Path, node: &EndpointId, access: &str, path: &Path) -> String {
+    let old = format!(
+        r#"{{"version":1,"devices":{{"{node}":{{"access":"{access}","folders":[{{"name":"Photos","path":{},"writable":true}}]}}}}}}"#,
+        serde_json::to_string(path.to_str().unwrap()).unwrap()
+    );
+    fs::write(file(dir), &old).unwrap();
+
+    old
+}
+
+/// A file of the first version kept `writable` without asking, as a promise of read-only: it is read-only when loaded,
+/// and writing is allowed again only by a change made now.
 #[test]
-fn the_inbox_the_user_chose_is_kept_as_it_was_written() {
+fn a_folder_of_the_first_file_version_is_read_only_until_it_is_allowed_again() {
     let dir = TempDir::new().unwrap();
+    let shared = TempDir::new().unwrap();
     let node = id();
-    let inbox = if cfg!(windows) { r"C:\Inbox" } else { "/srv/inbox" };
-    fs::write(
-        file(dir.path()),
-        format!(r#"{{"version":1,"inbox":{}}}"#, serde_json::to_string(inbox).unwrap()),
-    )
-    .unwrap();
-
+    let path = folder(&shared, "Photos");
+    let old = first_version_file(dir.path(), &node, "folders", &path);
     let mut store = SharingStore::open(dir.path()).unwrap();
-    set_access(&mut store, &node, ShareAccess::Full);
 
-    assert_eq!(store.inbox(), Some(PathBuf::from(inbox)));
+    assert!(!store.is_locked());
+    assert_eq!(store.sharing(&node).access, ShareAccess::Folders);
+    assert!(!store.sharing(&node).folders[0].writable);
+    // The file is not touched by loading it.
+    assert_eq!(fs::read_to_string(file(dir.path())).unwrap(), old);
+
+    // A change keeps it read-only in the file, now of the current version; writing is a change of its own.
+    set_access(&mut store, &node, ShareAccess::Full);
+    let again = SharingStore::open(dir.path()).unwrap();
+    assert!(!again.sharing(&node).folders[0].writable);
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(file(dir.path())).unwrap()).unwrap();
+    assert_eq!(value["version"], 2);
+
+    let writable = SharingChange::Writable {
+        name: "Photos".to_owned(),
+        writable: true,
+    };
+    assert!(store.change(&node, writable).unwrap().folders[0].writable);
+    assert!(SharingStore::open(dir.path()).unwrap().sharing(&node).folders[0].writable);
+}
+
+/// Full access of the first file version meant browsing the whole computer; now it lets a device change anything, so it is
+/// not kept: the device keeps its folders (read-only) until full access is granted again.
+#[test]
+fn full_access_of_the_first_file_version_is_not_kept() {
+    let dir = TempDir::new().unwrap();
+    let shared = TempDir::new().unwrap();
+    let node = id();
+    let path = folder(&shared, "Photos");
+    first_version_file(dir.path(), &node, "full", &path);
+    let mut store = SharingStore::open(dir.path()).unwrap();
+
+    assert_eq!(store.sharing(&node).access, ShareAccess::Folders);
+    assert!(!store.sharing(&node).folders[0].writable);
+
+    // Granting it again is a change made now, and is kept.
+    set_access(&mut store, &node, ShareAccess::Full);
     assert_eq!(
-        SharingStore::open(dir.path()).unwrap().inbox(),
-        Some(PathBuf::from(inbox))
+        SharingStore::open(dir.path()).unwrap().sharing(&node).access,
+        ShareAccess::Full
     );
 }

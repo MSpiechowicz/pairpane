@@ -292,7 +292,7 @@ async fn pairing_is_paused_while_the_sharing_file_is_of_a_newer_version() {
         .await
         .unwrap();
     first.shutdown().await;
-    fs::write(dir.path().join("link-sharing.json"), r#"{"version":2,"future":true}"#).unwrap();
+    fs::write(dir.path().join("link-sharing.json"), r#"{"version":3,"future":true}"#).unwrap();
 
     let owner = Link::start(loopback_config(dir.path()), KeyStores::single(store))
         .await
@@ -308,14 +308,14 @@ async fn pairing_is_paused_while_the_sharing_file_is_of_a_newer_version() {
     owner.unpair(&paired[0].node_id).unwrap();
     assert!(owner.devices().unwrap().is_empty());
     let file = fs::read_to_string(dir.path().join("link-sharing.json")).unwrap();
-    assert_eq!(file, r#"{"version":2,"future":true}"#);
+    assert_eq!(file, r#"{"version":3,"future":true}"#);
 }
 
 /// The pin step refuses too, for a pairing that was started before the file was seen to be newer or by another path.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_is_not_pinned_while_the_sharing_file_is_of_a_newer_version() {
     let dir = tempfile::TempDir::new().unwrap();
-    fs::write(dir.path().join("link-sharing.json"), r#"{"version":2}"#).unwrap();
+    fs::write(dir.path().join("link-sharing.json"), r#"{"version":3}"#).unwrap();
     let owner = Node::start_in(dir, "owner", |_| {}).await;
     let viewer = Node::start("viewer").await;
 

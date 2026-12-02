@@ -7,7 +7,10 @@
 //!
 //! A device that has no entry may reach the Inbox only. An entry holds how much the device may browse
 //! ([`ShareAccess`]) and the folders the user shared with it, each under a name the device sees. Whether a folder is
-//! `writable` is kept here and is not used yet: nothing is written over the link.
+//! `writable` is kept here and says whether the device may change what is in the folder (it makes new files and folders,
+//! renames and removes them as the user does). The Inbox is a drop box whatever the device is granted: see `files::access`.
+//! The folder of the Inbox is `inbox` of the file when the user chose one, and else the default the service was started
+//! with.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,7 +42,13 @@ pub const MAX_FOLDERS: usize = 32;
 /// The largest sharing file that is read; a file of 32 folders for each of a hundred devices is a fraction of it.
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// The version of the file's layout.
-const FILE_VERSION: u32 = 1;
+const FILE_VERSION: u32 = 2;
+/// The first version whose `writable` and full access were confirmed by the user. Version 1 was written by the build that
+/// could only read from a device (its `writable` was kept without a question and promised read-only, and its full access
+/// meant browsing), so a folder of such a file is read-only when loaded and a device with full access is back to its shared
+/// folders, until the user allows it again with the question of this build. A build that knows version 1 only treats a
+/// version 2 file as a newer one: it shares the Inbox only.
+const FIRST_CONFIRMED_VERSION: u32 = 2;
 /// The longest base of a name made from a folder's own name, so that a number fits after it.
 const BASE_CHARS: usize = MAX_NAME_CHARS - 8;
 
@@ -138,6 +147,21 @@ impl SharingStore {
         }
     }
 
+    /// Chooses the folder of the Inbox: an absolute path (`Error::InvalidShare` for a relative one, or one that is not valid
+    /// UTF-8), or `None` for the default. The folder is not looked at here (see [`Link::set_inbox`](crate::Link::set_inbox)).
+    /// A locked file is [`Error::SharingLocked`].
+    pub fn set_inbox(&mut self, path: Option<&Path>) -> Result<()> {
+        self.ensure_open()?;
+
+        let text = match path {
+            Some(path) if path.is_absolute() => Some(path.to_str().ok_or(Error::InvalidShare)?.to_owned()),
+            Some(_) => return Err(Error::InvalidShare),
+            None => None,
+        };
+
+        self.commit(text, self.devices.clone())
+    }
+
     /// Applies `change` to the device's entry.
     pub fn change(&mut self, node: &EndpointId, change: SharingChange) -> Result<DeviceSharing> {
         self.ensure_open()?;
@@ -193,7 +217,7 @@ impl SharingStore {
             return Ok(false);
         }
 
-        self.commit(next)?;
+        self.commit(self.inbox.clone(), next)?;
         Ok(true)
     }
 
@@ -218,22 +242,39 @@ impl SharingStore {
             next.insert(node.to_string(), entry);
         }
 
-        self.commit(next)?;
+        self.commit(self.inbox.clone(), next)?;
         Ok(self.sharing(node))
     }
 
-    fn commit(&mut self, next: BTreeMap<String, Entry>) -> Result<()> {
+    fn commit(&mut self, inbox: Option<String>, next: BTreeMap<String, Entry>) -> Result<()> {
         let body = Body {
             version: FILE_VERSION,
-            inbox: self.inbox.clone(),
+            inbox,
             devices: next,
         };
         let bytes = serde_json::to_vec_pretty(&body).map_err(|_| Error::InvalidShare)?;
 
         fsutil::write_atomic(&self.dir, SHARING_FILE_NAME, &bytes)?;
 
-        self.devices = body.devices;
+        (self.inbox, self.devices) = (body.inbox, body.devices);
         Ok(())
+    }
+}
+
+/// The Inbox the user chose, as the sharing file of the folder `dir` says, `None` for the default (and for no file, a file of
+/// a newer version, or one that cannot be read). The file is only read: unlike [`SharingStore::open`] it never moves one
+/// aside, so it is for a service that is not running (and holds no lock on the folder).
+pub fn chosen_inbox(dir: &Path) -> Result<Option<PathBuf>> {
+    let loaded = match fsutil::read_capped(&dir.join(SHARING_FILE_NAME), MAX_FILE_BYTES) {
+        Ok(Some(bytes)) => parse(&bytes),
+        Ok(None) => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+
+    match loaded {
+        Loaded::Ready(body) => Ok(body.inbox.map(PathBuf::from)),
+        Loaded::Newer | Loaded::Damaged => Ok(None),
     }
 }
 
@@ -310,21 +351,42 @@ enum Loaded {
 }
 
 /// The records of a sharing file, checked: the known version, valid names, no name twice for one device, absolute paths
-/// and not too many folders. A newer version is not looked into.
+/// and not too many folders. A newer version is not looked into. Folders of an older version are read-only and full access
+/// is not kept (see [`FIRST_CONFIRMED_VERSION`]); the file is not rewritten until the next change.
 fn parse(bytes: &[u8]) -> Loaded {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Loaded::Damaged;
     };
 
-    match value.get("version").and_then(serde_json::Value::as_u64) {
+    let version = match value.get("version").and_then(serde_json::Value::as_u64) {
         Some(version) if version > u64::from(FILE_VERSION) => return Loaded::Newer,
-        Some(version) if version == u64::from(FILE_VERSION) => {}
+        Some(version) if (1..=u64::from(FILE_VERSION)).contains(&version) => version,
         _ => return Loaded::Damaged,
-    }
+    };
 
     match serde_json::from_value::<Body>(value) {
-        Ok(body) if is_valid(&body) => Loaded::Ready(body),
+        Ok(mut body) if is_valid(&body) => {
+            if version < u64::from(FIRST_CONFIRMED_VERSION) {
+                make_read_only(&mut body);
+            }
+
+            Loaded::Ready(body)
+        }
         _ => Loaded::Damaged,
+    }
+}
+
+/// Takes the right to change away from every folder of every device, and full access (which now lets a device change
+/// anything) back to the shared folders.
+fn make_read_only(body: &mut Body) {
+    for entry in body.devices.values_mut() {
+        if entry.access == ShareAccess::Full {
+            entry.access = ShareAccess::Folders;
+        }
+
+        for folder in &mut entry.folders {
+            folder.writable = false;
+        }
     }
 }
 
@@ -369,3 +431,7 @@ fn move_aside(dir: &Path) -> Result<()> {
 #[cfg(test)]
 #[path = "sharing_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sharing_inbox_tests.rs"]
+mod inbox_tests;

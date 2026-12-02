@@ -36,7 +36,7 @@
 {#if open === 'keys'}
   <KeymapDialog {keymap} {onClose} />
 {:else if open === 'settings'}
-  <SettingsDialog {preferences} loadEditor={() => ipc.invoke('settings_editor', undefined)} onEditSettings={() => (onClose(), onEditSettings())} {onClose} />
+  <SettingsDialog {preferences} {ipc} loadEditor={() => ipc.invoke('settings_editor', undefined)} onEditSettings={() => (onClose(), onEditSettings())} {onClose} />
 {:else if open === 'devices'}
   <DevicesDialog {ipc} {onClose} />
 {/if}

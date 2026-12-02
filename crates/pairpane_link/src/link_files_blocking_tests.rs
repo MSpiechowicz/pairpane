@@ -13,6 +13,7 @@ use tokio::time::timeout;
 
 use super::files_hostile_tests::connect;
 use super::files_tests::{Rig, list, on_thread, path};
+use super::files_upload_tests::wait_until;
 use super::tests::Node;
 use crate::files::MAX_BLOCKING_PER_DEVICE;
 use crate::wire::CLOSE_DONE;
@@ -20,15 +21,6 @@ use crate::wire::CLOSE_DONE;
 /// How many blocking calls the owner has under way for the viewer.
 fn outstanding(rig: &Rig) -> usize {
     rig.owner.link.ctx.blocking_ops.held(&rig.viewer.id())
-}
-
-async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let started = Instant::now();
-
-    while !done() {
-        assert!(started.elapsed() < Duration::from_secs(10), "{what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 /// Sends a request on a new stream of `conn`.

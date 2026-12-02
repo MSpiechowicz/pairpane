@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use iroh::EndpointId;
-use pairpane_core::model::{DeviceSharing, SharingChange, SiteId};
+use pairpane_core::model::{DeviceSharing, InboxSetting, SharingChange, SiteId};
 use pairpane_core::vfs::share_root::ShareRoot;
 
 use super::Link;
@@ -45,6 +45,46 @@ impl Link {
             .change_sharing(node, |sharing| sharing.add_folder(node, path, writable))
     }
 
+    /// Where the Inbox is: the folder that receives what paired devices send, and whether the user chose it. Reads the
+    /// sharing file, so an async task calls it on a thread meant for blocking work.
+    pub fn inbox(&self) -> Result<InboxSetting> {
+        self.open()?;
+
+        Ok(self.inbox_setting())
+    }
+
+    /// Chooses the folder of the Inbox, or `None` for the default one, and says where it is now. The folder must be an
+    /// absolute folder that is there, is a folder and not a link, and is not the data folder of this service or inside it,
+    /// the home folder or a folder that holds it, or the root of a disk ([`Error::InvalidShare`] otherwise: a device may
+    /// make new files and folders anywhere in the Inbox, and in those it could make startup files of the user): what is
+    /// there is never followed. It is used by the next request of every
+    /// device, and what a device made in the old one is not its own any more (a change of the Inbox is a change of what the
+    /// devices may reach). [`Error::SharingLocked`] when the sharing file is of a newer Pairpane. This writes a file; see
+    /// [`Link::set_sharing`].
+    pub fn set_inbox(&self, path: Option<&Path>) -> Result<InboxSetting> {
+        self.open()?;
+
+        if let Some(path) = path {
+            ShareRoot::open_hiding_no_follow(path, &self.ctx.hidden_now()).map_err(|_| Error::InvalidShare)?;
+
+            if holds_the_home(path, self.ctx.home.as_deref()) {
+                return Err(Error::InvalidShare);
+            }
+        }
+        self.ctx.set_inbox(path)?;
+
+        Ok(self.inbox_setting())
+    }
+
+    fn inbox_setting(&self) -> InboxSetting {
+        let (path, chosen) = self.ctx.inbox();
+
+        InboxSetting {
+            path: path.map(|path| path.to_string_lossy().into_owned()),
+            chosen,
+        }
+    }
+
     /// The site that browses the folders the paired device shares with this one. It is cheap and does not connect: the
     /// connection is made by the first call that needs it. It uses the runtime this service was started on.
     pub fn device_site(&self, node: EndpointId, site: SiteId, label: String) -> Result<Arc<DeviceSite>> {
@@ -55,4 +95,14 @@ impl Link {
 
         Ok(DeviceSite::new(Arc::clone(&self.ctx), node, site, label))
     }
+}
+
+/// Whether `path` is the home folder, a folder that holds it, or the root of a disk: where a device that makes new files
+/// could make what runs as the user. Paths are compared as the disk spells them (links resolved); one that cannot be
+/// resolved is compared as given.
+fn holds_the_home(path: &Path, home: Option<&Path>) -> bool {
+    let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let path = resolved(path);
+
+    path.parent().is_none() || home.is_some_and(|home| resolved(home).starts_with(&path))
 }

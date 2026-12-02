@@ -222,7 +222,7 @@ pub(crate) fn not_there() -> io::Error {
     refusal(io::ErrorKind::NotFound, "it does not exist")
 }
 
-fn through_a_link() -> io::Error {
+pub(crate) fn through_a_link() -> io::Error {
     refusal(io::ErrorKind::InvalidInput, "the path goes through a link")
 }
 
@@ -295,7 +295,7 @@ pub(crate) fn look_visible(dir: &File, name: &str, hidden: &Hidden) -> io::Resul
 
 /// Opens the entry `name` of `dir` as what was seen there, and checks the open is that very entry.
 #[cfg(unix)]
-fn enter(dir: &File, name: &str, seen: &rustix::fs::Stat, flags: rustix::fs::OFlags) -> io::Result<File> {
+pub(crate) fn enter(dir: &File, name: &str, seen: &rustix::fs::Stat, flags: rustix::fs::OFlags) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, openat};
 
     let flags = flags | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
