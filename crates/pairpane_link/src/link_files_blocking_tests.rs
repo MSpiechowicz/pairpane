@@ -13,6 +13,8 @@ use tokio::time::timeout;
 
 use super::files_hostile_tests::connect;
 use super::files_tests::{Rig, list, on_thread, path};
+use super::files_upload_tests::wait_until;
+use super::files_write_tests::with;
 use super::tests::Node;
 use crate::files::MAX_BLOCKING_PER_DEVICE;
 use crate::wire::CLOSE_DONE;
@@ -20,15 +22,6 @@ use crate::wire::CLOSE_DONE;
 /// How many blocking calls the owner has under way for the viewer.
 fn outstanding(rig: &Rig) -> usize {
     rig.owner.link.ctx.blocking_ops.held(&rig.viewer.id())
-}
-
-async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let started = Instant::now();
-
-    while !done() {
-        assert!(started.elapsed() < Duration::from_secs(10), "{what}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 /// Sends a request on a new stream of `conn`.
@@ -89,6 +82,48 @@ async fn a_call_that_does_not_return_is_answered_busy_and_keeps_its_place_until_
     })
     .await;
     assert_eq!(list(&site, "/Photos").await.unwrap().len(), 1);
+}
+
+/// A change that was held up by a disk that hangs does not land once the device has lost the right to make it, though the
+/// request was granted when it was made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_waited_for_the_disk_does_not_land_after_the_folder_became_read_only() {
+    let rig = Rig::new().await;
+    fs::write(rig.shared.join("a.txt"), b"abc").unwrap();
+    fs::write(rig.shared.join("b.txt"), b"abc").unwrap();
+    fs::create_dir(rig.shared.join("dir")).unwrap();
+    rig.share_writable();
+    let hooks = &rig.owner.link.ctx.hooks;
+    hooks.hang_files.store(true, Ordering::Relaxed);
+    hooks.blocking_wait_ms.store(300, Ordering::Relaxed);
+    let site = rig.fs();
+
+    let answers = with(&site, |site| {
+        [
+            site.remove_file(&path("/Photos/a.txt")).unwrap_err().kind(),
+            site.remove_dir(&path("/Photos/dir")).unwrap_err().kind(),
+            site.rename(&path("/Photos/b.txt"), &path("/Photos/c.txt"))
+                .unwrap_err()
+                .kind(),
+            site.make_dir(&path("/Photos/new"), 0o755).unwrap_err().kind(),
+            site.set_folder_meta(&path("/Photos/dir"), 0o700, None)
+                .unwrap_err()
+                .kind(),
+        ]
+    })
+    .await;
+    assert_eq!(answers, [io::ErrorKind::ResourceBusy; 5]);
+
+    // The grant is taken back while the calls wait; they run when the disk answers again.
+    rig.set_writable(false);
+    hooks.hang_files.store(false, Ordering::Relaxed);
+    wait_until("the calls did not return", || outstanding(&rig) == 0).await;
+
+    assert!(rig.shared.join("a.txt").is_file() && rig.shared.join("b.txt").is_file());
+    assert!(rig.shared.join("dir").is_dir());
+    assert!(!rig.shared.join("c.txt").exists() && !rig.shared.join("new").exists());
+    #[cfg(unix)]
+    assert_ne!(super::files_write_tests::mode_of(&rig.shared.join("dir")), 0o700);
 }
 
 #[tokio::test(flavor = "multi_thread")]

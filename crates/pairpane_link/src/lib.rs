@@ -16,9 +16,11 @@
 //! 3. [`Link::devices`], [`Link::status`], [`Link::rename_device`] and [`Link::unpair`] for the list, and
 //!    [`Link::subscribe`] for what happens (a pairing, an unpairing, the end of a code).
 //! 4. [`Link::sharing`], [`Link::set_sharing`] and [`Link::add_share`] for what a paired device may reach on this
-//!    computer (the Inbox only, until the user shares more), kept in [`sharing`]; and [`Link::device_site`] for a
-//!    [`DeviceSite`], the folders a paired device shares with this one, which a pane lists and a copy reads from like any
-//!    remote site (read-only; the protocol is described in the `files` module, ALPN [`FILES_ALPN`]).
+//!    computer (the Inbox only, until the user shares more) and which of its folders it may change, kept in [`sharing`];
+//!    [`Link::inbox`] and [`Link::set_inbox`] for where the Inbox, which a device only puts new things in, is; and
+//!    [`Link::device_site`] for a [`DeviceSite`], the folders a paired device shares with this one, which a pane lists, a
+//!    copy reads from and an upload, a rename or a deletion changes like any remote site (the protocol is described in the
+//!    `files` module, ALPN [`FILES_ALPN`]).
 //! 5. [`Link::shutdown`].
 
 pub mod code;

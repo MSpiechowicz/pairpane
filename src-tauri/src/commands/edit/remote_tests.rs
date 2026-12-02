@@ -17,6 +17,7 @@ use crate::commands::remote::fixtures::{BAD_FOLDERS, Fixture, bad_names, not_fil
 use crate::commands::testing::wait_until;
 use crate::error::CommandResult;
 
+mod device;
 mod ftp;
 mod places;
 

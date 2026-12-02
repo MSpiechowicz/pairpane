@@ -18,7 +18,7 @@ fn tree() -> tempfile::TempDir {
     root
 }
 
-fn share(root: &tempfile::TempDir) -> ShareRoot {
+pub(super) fn share(root: &tempfile::TempDir) -> ShareRoot {
     ShareRoot::open(root.path()).expect("a share root")
 }
 
@@ -33,7 +33,7 @@ fn listed(share: &ShareRoot, names: &[&str]) -> Vec<(String, RemoteKind, u64)> {
 }
 
 /// An error that tells nothing of where the share is or of what the system said.
-fn assert_fixed(error: &io::Error, root: &tempfile::TempDir) {
+pub(super) fn assert_fixed(error: &io::Error, root: &tempfile::TempDir) {
     let text = error.to_string();
 
     assert!(!text.contains(root.path().to_str().expect("utf-8")), "{text}");

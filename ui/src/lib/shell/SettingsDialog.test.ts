@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Preferences as Saved } from '$lib/ipc/bindings/Preferences';
 
+import { devicesBackend } from '../../../tests/devices';
 import { DEFAULT_PREFERENCES, Preferences } from './preferences.svelte';
 import SettingsDialog from './SettingsDialog.svelte';
 
@@ -37,6 +38,22 @@ describe('the Editor section', () => {
     show(() => Promise.reject(new IpcFailure({ code: 'invalidInput', message: 'the settings file is not valid' })));
 
     expect(await screen.findByLabelText('External editor')).toHaveTextContent('the settings file is not valid');
+  });
+});
+
+describe('the Devices section', () => {
+  it('shows the Inbox folder, from the app', async () => {
+    const backend = devicesBackend([], { devices_inbox: () => ({ path: '/home/me/Downloads/Pairpane', chosen: false }) });
+    render(SettingsDialog, { preferences: new Preferences(), ipc: backend.ipc, onEditSettings: vi.fn(), onClose: vi.fn() });
+
+    expect(await within(group('Devices')).findByText('/home/me/Downloads/Pairpane')).toBeInTheDocument();
+    expect(within(group('Devices')).getByRole('button', { name: 'Change…' })).toBeInTheDocument();
+  });
+
+  it('is left out where there is no app to ask', () => {
+    open();
+
+    expect(screen.queryByRole('group', { name: 'Devices' })).toBeNull();
   });
 });
 

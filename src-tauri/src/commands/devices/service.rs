@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use pairpane_core::model::{DevicesEvent, IpcErrorCode};
-use pairpane_link::{DeviceStore, Error, KeyStores, Link, LinkConfig, LinkEvent, default_stores};
+use pairpane_core::model::{DevicesEvent, InboxSetting, IpcErrorCode};
+use pairpane_link::{DeviceStore, Error, KeyStores, Link, LinkConfig, LinkEvent, default_stores, sharing};
 use tauri::async_runtime::{self, JoinHandle};
 use tauri::ipc::Channel;
 use tokio::sync::broadcast::error::RecvError;
@@ -96,6 +96,35 @@ impl StartError {
     }
 }
 
+/// What says where the Inbox is when no link runs: the data folder's sharing file, and the app's default Inbox.
+pub(super) struct StoredInbox {
+    dir: Option<PathBuf>,
+    default: Option<PathBuf>,
+}
+
+impl StoredInbox {
+    /// The Inbox the sharing file names (the user chose it), or else the default one. The file is only read: nothing is
+    /// made, moved aside or locked, so a fresh install does not get a file by the Settings dialog being opened. Reads a
+    /// file, so it is called on a blocking thread.
+    pub(super) fn read(&self) -> CommandResult<InboxSetting> {
+        let chosen = match &self.dir {
+            Some(dir) => sharing::chosen_inbox(dir).map_err(|error| super::failed(&error))?,
+            None => None,
+        };
+
+        Ok(match chosen {
+            Some(path) => InboxSetting {
+                path: Some(path.to_string_lossy().into_owned()),
+                chosen: true,
+            },
+            None => InboxSetting {
+                path: self.default.as_ref().map(|path| path.to_string_lossy().into_owned()),
+                chosen: false,
+            },
+        })
+    }
+}
+
 /// The link, once it runs, and the channel its events go to.
 pub struct LinkService {
     dir: Option<PathBuf>,
@@ -157,6 +186,14 @@ impl LinkService {
             stopped: AtomicBool::new(false),
             shared: Shared::new(on_empty),
             forwarder: Mutex::new(None),
+        }
+    }
+
+    /// Where the Inbox is read from while the link does not run (see [`StoredInbox::read`]).
+    pub(super) fn stored_inbox(&self) -> StoredInbox {
+        StoredInbox {
+            dir: self.dir.clone(),
+            default: self.inbox.clone(),
         }
     }
 

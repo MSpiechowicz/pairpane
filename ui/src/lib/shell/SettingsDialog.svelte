@@ -1,23 +1,27 @@
 <script lang="ts">
   import type { EditorSetting } from '$lib/ipc/bindings/EditorSetting';
   import type { Preferences as Saved } from '$lib/ipc/bindings/Preferences';
-  import { IpcFailure } from '$lib/ipc/transport';
+  import { IpcFailure, type Transport } from '$lib/ipc/transport';
   import { displayName } from '$lib/panes/format';
   import { GIT_UNAVAILABLE } from '$lib/panes/git.svelte';
   import { isWindowsPlatform } from '$lib/panes/keys';
   import type { ThemeChoice } from '$lib/ipc/bindings/ThemeChoice';
   import '$lib/ops/fields.css';
 
+  import InboxSetting from './InboxSetting.svelte';
   import Modal from './Modal.svelte';
   import { type Preferences } from './preferences.svelte';
 
   let {
     preferences,
+    ipc,
     loadEditor,
     onEditSettings,
     onClose,
   }: {
     preferences: Preferences;
+    /** The app, for the settings it keeps (the Inbox); without it the Devices section is left out. */
+    ipc?: Transport;
     /** The external editor the settings file names (`null`: the built-in editor), shown as it is: never changed here. */
     loadEditor?: () => Promise<EditorSetting | null>;
     /** "Edit settings file…": the settings file opens in the system's editor for it. */
@@ -138,6 +142,13 @@
       {/if}
       <button class="btn" type="button" onclick={onEditSettings}>Edit settings file…</button>
     </fieldset>
+
+    {#if ipc !== undefined}
+      <fieldset class="group">
+        <legend>Devices</legend>
+        <InboxSetting {ipc} />
+      </fieldset>
+    {/if}
 
     <fieldset class="group">
       <legend>Updates</legend>

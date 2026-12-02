@@ -99,6 +99,9 @@
     "allow-devices-connect",
     "allow-devices-sharing",
     "allow-devices-sharing-change",
-    "allow-devices-share-add"
+    "allow-devices-share-add",
+    "allow-devices-inbox",
+    "allow-devices-inbox-choose",
+    "allow-devices-inbox-reset"
   ]
 }

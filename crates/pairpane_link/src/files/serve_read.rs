@@ -185,7 +185,7 @@ fn piece_wait(ctx: &Ctx) -> Duration {
 
 /// Holds the reading task back while a test says its disk hangs, and until the answer is given up.
 #[cfg(test)]
-fn hold(hang: &AtomicBool, stop: &AtomicBool) {
+pub(super) fn hold(hang: &AtomicBool, stop: &AtomicBool) {
     while hang.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -206,12 +206,16 @@ fn tampered(_ctx: &Ctx, frame: Vec<u8>) -> Vec<u8> {
     frame
 }
 
-/// Whether the device has the same root (the same name for the same folder) now. `busy` when that cannot be told.
+/// Whether the device has the same root (the same name for the same folder) now, whatever it may do in it. This is told from
+/// what is in memory, with no place among the blocking calls of the device, so it does not fail for the device having them
+/// all taken; `busy` only when it cannot be told in time.
 async fn is_still_granted(ctx: &Arc<Ctx>, node: &EndpointId, root: &Root) -> Result<bool, WireError> {
-    // A root is asked for by its name, as a path of the device would.
-    let roots = access::roots(ctx, node, &format!("/{}", root.name)).await?;
+    let (work_ctx, work_node, work_root) = (Arc::clone(ctx), *node, root.clone());
 
-    Ok(roots.is_some_and(|roots| roots.iter().any(|now| now == root)))
+    guarded::quick(ctx, move || {
+        access::rights_now(&work_ctx, &work_node, &work_root).is_some()
+    })
+    .await
 }
 
 /// Reads the file from `offset` to its end in frames, hashing what it hands over.

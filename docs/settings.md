@@ -179,27 +179,91 @@ keychain app.
 ## Paired devices: sharing and the Inbox
 
 A paired device (Devices screen) appears in the drive menu under "Paired devices" with its status (Checking…, Online,
-Offline or Not paired). Choosing it opens its files in the active pane: you can browse, view (F3) and copy (F5) from it.
-Copied files are checked with BLAKE3 end to end and get the same "downloaded from elsewhere" marker as SFTP downloads.
-In this version a device is read-only: F6 (move) from a device, and any change there (upload, delete, rename, new folder,
-saving from the editor), are refused with "A paired device does not take changes yet."; copy instead of moving.
+Offline or Not paired). Choosing it opens its files in the active pane: you can browse, view (F3) and copy (F5) from it, and, where the device
+allows writing, copy (F5) and move (F6) to it, rename, delete, create a folder and save from the editor there. Every
+copied file is checked with BLAKE3 end to end; a file that did not arrive whole is removed, never left half written.
+Files copied from a device, and files a device sends to this computer, get the same "downloaded from elsewhere" marker as
+SFTP downloads (on macOS and Windows). Moving from a device
+removes the originals only after the copy is verified.
 
-What a device sees on **this** computer is set per device: Devices screen, then **Sharing…**.
+A device with an older Pairpane still lets you browse and copy from it, but changes and moves are refused with "update
+Pairpane on that device to change its files".
 
-- **Inbox only** (the default): the Inbox, `~/Downloads/Pairpane`. Browsing never creates it; while it is missing the
-  device sees it empty.
-- **Selected folders**: folders added with the system folder picker, each read-only or read & write (writing comes in a
-  later version, so a device cannot change them yet).
+What a device can do on **this** computer is set per device: Devices screen, then **Sharing…**.
+
+- **Inbox only** (the default): the Inbox is a drop box. The device can add new files and folders at its top level
+  and inside folders it made there itself (not inside folders that were already there or that another device made).
+  Files it sends there lose their "executable" permission, and on macOS and Linux nothing it makes there can be written by
+  other users of this computer (on Windows, items take the Inbox folder's own permissions). It can rename,
+  delete or replace only what it put there itself, and only until it has been idle for an hour, its own sharing was
+  changed, the Inbox was moved, it was unpaired, or Pairpane was restarted; after that the items stay but the device can no longer change
+  them. A device can own up to 1,000,000 new items at a time; past that it is told it is busy. Browsing never
+  creates the Inbox; while it is missing the device sees it empty.
+- **Selected folders**: folders added with the system folder picker, each **Read only** or **Read & write**. In a
+  read & write folder the device can add, change and delete files and folders; in a read-only folder every change is
+  refused (an upload with "Nothing was copied: the folder on the server cannot be written to", anything else with
+  "this folder of the device is read-only"). Nothing can be put at the top of a device, only inside its folders. A
+  folder saved as read & write by Pairpane 0.46 is read only until you allow writing again, and a device that had Full
+  access there is back to Selected folders until you grant Full access again (neither was asked about then). When you add a folder as read & write, or switch one to read &
+  write, Pairpane asks for confirmation (and warns when the folder holds Pairpane's own data folder, since the device
+  could then change who is paired); if you decline, nothing is shared or changed. The Inbox always stays a drop
+  box, whatever the access level.
 - **Full access**: your home folder and the whole disk ("Computer" on macOS and Linux, one "Drive X" per drive on
-  Windows). Pairpane asks for confirmation. Network and other mounted disks under `/` are included. On macOS and Linux,
+  Windows), now with changes and deletions. Pairpane asks for confirmation. This is as powerful as letting the device
+  run programs as you: it can, for example, change your startup files. Use it only for devices you fully trust. Network
+  and other mounted disks under `/` are included. On macOS and Linux,
   the system's `/proc`, `/sys` and `/dev` are left out of every share (a shared folder or a home folder that is `/`
   does not have them either), and `/run` is left out of "Computer" (a folder you share from below `/run`, such as a
   mounted drive, is shown as you chose it). Another proc or sys mount, such as one inside a running chroot, is not
   recognised and is shown like any other folder.
 
-A change applies to the next request of the device, also to transfers that are already running. Unpairing a device
-removes its sharing. Links (symlinks, junctions) inside shared folders are never followed, and Pairpane's own link data
+A change applies to the next request of the device, also to transfers that are already running: if a device loses the
+right to write while it is sending a file, the transfer stops, usually within about a second (later while the disk is busy writing), and the partial file is removed.
+Unpairing a device removes its sharing and closes its connections. Links (symlinks, junctions) inside shared folders are never followed, and Pairpane's own link data
 folder (the device key, the paired devices and the sharing settings) is never visible to a device, even with Full access.
+Those hidden folders (the link data folder, and `/proc`, `/sys`, `/dev` and, under "Computer", `/run`) also can't be
+written: a device can't create, delete, rename or change anything in them. With Full access, or a read & write folder
+that holds them, a device can still rename a folder that holds them, which is part of why that much access is like
+letting it run programs as you.
+
+### The Inbox location
+
+The Inbox is a `Pairpane` folder in your Downloads folder by default. Pairpane creates it, as a private folder, only when a device first sends a
+file or makes a folder there, never by browsing. To use another folder, open Settings, then Devices, then Inbox, and choose **Change…**;
+**Reset to default** goes back. Your home folder, a folder that holds it, and the top of a disk cannot be the Inbox
+("That folder cannot be the Inbox."). Every paired device can see what is in the Inbox, so when the folder you
+choose already has files in it, Pairpane asks first; if you decline, the Inbox is not changed. Do not choose a folder
+whose files run on their own, such as a startup or autostart folder. The new location applies to the next request. If a link or a file is at the Inbox path,
+it is not followed and the device's writes there fail.
+
+### Free space
+
+An upload or a new folder is refused when the disk it goes to would be left with less than 1 GiB or 2% of its size
+free, whichever is larger, but never more than a tenth of the disk (so a small USB stick still takes files). Transfers
+that run at the same time are counted together. A transfer that reaches this limit is stopped and its partial file
+removed.
+
+### Limits
+
+- If a device loses its ownership in the middle of a job (idle for an hour, its sharing changed, the Inbox moved,
+  Pairpane restarted), a partial
+  `.pairpane-…part` file can remain in the Inbox.
+- A device with write access can still fill the disk down to the free-space limit above.
+- On Windows the walk to a folder is based on paths, not on open folders, so a folder swapped for a link at the same
+  moment is not always caught as it is on macOS and Linux. Items are still told apart by their file identity (on FAT
+  drives a shorter one that can be reused).
+- What a device made is recognised by the item's identity and, on macOS and Linux, its creation time. On a file system
+  that keeps no creation time, a file that takes the place of a removed one can be taken for it.
+- The count of free inodes is not checked; a device can still make many small files until the disk is full of them.
+- The name of a hidden item can show up as "already exists" when a device tries to create something with that name.
+- Moving files out of a device's Inbox copies them, but the originals that this computer did not put there itself
+  cannot be removed.
+- A rename, delete or new folder that is already under way on a disk that hangs can still land after the device's access
+  was taken away; every change is looked at again right before it starts.
+- Choosing a folder that cannot be the Inbox (such as your home folder) may first ask whether to use it, and then refuse.
+- A transfer that is cut off by a dropped connection starts again from the beginning; resuming is not there yet.
+
+### Settings file and access
 
 The settings are kept in `link-sharing.json` in the app's link data folder, next to `link-devices.json` (written only by
 Pairpane, with owner-only permissions, 0600; do not edit it by hand). A file written by a newer Pairpane is left as it is
@@ -208,4 +272,4 @@ file is set aside and the defaults are used. If the Inbox folder is itself a lin
 empty.
 
 Only devices on your local network or VPN that you paired reach these files; an unknown key is refused. Files travel over
-the link protocol `pairpane/files/1`, which is read-only in this version.
+the link protocol `pairpane/files/1`.

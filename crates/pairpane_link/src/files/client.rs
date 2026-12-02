@@ -1,9 +1,12 @@
-//! The side that asks: a paired device's folders as a [`RemoteFs`], so a pane browses them and a copy reads from them like
-//! any other remote site.
+//! The side that asks: a paired device's folders as a [`RemoteFs`], so a pane browses them, a copy reads from them and an
+//! upload, a rename or a deletion works on them like on any other remote site.
 //!
 //! One connection is made when the first call needs it and kept; it is made again after it is lost or closed. A call
-//! that fails because the connection was lost is made once more on a new one (`read_dir`, `stat`, `lstat` and the open of
-//! a file); a read that is under way is never repeated. Every wait has a limit ([`Limits`]), and a call that is given a
+//! that fails because the connection was lost is made once more on a new one (`read_dir`, `stat`, `lstat`, `realpath` and
+//! the open of a file); a read that is under way is never repeated, and neither is a call that changes something (`remove`,
+//! `rmdir`, `rename`, `mkdir`, the permissions of a folder, the making of a file): after a lost connection it is not known
+//! whether it took effect, and the caller is told so. A device whose Pairpane does not know these calls answers `unsupported`,
+//! which is taken as an older Pairpane (see `error::needs_update_to_change`). Every wait has a limit ([`Limits`]), and a call that is given a
 //! cancel flag ends with `Interrupted` within 50 ms of it being set. The errors are fixed texts: what the other device
 //! says is told by its kind only, and never shown.
 //!
@@ -15,29 +18,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iroh::EndpointId;
-use iroh::endpoint::{ApplicationClose, Connection, ConnectionError, RecvStream};
+use iroh::endpoint::{ApplicationClose, Connection, ConnectionError, RecvStream, SendStream};
 use pairpane_core::model::SiteId;
-use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteMeta, RemotePath, RemoteReader};
+use pairpane_core::vfs::{RemoteFs, RemotePath};
 use tokio::runtime::Handle;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::timeout;
 
 use super::FILES_ALPN;
-use super::bridge::call;
+use super::client_fs::DeviceFs;
+
 use super::error::{busy, closed, needs_update, not_paired, timed_out, unexpected, unreachable};
-use super::frame::{self, Frame, MAX_CONTROL, MAX_PAGE, MAX_REQUEST};
-use super::proto::{Message, Request, WireMeta};
-use super::reader::DeviceReader;
-use super::taken::{Caps, Taken};
+use super::frame::{self, Frame, MAX_REQUEST};
+use super::proto::{Message, Request};
+
+use super::taken::Caps;
 use crate::link::ctx::{Ctx, lock};
 use crate::link::hello::{self, Probe};
 use crate::wire::{CLOSE_BUSY, CLOSE_DONE, CLOSE_NOT_ALLOWED};
-
-/// The words of a move that is refused.
-const COPY_ONLY: &str = "Files are copied from a paired device, not moved, for now.";
-
-/// The words of a change that is refused.
-const NO_CHANGES: &str = "A paired device does not take changes yet.";
 
 /// How long each wait is, and how much of a listing is taken.
 #[derive(Debug, Clone, Copy)]
@@ -46,8 +44,12 @@ pub(crate) struct Limits {
     pub(crate) connect: Duration,
     /// The first frame of an answer.
     pub(crate) header: Duration,
-    /// Between two frames of an answer (the pages of a listing, the frames of a file).
+    /// Between two frames of an answer (the pages of a listing, the frames of a file), and the wait of a write for the other
+    /// side to take what was sent.
     pub(crate) stall: Duration,
+    /// The end of an upload: the device checks the bytes and flushes the file to its disk, and answers after that. Longer than
+    /// the 120 seconds the device itself waits for the file.
+    pub(crate) finish: Duration,
     /// The most a listing is taken.
     pub(crate) caps: Caps,
 }
@@ -58,6 +60,7 @@ impl Default for Limits {
             connect: Duration::from_secs(10),
             header: Duration::from_secs(15),
             stall: Duration::from_secs(30),
+            finish: Duration::from_secs(135),
             caps: Caps::default(),
         }
     }
@@ -111,9 +114,9 @@ impl Drop for Active {
 pub(super) struct Inner {
     ctx: Arc<Ctx>,
     node: EndpointId,
-    site: SiteId,
-    label: String,
-    handle: Handle,
+    pub(super) site: SiteId,
+    pub(super) label: String,
+    pub(super) handle: Handle,
     /// The connection that is kept, if there is one.
     conn: Mutex<Option<Connection>>,
     /// Held while a connection is made, so a burst of calls makes one.
@@ -122,11 +125,18 @@ pub(super) struct Inner {
     active: AtomicUsize,
     last_used: Mutex<Instant>,
     limits: Mutex<Limits>,
+    /// The device answered a call that changes something with `unsupported`: its Pairpane is older and takes no changes.
+    pub(super) old: AtomicBool,
 }
 
 impl Inner {
-    fn limits(&self) -> Limits {
+    pub(super) fn limits(&self) -> Limits {
         *lock(&self.limits)
+    }
+
+    /// Whether the device is known to be one that takes no changes (see [`Inner::old`]).
+    pub(super) fn is_old(&self) -> bool {
+        self.old.load(Ordering::Acquire)
     }
 
     /// The kept connection if it is still open, else a new one.
@@ -181,9 +191,35 @@ impl Inner {
         }
     }
 
+    /// Runs `attempt` on a connection. What comes back is what it answered, or the connection and the error when the
+    /// connection was lost: a device that closed the connection because it does not have this one paired, or has as many
+    /// as it allows, is told as that instead, and so is any other error.
+    async fn tried<T, F, Fut>(&self, attempt: F) -> io::Result<Result<T, (Connection, io::Error)>>
+    where
+        F: FnOnce(Connection, Limits) -> Fut,
+        Fut: Future<Output = io::Result<T>>,
+    {
+        let conn = self.connection().await?;
+        let error = match attempt(conn.clone(), self.limits()).await {
+            Ok(done) => return Ok(Ok(done)),
+            Err(error) => error,
+        };
+        if error.kind() != io::ErrorKind::ConnectionAborted {
+            return Err(error);
+        }
+        if is_closed_with(&conn, CLOSE_NOT_ALLOWED) {
+            return Err(not_paired());
+        }
+        if is_closed_with(&conn, CLOSE_BUSY) {
+            return Err(busy());
+        }
+
+        Ok(Err((conn, error)))
+    }
+
     /// Runs `attempt` on the connection, and once more on a new one when the connection was lost. A device that closed the
     /// connection because it does not have this one paired is told as that.
-    pub(super) async fn with_retry<T, F, Fut>(&self, attempt: F) -> io::Result<T>
+    pub(super) async fn with_retry<T, F, Fut>(&self, mut attempt: F) -> io::Result<T>
     where
         F: Fn(Connection, Limits) -> Fut,
         Fut: Future<Output = io::Result<T>>,
@@ -191,21 +227,10 @@ impl Inner {
         let mut retried = false;
 
         loop {
-            let conn = self.connection().await?;
-            let error = match attempt(conn.clone(), self.limits()).await {
+            let (conn, error) = match self.tried(&mut attempt).await? {
                 Ok(done) => return Ok(done),
-                Err(error) => error,
+                Err(lost) => lost,
             };
-            if error.kind() != io::ErrorKind::ConnectionAborted {
-                return Err(error);
-            }
-
-            if is_closed_with(&conn, CLOSE_NOT_ALLOWED) {
-                return Err(not_paired());
-            }
-            if is_closed_with(&conn, CLOSE_BUSY) {
-                return Err(busy());
-            }
             if retried || self.closed.load(Ordering::Acquire) {
                 return Err(error);
             }
@@ -213,6 +238,23 @@ impl Inner {
             retried = true;
             self.drop_connection(&conn);
         }
+    }
+
+    /// Runs `attempt` on the connection, once: a call that changes something is never repeated on a new connection, as it is
+    /// not known whether it took effect. A connection that was lost is dropped (the next call makes a new one) and is told
+    /// as lost, and a device that closed it as `not paired` or `busy` is told as that.
+    pub(super) async fn once<T, F, Fut>(&self, attempt: F) -> io::Result<T>
+    where
+        F: FnOnce(Connection, Limits) -> Fut,
+        Fut: Future<Output = io::Result<T>>,
+    {
+        let (conn, error) = match self.tried(attempt).await? {
+            Ok(done) => return Ok(done),
+            Err(lost) => lost,
+        };
+        self.drop_connection(&conn);
+
+        Err(error)
     }
 
     fn drop_connection(&self, conn: &Connection) {
@@ -232,57 +274,29 @@ fn is_closed_with(conn: &Connection, code: iroh::endpoint::VarInt) -> bool {
     )
 }
 
-/// Sends `request` on a new stream of the connection and ends the sending half; the answer is read from the stream.
-async fn ask(conn: &Connection, request: &Request, limits: Limits) -> io::Result<RecvStream> {
-    let (mut send, recv) = timeout(limits.header, async {
+/// Sends `request` on a new stream of the connection and keeps both halves open.
+pub(super) async fn open_request(
+    conn: &Connection,
+    request: &Request,
+    limits: Limits,
+) -> io::Result<(SendStream, RecvStream)> {
+    timeout(limits.header, async {
         let (mut send, recv) = conn.open_bi().await.map_err(|_| super::error::lost())?;
         frame::write_json(&mut send, request, MAX_REQUEST).await?;
 
         io::Result::Ok((send, recv))
     })
     .await
-    .map_err(|_| timed_out())??;
+    .map_err(|_| timed_out())?
+}
+
+/// Sends `request` on a new stream of the connection and ends the sending half; the answer is read from the stream.
+pub(super) async fn ask(conn: &Connection, request: &Request, limits: Limits) -> io::Result<RecvStream> {
+    let (mut send, recv) = open_request(conn, request, limits).await?;
 
     let _ = send.finish();
 
     Ok(recv)
-}
-
-/// All the entries of a folder: the pages up to the end.
-async fn list(conn: Connection, path: String, limits: Limits) -> io::Result<Vec<RemoteEntry>> {
-    let mut recv = ask(&conn, &Request::ReadDir { path }, limits).await?;
-    let mut taken = Taken::new(limits.caps);
-    let mut within = limits.header;
-
-    loop {
-        match next(&mut recv, MAX_PAGE, within).await? {
-            Got::Message(Message::Entries(page)) => taken.page(page)?,
-            Got::Message(Message::End(None)) => return Ok(taken.into_entries()),
-            _ => return Err(unexpected()),
-        }
-
-        within = limits.stall;
-    }
-}
-
-/// The answer to a `stat` or `lstat`.
-async fn look(conn: Connection, request: Request, limits: Limits) -> io::Result<Option<RemoteMeta>> {
-    let mut recv = ask(&conn, &request, limits).await?;
-
-    match next(&mut recv, MAX_CONTROL, limits.header).await? {
-        Got::Message(Message::Meta(meta)) => Ok(meta.map(Into::into)),
-        _ => Err(unexpected()),
-    }
-}
-
-/// Opens a read of the file: the stream to take the bytes from, and what the file was when it was opened.
-async fn open(conn: Connection, path: String, limits: Limits) -> io::Result<(RecvStream, WireMeta)> {
-    let mut recv = ask(&conn, &Request::Read { path, offset: 0 }, limits).await?;
-
-    match next(&mut recv, MAX_CONTROL, limits.header).await? {
-        Got::Message(Message::Opened { meta }) => Ok((recv, meta)),
-        _ => Err(unexpected()),
-    }
 }
 
 /// A paired device's folders. Made by [`Link::device_site`](crate::Link::device_site); [`fs`](Self::fs) is what a pane and
@@ -306,6 +320,7 @@ impl DeviceSite {
                 active: AtomicUsize::new(0),
                 last_used: Mutex::new(Instant::now()),
                 limits: Mutex::new(Limits::default()),
+                old: AtomicBool::new(false),
             }),
         })
     }
@@ -337,111 +352,22 @@ impl DeviceSite {
     }
 
     /// Connects (when not connected yet) and looks at the top of the device's folders: whether the device can be browsed,
-    /// and if not, why, in the words of the error. Blocks.
+    /// and if not, why, in the words of the error. A device that can be browsed is asked one more thing, which only a
+    /// Pairpane that takes changes answers: one that does not is then known as that before anything is queued (see
+    /// [`RemoteFs::refuses_changes`]). Blocks.
     pub fn check(&self) -> io::Result<()> {
-        DeviceFs(Arc::clone(&self.inner)).stat(&RemotePath::root()).map(|_| ())
+        let fs = DeviceFs(Arc::clone(&self.inner));
+
+        fs.stat(&RemotePath::root())?;
+        // Whether the device takes changes is told by the answer of its Pairpane; a failure of the call is not asked about.
+        let _ = fs.real_path(&RemotePath::root());
+
+        Ok(())
     }
 
     /// The limits of the waits, shortened by a test.
     #[cfg(test)]
     pub(crate) fn set_limits(&self, limits: Limits) {
         *lock(&self.inner.limits) = limits;
-    }
-}
-
-/// The [`RemoteFs`] of a [`DeviceSite`].
-struct DeviceFs(Arc<Inner>);
-
-impl DeviceFs {
-    /// Runs the attempt on the runtime and waits for it: repeated once on a new connection when the connection was lost.
-    fn run<T, F, Fut>(&self, cancel: Option<&AtomicBool>, attempt: F) -> io::Result<T>
-    where
-        T: Send + 'static,
-        F: Fn(Connection, Limits) -> Fut + Send + 'static,
-        Fut: Future<Output = io::Result<T>> + Send + 'static,
-    {
-        let inner = Arc::clone(&self.0);
-        let active = Active::new(&inner);
-
-        call(&self.0.handle, cancel, async move {
-            let _active = active;
-
-            inner.with_retry(attempt).await
-        })
-    }
-}
-
-impl RemoteFs for DeviceFs {
-    fn site(&self) -> SiteId {
-        self.0.site
-    }
-
-    fn label(&self) -> &str {
-        &self.0.label
-    }
-
-    fn can_move(&self) -> bool {
-        false
-    }
-
-    fn move_refusal(&self) -> &'static str {
-        COPY_ONLY
-    }
-
-    fn refuses_changes(&self) -> Option<&'static str> {
-        Some(NO_CHANGES)
-    }
-
-    fn read_dir(&self, dir: &RemotePath, cancel: &AtomicBool) -> io::Result<Vec<RemoteEntry>> {
-        let path = dir.as_str().to_owned();
-
-        self.run(Some(cancel), move |conn, limits| list(conn, path.clone(), limits))
-    }
-
-    fn stat(&self, path: &RemotePath) -> io::Result<Option<RemoteMeta>> {
-        let path = path.as_str().to_owned();
-
-        self.run(None, move |conn, limits| {
-            look(conn, Request::Stat { path: path.clone() }, limits)
-        })
-    }
-
-    fn lstat(&self, path: &RemotePath) -> io::Result<Option<RemoteMeta>> {
-        let path = path.as_str().to_owned();
-
-        self.run(None, move |conn, limits| {
-            look(conn, Request::Lstat { path: path.clone() }, limits)
-        })
-    }
-
-    /// A link is never followed or read here, so nothing is asked.
-    fn read_link(&self, _path: &RemotePath) -> io::Result<String> {
-        Err(super::error::fail(
-            io::ErrorKind::Unsupported,
-            "the device does not tell where a link leads",
-        ))
-    }
-
-    fn realpath(&self, _path: &RemotePath) -> io::Result<RemotePath> {
-        Err(super::error::fail(
-            io::ErrorKind::Unsupported,
-            "the device does not resolve paths",
-        ))
-    }
-
-    fn open_read(&self, path: &RemotePath) -> io::Result<Box<dyn RemoteReader>> {
-        let path = path.as_str().to_owned();
-        let active = Active::new(&self.0);
-
-        let (recv, meta) = self.run(None, move |conn, limits| open(conn, path.clone(), limits))?;
-        let stall = self.0.limits().stall;
-
-        Ok(Box::new(DeviceReader::start(
-            &self.0.handle,
-            recv,
-            meta.into(),
-            stall,
-            active,
-        )))
     }
 }

@@ -19,6 +19,7 @@ use crate::error::CommandResult;
 
 pub mod connect;
 mod convert;
+pub mod inbox;
 mod qr;
 mod service;
 pub mod sharing;
@@ -199,6 +200,8 @@ mod connect_tests;
 mod convert_tests;
 #[cfg(test)]
 pub(in crate::commands) mod fixtures;
+#[cfg(test)]
+mod inbox_tests;
 #[cfg(test)]
 mod qr_tests;
 #[cfg(test)]

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -58,6 +58,14 @@ struct Remembered {
     clock: u64,
 }
 
+/// Whose ownership in the Inbox a change of the sharing ends.
+enum Forgets<'a> {
+    /// What one device made: what it may reach changed, or it was unpaired.
+    Device(&'a EndpointId),
+    /// What every device made: the folder of the Inbox is another.
+    Everyone,
+}
+
 pub struct Ctx {
     pub endpoint: Endpoint,
     pub name: String,
@@ -80,6 +88,13 @@ pub struct Ctx {
     pub files_slots: crate::files::Slots,
     /// The blocking calls that answering each device has under way (see `files::guarded`).
     pub blocking_ops: crate::files::Slots,
+    /// What each device made in the Inbox, which is the only thing it may change there. Forgotten for a device when what it
+    /// may reach changes and when it is unpaired, and for all when the folder of the Inbox is changed (see [`Forgets`]).
+    pub made: crate::files::Made,
+    /// The bytes the uploads are writing now, so that together they do not take the disk below the floor of free space.
+    pub reserved: crate::files::Reserved,
+    /// Says which device was unpaired, so the connections of it are closed at once.
+    pub unpaired: broadcast::Sender<EndpointId>,
     /// The runtime of the service, for the blocking calls of a site (see [`crate::DeviceSite`]).
     pub runtime: Handle,
     /// What the tests change in the answers of this device.
@@ -147,6 +162,9 @@ impl Ctx {
             data_dir: config.data_dir.clone(),
             files_slots: crate::files::Slots::default(),
             blocking_ops: crate::files::Slots::with_limit(crate::files::MAX_BLOCKING_PER_DEVICE),
+            made: crate::files::Made::default(),
+            reserved: crate::files::Reserved::default(),
+            unpaired: broadcast::channel(16).0,
             runtime: Handle::current(),
             #[cfg(test)]
             hooks: crate::files::Hooks::default(),
@@ -208,9 +226,15 @@ impl Ctx {
         self.sharing().is_locked()
     }
 
-    /// Notes that what a device may reach has changed, or that one is unpaired.
-    fn bump_sharing(&self) {
+    /// Notes that what a device may reach has changed, or that one is unpaired. What `forgets` says of what the devices made
+    /// in the Inbox is forgotten: it is the grant the ownership was given under.
+    fn bump_sharing(&self, forgets: Forgets<'_>) {
         self.sharing_epoch.fetch_add(1, Ordering::AcqRel);
+
+        match forgets {
+            Forgets::Device(node) => self.made.forget_device(node),
+            Forgets::Everyone => self.made.clear(),
+        }
     }
 
     /// What the device may reach now, `None` when it is not paired (so it may reach nothing). Takes the locks of the device
@@ -241,9 +265,29 @@ impl Ctx {
         }
 
         let done = change(&mut sharing)?;
-        self.bump_sharing();
+        self.bump_sharing(Forgets::Device(node_id));
 
         Ok(done)
+    }
+
+    /// Where the Inbox is now: the folder the user chose, or else the default (`None` when there is none), and whether the
+    /// user chose it. Reads the sharing file, so a task of the runtime calls it on a thread meant for blocking work.
+    pub fn inbox(&self) -> (Option<PathBuf>, bool) {
+        match self.sharing().inbox() {
+            Some(chosen) => (Some(chosen), true),
+            None => (self.default_inbox.clone(), false),
+        }
+    }
+
+    /// Chooses the folder of the Inbox (`None` for the default one). The epoch moves, so what a device is under way with
+    /// looks again at what it may reach. The caller has checked the folder (see [`Link::set_inbox`](super::Link::set_inbox)).
+    pub fn set_inbox(&self, path: Option<&Path>) -> Result<()> {
+        let mut sharing = self.sharing_writer()?;
+
+        sharing.set_inbox(path)?;
+        self.bump_sharing(Forgets::Everyone);
+
+        Ok(())
     }
 
     /// Counts a connection from `ip`, or `None` when its source already has [`MAX_CONNECTIONS_PER_IP`]. A source is its
@@ -284,7 +328,8 @@ impl Ctx {
         let added = self
             .writer()
             .and_then(|mut devices| devices.add_with_addrs(node_id, name, now_ms(), &all));
-        self.bump_sharing();
+        // The other devices keep what they made: a pairing changes nothing they may reach.
+        self.bump_sharing(Forgets::Device(&node_id));
         let device = added?;
         table.addrs.remove(&node_id);
 
@@ -311,8 +356,12 @@ impl Ctx {
 
         sharing.forget(node_id)?;
         let removed = self.writer().and_then(|mut devices| devices.remove(node_id));
-        // Reads under way look again at whether the device is paired, whatever came of the removal.
-        self.bump_sharing();
+        // Reads under way look again at what the device may reach, whatever came of the removal (what was shared with it is
+        // forgotten by now); its connections go only when it is no longer paired: a removal that failed leaves it paired.
+        self.bump_sharing(Forgets::Device(node_id));
+        if removed.is_ok() {
+            let _ = self.unpaired.send(*node_id);
+        }
         removed?;
         table.addrs.remove(node_id);
 

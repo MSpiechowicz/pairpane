@@ -24,6 +24,7 @@ import type { FindEvent } from './bindings/FindEvent';
 import type { FindId } from './bindings/FindId';
 import type { FindQuery } from './bindings/FindQuery';
 import type { GitStatus } from './bindings/GitStatus';
+import type { InboxSetting } from './bindings/InboxSetting';
 import type { ItemProperties } from './bindings/ItemProperties';
 import type { JobId } from './bindings/JobId';
 import type { JobTask } from './bindings/JobTask';
@@ -198,6 +199,9 @@ export const commands = {
   devices_sharing: cmd<{ nodeId: string }, DeviceSharing>(),
   devices_sharing_change: cmd<{ nodeId: string; change: SharingChange }, DeviceSharing>(),
   devices_share_add: cmd<{ nodeId: string; writable: boolean }, DeviceSharing | null>(),
+  devices_inbox: cmd<undefined, InboxSetting>(),
+  devices_inbox_choose: cmd<undefined, InboxSetting | null>(),
+  devices_inbox_reset: cmd<undefined, InboxSetting>(),
   state_load: cmd<undefined, SavedState | null>(),
   state_save: cmd<{ state: SavedState }, null>(),
 };

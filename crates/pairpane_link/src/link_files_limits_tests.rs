@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use pairpane_core::vfs::RemoteFs;
 
 use super::files_tests::{Rig, list, on_thread, path, read_all};
-use crate::files::{Caps, Limits};
+use crate::files::Limits;
 
 /// A site that waits for an answer that never comes (the owner reads the request and says nothing), with short limits.
 async fn stalled(rig: &Rig, limits: Limits) -> Arc<dyn RemoteFs> {
@@ -24,7 +24,7 @@ fn limits(header_ms: u64, stall_ms: u64) -> Limits {
         connect: Duration::from_secs(10),
         header: Duration::from_millis(header_ms),
         stall: Duration::from_millis(stall_ms),
-        caps: Caps::default(),
+        ..Limits::default()
     }
 }
 

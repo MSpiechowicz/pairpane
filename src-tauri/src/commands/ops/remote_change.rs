@@ -120,8 +120,9 @@ pub(super) async fn make_folders(remotes: &Remotes, site: SiteId, dir: String, n
         .map_err(|error| server_change_error(&error))
 }
 
-/// Refuses a change on a site that takes none yet (a paired device's folders), with the site's own fixed words, before
-/// anything is queued, made or removed (`RemoteFs::refuses_changes`).
+/// Refuses a change on a site that takes none, with the site's own fixed words, before anything is queued, made or removed
+/// (`RemoteFs::refuses_changes`). Now that is only a paired device too old to take changes (it answers that
+/// it does not know the call); a folder that a device keeps read-only is refused by the device, item by item.
 pub(in crate::commands) fn check_takes_changes(fs: &dyn RemoteFs) -> CommandResult<()> {
     match fs.refuses_changes() {
         Some(words) => Err(CommandError::fixed(IpcErrorCode::Unsupported, words)),

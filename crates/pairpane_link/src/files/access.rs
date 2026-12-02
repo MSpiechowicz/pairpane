@@ -10,6 +10,9 @@
 //! views and devices (a folder shared or a home folder that is `/` does not show them), and `/run` in `Computer`; and
 //! nothing through a link, which is never followed. The Inbox is a folder nobody picked, so a link in its place is not
 //! followed either: it is taken as not there.
+//!
+//! What a device may do in a root is its [`Rights`]: the Inbox only takes new things (a drop box), a shared folder is
+//! changed only when it was shared as writable, and `Home` and the disk are changed under full access.
 
 use std::io;
 use std::path::PathBuf;
@@ -31,6 +34,32 @@ use crate::sharing::{HOME_ROOT, INBOX_ROOT};
 /// What the name of a drive of Windows starts with.
 const DRIVE_PREFIX: &str = "Drive ";
 
+/// What a device may do in a root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rights {
+    /// Nothing is changed.
+    ReadOnly,
+    /// New files and folders are made, and only what the device made itself is renamed, removed or given other
+    /// permissions or time (see [`Made`](super::made::Made)).
+    DropBox,
+    /// Anything is changed.
+    Full,
+}
+
+impl Rights {
+    /// The permissions a device may give a folder it makes or changes here: in a drop box, nothing that lets the group or the
+    /// others write in it (a folder that is shared by what the Inbox is, not by what the sender asks).
+    pub(super) fn folder_mode(self, mode: u32) -> u32 {
+        if self == Self::DropBox { mode & 0o755 } else { mode }
+    }
+
+    /// The permissions a device may give a file it sends here: in a drop box, no execute bit (a file from another computer is
+    /// not made one that runs) and nothing that lets the group or the others write to it.
+    pub(super) fn file_mode(self, mode: u32) -> u32 {
+        if self == Self::DropBox { mode & 0o644 } else { mode }
+    }
+}
+
 /// One folder a device is shown at the top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Root {
@@ -42,6 +71,8 @@ pub(super) struct Root {
     pub(super) is_inbox: bool,
     /// What is not there for the device in any root.
     pub(super) hidden: Arc<Hidden>,
+    /// What the device may do in it.
+    pub(super) rights: Rights,
 }
 
 /// What a request is about.
@@ -92,49 +123,28 @@ pub(super) fn wants_drives(path: &str) -> bool {
 
 impl Root {
     /// A root that is a folder somebody shared, or the user's disk.
-    fn shared(name: String, path: PathBuf, hidden: &Arc<Hidden>) -> Self {
+    fn shared(name: String, path: PathBuf, hidden: &Arc<Hidden>, rights: Rights) -> Self {
         Self {
             name,
             path: Some(path),
             is_inbox: false,
             hidden: Arc::clone(hidden),
+            rights,
         }
+    }
+
+    /// Whether `other` is the same folder under the same name: the rights are left out, so a folder that becomes
+    /// writable or read-only is still the one a read is under way in. What is hidden is not looked at: it is told by asking
+    /// the disk (see [`rights_now`]).
+    fn same_folder(&self, other: &Self) -> bool {
+        self.name == other.name && self.path == other.path && self.is_inbox == other.is_inbox
     }
 }
 
 fn compute(ctx: &Ctx, node: &EndpointId, path: &str) -> Option<Vec<Root>> {
-    let (sharing, inbox) = ctx.granted(node)?;
     // The data folder is looked at again for each request: it may have been deleted and made again since the start.
     let hidden = &Arc::new(without_system_views(ctx.hidden_now()));
-    let named = first_name(path);
-
-    let mut roots = vec![Root {
-        name: INBOX_ROOT.to_owned(),
-        path: inbox.or_else(|| ctx.default_inbox.clone()),
-        is_inbox: true,
-        hidden: Arc::clone(hidden),
-    }];
-
-    match sharing.access {
-        ShareAccess::Inbox => {}
-        ShareAccess::Folders => roots.extend(
-            sharing
-                .folders
-                .into_iter()
-                .map(|folder| Root::shared(folder.name, PathBuf::from(folder.path), hidden)),
-        ),
-        ShareAccess::Full => {
-            if let Some(home) = &ctx.home {
-                roots.push(Root::shared(HOME_ROOT.to_owned(), home.clone(), hidden));
-            }
-            roots.extend(disk_roots(hidden, wants_drives(path)));
-        }
-    }
-
-    // A request about a root is told about that root only: the others are not opened to be looked at.
-    if let Some(name) = named {
-        roots.retain(|root| root.name == name);
-    }
+    let mut roots = build(ctx, node, path, hidden, |hidden| disk_roots(hidden, wants_drives(path)))?;
 
     // A folder that is the data folder, or inside it, is not granted, whatever the sharing file says.
     roots.retain(|root| {
@@ -145,6 +155,68 @@ fn compute(ctx: &Ctx, node: &EndpointId, path: &str) -> Option<Vec<Root>> {
     });
 
     Some(roots)
+}
+
+/// The roots the device is granted for a request about `path`, from what is in memory (the device list and the sharing file),
+/// with `hidden` for what they do not show: no root is opened. `disks` makes the roots of the disk under full access.
+fn build(
+    ctx: &Ctx,
+    node: &EndpointId,
+    path: &str,
+    hidden: &Arc<Hidden>,
+    disks: impl FnOnce(&Arc<Hidden>) -> Vec<Root>,
+) -> Option<Vec<Root>> {
+    let (sharing, inbox) = ctx.granted(node)?;
+    let named = first_name(path);
+
+    let mut roots = vec![Root {
+        name: INBOX_ROOT.to_owned(),
+        path: inbox.or_else(|| ctx.default_inbox.clone()),
+        is_inbox: true,
+        hidden: Arc::clone(hidden),
+        rights: Rights::DropBox,
+    }];
+
+    match sharing.access {
+        ShareAccess::Inbox => {}
+        ShareAccess::Folders => roots.extend(sharing.folders.into_iter().map(|folder| {
+            let rights = if folder.writable {
+                Rights::Full
+            } else {
+                Rights::ReadOnly
+            };
+
+            Root::shared(folder.name, PathBuf::from(folder.path), hidden, rights)
+        })),
+        ShareAccess::Full => {
+            if let Some(home) = &ctx.home {
+                roots.push(Root::shared(HOME_ROOT.to_owned(), home.clone(), hidden, Rights::Full));
+            }
+            roots.extend(disks(hidden));
+        }
+    }
+
+    // A request about a root is told about that root only: the others are not opened to be looked at.
+    if let Some(name) = named {
+        roots.retain(|root| root.name == name);
+    }
+
+    Some(roots)
+}
+
+/// What the device may do in `root` now, `None` when it is not (any more) granted the same folder under the same name, or is
+/// not paired. This is worked out from what is in memory alone, for a read or an upload that is under way to look again:
+/// no folder is opened and the disk is not asked, so it needs no place among the blocking calls of the device (see
+/// [`guarded::quick`]). What a request does is looked at on the disk too, and the data folder is not looked at here.
+pub(super) fn rights_now(ctx: &Ctx, node: &EndpointId, root: &Root) -> Option<Rights> {
+    let found = build(ctx, node, &format!("/{}", root.name), &ctx.hidden, |hidden| {
+        named_disk(hidden, &root.name)
+    })?;
+
+    found
+        .into_iter()
+        .find(|now| now.same_folder(root))
+        .map(|now| now.rights)
 }
 
 /// What no root shows of the system: its views and its devices, which are not files and are never finished
@@ -174,7 +246,37 @@ fn disk_roots(hidden: &Arc<Hidden>, _drives: bool) -> Vec<Root> {
         crate::sharing::COMPUTER_ROOT.to_owned(),
         PathBuf::from("/"),
         &hidden,
+        Rights::Full,
     )]
+}
+
+/// The root of the disk called `name`, made from the name alone (`Computer`, `Drive C`): the disk is not asked.
+#[cfg(unix)]
+fn named_disk(hidden: &Arc<Hidden>, _name: &str) -> Vec<Root> {
+    vec![Root::shared(
+        crate::sharing::COMPUTER_ROOT.to_owned(),
+        PathBuf::from("/"),
+        hidden,
+        Rights::Full,
+    )]
+}
+
+#[cfg(windows)]
+fn named_disk(hidden: &Arc<Hidden>, name: &str) -> Vec<Root> {
+    let letter = name.strip_prefix(DRIVE_PREFIX).and_then(|letter| letter.chars().next());
+
+    letter
+        .filter(char::is_ascii_alphabetic)
+        .map(|letter| {
+            Root::shared(
+                name.to_owned(),
+                PathBuf::from(format!("{letter}:\\")),
+                hidden,
+                Rights::Full,
+            )
+        })
+        .into_iter()
+        .collect()
 }
 
 /// One root for each local fixed or removable drive, `Drive C` for `C:\`; none when the request is not about a drive (the
@@ -196,6 +298,7 @@ fn disk_roots(hidden: &Arc<Hidden>, drives: bool) -> Vec<Root> {
                     format!("{DRIVE_PREFIX}{}", char::from(bytes[0]).to_ascii_uppercase()),
                     PathBuf::from(&found.volume.path),
                     hidden,
+                    Rights::Full,
                 )
             })
         })
@@ -227,6 +330,15 @@ pub(super) fn place(path: &RemotePath, roots: &[Root]) -> Result<Place, WireErro
 
 /// Opens the folder of a root. `None` when it is an Inbox whose folder is not there, which is an empty folder.
 pub(super) fn open(root: &Root) -> Result<Option<ShareRoot>, WireError> {
+    open_as(root, WireError::of)
+}
+
+/// [`open`] for a request that changes something: a failure is told as a change would tell it (never `unsupported`).
+pub(super) fn open_to_change(root: &Root) -> Result<Option<ShareRoot>, WireError> {
+    open_as(root, WireError::of_write)
+}
+
+fn open_as(root: &Root, kind: fn(&io::Error) -> WireError) -> Result<Option<ShareRoot>, WireError> {
     let Some(path) = &root.path else {
         return missing(root);
     };
@@ -240,8 +352,23 @@ pub(super) fn open(root: &Root) -> Result<Option<ShareRoot>, WireError> {
     match opened {
         Ok(share) => Ok(Some(share)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => missing(root),
-        Err(error) => Err(WireError::of(&error)),
+        Err(error) => Err(kind(&error)),
     }
+}
+
+/// Opens the folder of a root to make something in it: the Inbox is made when it is not there (one level, readable by the
+/// owner only, and a link or a file at its place is refused). A folder that is not there is `NotFound`, as for a read.
+pub(super) fn open_for_new(root: &Root) -> Result<ShareRoot, WireError> {
+    let Some(path) = &root.path else {
+        return Err(WireError::NotFound);
+    };
+    let opened = if root.is_inbox {
+        ShareRoot::open_or_make_no_follow(path, &root.hidden)
+    } else {
+        ShareRoot::open_hiding(path, &root.hidden)
+    };
+
+    opened.map_err(|error| WireError::of_write(&error))
 }
 
 fn missing(root: &Root) -> Result<Option<ShareRoot>, WireError> {

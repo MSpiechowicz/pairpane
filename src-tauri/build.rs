@@ -104,6 +104,9 @@ const COMMANDS: &[&str] = &[
     "devices_sharing",
     "devices_sharing_change",
     "devices_share_add",
+    "devices_inbox",
+    "devices_inbox_choose",
+    "devices_inbox_reset",
 ];
 
 fn main() {

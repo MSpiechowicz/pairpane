@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devices-inbox"
+description = "Enables the devices_inbox command without any pre-configured scope."
+commands.allow = ["devices_inbox"]
+
+[[permission]]
+identifier = "deny-devices-inbox"
+description = "Denies the devices_inbox command without any pre-configured scope."
+commands.deny = ["devices_inbox"]

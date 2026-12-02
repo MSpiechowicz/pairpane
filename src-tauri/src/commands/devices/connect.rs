@@ -118,9 +118,18 @@ fn attach_and_look(pool: &Pool, link: &Link, node: NodeId, name: &str) -> io::Re
     }
 }
 
-/// The look at the top of the folders of a site that is attached already.
+/// The look at the top of the folders of a site that is attached already. A device that was found to be an older Pairpane
+/// is asked again whether it takes changes (it may have been updated since), as at the first connect.
 fn look_at(pool: &Pool, site: SiteId) -> io::Result<()> {
-    pool.fs(site)?.stat(&RemotePath::root()).map(|_| ())
+    let fs = pool.fs(site)?;
+    fs.stat(&RemotePath::root())?;
+
+    if fs.refuses_changes().is_some() {
+        // Whether the device takes changes now is told by the answer, which clears the mark; a failure is not asked about.
+        let _ = fs.realpath(&RemotePath::root());
+    }
+
+    Ok(())
 }
 
 /// What the page is told of a device that cannot be browsed, by the kind of what went wrong and never by its text.

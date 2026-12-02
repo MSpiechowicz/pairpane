@@ -6,7 +6,6 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 use pairpane_core::model::{ShareAccess, SharingChange, SiteId};
 use pairpane_core::vfs::{RemoteEntry, RemoteFs, RemoteKind, RemotePath, RemoteReader};
@@ -100,6 +99,49 @@ impl Rig {
         self.set_access(ShareAccess::Folders);
     }
 
+    /// Shares the `Photos` folder with the viewer as one it may change, and lets it browse the shared folders.
+    pub(super) fn share_writable(&self) {
+        self.owner
+            .link
+            .add_share(&self.viewer.id(), &self.shared, true)
+            .unwrap();
+        self.set_access(ShareAccess::Folders);
+    }
+
+    /// Allows or forbids the viewer to change the `Photos` folder.
+    pub(super) fn set_writable(&self, writable: bool) {
+        self.owner
+            .link
+            .set_sharing(
+                &self.viewer.id(),
+                SharingChange::Writable {
+                    name: "Photos".to_owned(),
+                    writable,
+                },
+            )
+            .unwrap();
+    }
+
+    /// A folder beside the shared ones, made now.
+    pub(super) fn outside(&self) -> PathBuf {
+        let outside = self.area.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+
+        outside
+    }
+
+    /// A folder beside the shared ones that holds a secret, and two links to it from the shared folder: `out_link` to the
+    /// folder and `file_link` to the file. Returns the folder.
+    #[cfg(unix)]
+    pub(super) fn link_out(&self) -> PathBuf {
+        let outside = self.outside();
+        fs::write(outside.join("secret.txt"), b"secret").unwrap();
+        std::os::unix::fs::symlink(&outside, self.shared.join("out_link")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.txt"), self.shared.join("file_link")).unwrap();
+
+        outside
+    }
+
     pub(super) fn set_access(&self, access: ShareAccess) {
         self.owner
             .link
@@ -114,6 +156,22 @@ pub(super) async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send
 
 pub(super) fn path(text: &str) -> RemotePath {
     RemotePath::new(text).unwrap()
+}
+
+/// Shares a file of 16 MiB and starts to read it: the reader, and how many bytes the first read took.
+pub(super) async fn begin_big_read(rig: &Rig) -> (Box<dyn RemoteReader>, usize) {
+    fs::write(rig.shared.join("big.bin"), vec![7u8; 16 << 20]).unwrap();
+    rig.share();
+    let site = rig.fs();
+
+    on_thread(move || {
+        let mut reader = site.open_read(&path("/Photos/big.bin")).unwrap();
+        let mut buf = vec![0u8; 50_000];
+        let count = reader.read(&mut buf, &AtomicBool::new(false)).unwrap();
+
+        (reader, count)
+    })
+    .await
 }
 
 pub(super) fn read_all(reader: &mut dyn RemoteReader) -> io::Result<Vec<u8>> {
@@ -263,13 +321,9 @@ async fn links_below_a_share_are_shown_and_never_followed() {
     use std::os::unix::fs::symlink;
 
     let rig = Rig::new().await;
-    let outside = rig.area.path().join("outside");
-    fs::create_dir_all(&outside).unwrap();
-    fs::write(outside.join("secret.txt"), b"secret").unwrap();
+    rig.link_out();
     fs::create_dir(rig.shared.join("real")).unwrap();
     fs::write(rig.shared.join("real/inner.txt"), b"inner").unwrap();
-    symlink(&outside, rig.shared.join("out_link")).unwrap();
-    symlink(outside.join("secret.txt"), rig.shared.join("file_link")).unwrap();
     symlink(rig.shared.join("real"), rig.shared.join("to_real")).unwrap();
     rig.share();
     let fs = rig.fs();
@@ -385,87 +439,11 @@ async fn narrowing_what_is_shared_takes_effect_on_the_next_request() {
 #[tokio::test(flavor = "multi_thread")]
 async fn revoking_stops_a_read_that_is_under_way() {
     let rig = Rig::new().await;
-    let size = 16 << 20;
-    fs::write(rig.shared.join("big.bin"), vec![7u8; size]).unwrap();
-    rig.share();
-    let site = rig.fs();
-
-    let (mut reader, first_count) = on_thread(move || {
-        let mut reader = site.open_read(&path("/Photos/big.bin")).unwrap();
-        let mut buf = vec![0u8; 50_000];
-        let count = reader.read(&mut buf, &AtomicBool::new(false)).unwrap();
-
-        (reader, count)
-    })
-    .await;
+    let (mut reader, first_count) = begin_big_read(&rig).await;
     rig.set_access(ShareAccess::Inbox);
 
     let rest = on_thread(move || read_all(&mut *reader)).await;
 
     assert!(first_count > 0);
     assert_eq!(rest.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_site_says_what_it_cannot_do_without_asking() {
-    let rig = Rig::new().await;
-    let fs = rig.fs();
-
-    assert_eq!((fs.site(), fs.label()), (SiteId(7), "the owner"));
-    assert!(!fs.can_move());
-    assert_eq!(
-        fs.move_refusal(),
-        "Files are copied from a paired device, not moved, for now."
-    );
-    assert_eq!(fs.refuses_changes(), Some("A paired device does not take changes yet."));
-    assert_eq!(
-        fs.read_link(&path("/Inbox/x")).unwrap_err().kind(),
-        io::ErrorKind::Unsupported
-    );
-    assert_eq!(
-        fs.realpath(&path("/Inbox")).unwrap_err().kind(),
-        io::ErrorKind::Unsupported
-    );
-    assert_eq!(
-        fs.remove_file(&path("/Inbox/x")).unwrap_err().kind(),
-        io::ErrorKind::Unsupported
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_connection_that_was_closed_is_made_again_and_a_closed_site_stays_closed() {
-    let rig = Rig::new().await;
-    let fs = rig.fs();
-    assert!(list(&fs, "/").await.is_ok());
-
-    rig.site.close_if_idle(Duration::ZERO);
-    let again = list(&fs, "/").await;
-    let site = Arc::clone(&rig.site);
-    let checked = on_thread(move || site.check()).await;
-    rig.site.close();
-    let after = list(&fs, "/").await;
-
-    assert!(again.is_ok());
-    assert!(checked.is_ok());
-    assert_eq!(after.unwrap_err().kind(), io::ErrorKind::NotConnected);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn many_requests_at_once_are_all_answered() {
-    let rig = Rig::new().await;
-    fs::write(rig.shared.join("a.txt"), b"a").unwrap();
-    rig.share();
-    let fs = rig.fs();
-
-    let calls: Vec<_> = (0..20)
-        .map(|_| {
-            let fs = Arc::clone(&fs);
-
-            tokio::task::spawn_blocking(move || fs.read_dir(&path("/Photos"), &AtomicBool::new(false)))
-        })
-        .collect();
-
-    for call in calls {
-        assert_eq!(call.await.unwrap().unwrap().len(), 1);
-    }
 }

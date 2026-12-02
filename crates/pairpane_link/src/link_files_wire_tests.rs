@@ -4,6 +4,7 @@
 use std::fs;
 use std::time::Duration;
 
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use pairpane_core::model::ShareAccess;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -13,13 +14,13 @@ use super::files_tests::Rig;
 use crate::files::FILES_ALPN;
 
 /// What came back on a stream: the frames, and whether the stream ended cleanly (and not by a reset).
-struct Answer {
+pub(super) struct Answer {
     frames: Vec<(u8, Vec<u8>)>,
     clean: bool,
 }
 
 impl Answer {
-    fn json(&self) -> Vec<Value> {
+    pub(super) fn json(&self) -> Vec<Value> {
         self.frames
             .iter()
             .filter(|(kind, _)| *kind == b'J')
@@ -36,7 +37,7 @@ impl Answer {
     }
 }
 
-fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
     let mut bytes = vec![kind];
     bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
     bytes.extend_from_slice(body);
@@ -44,15 +45,39 @@ fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Sends `bytes` on a new stream of a new connection from the viewer to the owner and takes what comes back.
-async fn exchange(rig: &Rig, bytes: Vec<u8>) -> Answer {
+/// A new stream of a new connection from the viewer to the owner. The connection is kept for as long as it is held.
+pub(super) async fn open_stream(rig: &Rig) -> (Connection, SendStream, RecvStream) {
     let ctx = &rig.viewer.link.ctx;
     let conn = ctx
         .endpoint
         .connect(ctx.dial(rig.owner.id(), &rig.owner.target().addrs), FILES_ALPN)
         .await
         .unwrap();
-    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let (send, recv) = conn.open_bi().await.unwrap();
+
+    (conn, send, recv)
+}
+
+/// The text of every JSON message that the owner answers each of `requests` with, one after the other.
+async fn answers_text(rig: &Rig, requests: impl IntoIterator<Item = Value>) -> String {
+    let mut everything = Vec::new();
+    for request in requests {
+        everything.extend(
+            ask(rig, request)
+                .await
+                .frames
+                .into_iter()
+                .filter(|(kind, _)| *kind == b'J')
+                .flat_map(|(_, body)| body),
+        );
+    }
+
+    String::from_utf8(everything).unwrap()
+}
+
+/// Sends `bytes` on a new stream of a new connection from the viewer to the owner and takes what comes back.
+async fn exchange(rig: &Rig, bytes: Vec<u8>) -> Answer {
+    let (_conn, mut send, mut recv) = open_stream(rig).await;
     send.write_all(&bytes).await.unwrap();
     send.finish().unwrap();
 
@@ -84,7 +109,7 @@ async fn exchange(rig: &Rig, bytes: Vec<u8>) -> Answer {
     answer
 }
 
-async fn ask(rig: &Rig, request: Value) -> Answer {
+pub(super) async fn ask(rig: &Rig, request: Value) -> Answer {
     exchange(rig, frame(b'J', request.to_string().as_bytes())).await
 }
 
@@ -230,24 +255,201 @@ async fn a_listing_holds_no_path_of_this_computer() {
     rig.share();
     let secret = rig.area.path().to_str().unwrap().to_owned();
 
-    let mut everything = Vec::new();
-    for request in [
-        json!({"op": "readDir", "path": "/"}),
-        json!({"op": "readDir", "path": "/Photos"}),
-        json!({"op": "lstat", "path": "/Photos"}),
-        json!({"op": "readDir", "path": "/Photos/missing"}),
-        json!({"op": "read", "path": "/Photos/a.txt", "offset": 0}),
-    ] {
-        everything.extend(
-            ask(&rig, request)
-                .await
-                .frames
-                .into_iter()
-                .filter(|(kind, _)| *kind == b'J')
-                .flat_map(|(_, body)| body),
-        );
+    let text = answers_text(
+        &rig,
+        [
+            json!({"op": "readDir", "path": "/"}),
+            json!({"op": "readDir", "path": "/Photos"}),
+            json!({"op": "lstat", "path": "/Photos"}),
+            json!({"op": "readDir", "path": "/Photos/missing"}),
+            json!({"op": "read", "path": "/Photos/a.txt", "offset": 0}),
+        ],
+    )
+    .await;
+    assert!(!text.contains(&secret), "{text}");
+}
+
+/// The right answer to a change that was made.
+pub(super) fn done() -> Value {
+    json!({"done": {}})
+}
+
+pub(super) fn error(kind: &str) -> [Value; 1] {
+    [json!({ "error": kind })]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_requests_that_change_things_are_answered_in_json() {
+    let rig = Rig::new().await;
+    fs::write(rig.shared.join("a.txt"), b"abc").unwrap();
+    fs::create_dir(rig.shared.join("dir")).unwrap();
+    rig.share_writable();
+
+    let realpath = ask(&rig, json!({"op": "realpath", "path": "/Photos/dir"})).await;
+    let mkdir = ask(&rig, json!({"op": "mkdir", "path": "/Photos/new", "mode": 0o755})).await;
+    let rename = ask(&rig, json!({"op": "rename", "path": "/Photos/a.txt", "to": "b.txt"})).await;
+    let meta = ask(
+        &rig,
+        json!({"op": "setFolderMeta", "path": "/Photos/new", "mode": 0o700, "modified": 1_500_000_000}),
+    )
+    .await;
+    let meta_without_time = ask(
+        &rig,
+        json!({"op": "setFolderMeta", "path": "/Photos/new", "mode": 0o700, "modified": null}),
+    )
+    .await;
+    let remove = ask(&rig, json!({"op": "remove", "path": "/Photos/b.txt"})).await;
+    let rmdir = ask(&rig, json!({"op": "rmdir", "path": "/Photos/new"})).await;
+
+    assert_eq!(realpath.json(), [json!({"path": "/Photos/dir"})]);
+    for answer in [mkdir, rename, meta, meta_without_time, remove, rmdir] {
+        assert_eq!(answer.json(), [done()]);
+        assert!(answer.clean);
+    }
+    assert!(!rig.shared.join("new").exists() && !rig.shared.join("b.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_that_is_refused_is_told_by_kind_and_a_server_that_has_it_never_says_unsupported() {
+    let rig = Rig::new().await;
+    fs::write(rig.shared.join("a.txt"), b"abc").unwrap();
+    fs::create_dir(rig.shared.join("full")).unwrap();
+    fs::write(rig.shared.join("full/x"), b"x").unwrap();
+    rig.share_writable();
+    // The Inbox has something of the user's.
+    fs::create_dir_all(&rig.inbox).unwrap();
+    fs::write(rig.inbox.join("old.txt"), b"old").unwrap();
+
+    let cases = [
+        (
+            json!({"op": "mkdir", "path": "/Photos/a.txt", "mode": 493}),
+            "alreadyExists",
+        ),
+        // Nothing is put at the top of the device, or taken from it: that is not told as a name that is taken, which the
+        // engine would answer with another name again and again.
+        (json!({"op": "mkdir", "path": "/Photos", "mode": 493}), "readOnly"),
+        (json!({"op": "mkdir", "path": "/", "mode": 493}), "readOnly"),
+        (json!({"op": "create", "path": "/Photos"}), "readOnly"),
+        (json!({"op": "create", "path": "/Inbox"}), "readOnly"),
+        (json!({"op": "create", "path": "/Photos/a.txt"}), "alreadyExists"),
+        (
+            json!({"op": "mkdir", "path": "/Photos/none/deeper", "mode": 493}),
+            "notFound",
+        ),
+        (json!({"op": "mkdir", "path": "/Elsewhere/x", "mode": 493}), "notFound"),
+        (json!({"op": "rmdir", "path": "/Photos/full"}), "notEmpty"),
+        (json!({"op": "rmdir", "path": "/Photos/a.txt"}), "notAFolder"),
+        (json!({"op": "remove", "path": "/Photos/full"}), "notAFile"),
+        (json!({"op": "remove", "path": "/Photos/none"}), "notFound"),
+        (json!({"op": "remove", "path": "/Photos"}), "readOnly"),
+        (json!({"op": "remove", "path": "/"}), "readOnly"),
+        (
+            json!({"op": "rename", "path": "/Photos/a.txt", "to": "full"}),
+            "alreadyExists",
+        ),
+        (json!({"op": "rename", "path": "/Photos/none", "to": "x"}), "notFound"),
+        (
+            json!({"op": "rename", "path": "/Photos/a.txt", "to": "b/c"}),
+            "invalidInput",
+        ),
+        (
+            json!({"op": "rename", "path": "/Photos/a.txt", "to": ".."}),
+            "invalidInput",
+        ),
+        (
+            json!({"op": "rename", "path": "/Photos/a.txt", "to": ""}),
+            "invalidInput",
+        ),
+        (json!({"op": "rename", "path": "/Photos", "to": "x"}), "readOnly"),
+        (
+            json!({"op": "setFolderMeta", "path": "/Photos/a.txt", "mode": 420}),
+            "notAFolder",
+        ),
+        (
+            json!({"op": "setFolderMeta", "path": "/Photos/none", "mode": 420}),
+            "notFound",
+        ),
+        (json!({"op": "realpath", "path": "/Photos/none"}), "notFound"),
+        (json!({"op": "realpath", "path": "/Photos/../Inbox"}), "invalidInput"),
+        // The Inbox is a drop box: what the user put there is not the device's.
+        (json!({"op": "remove", "path": "/Inbox/old.txt"}), "dropBox"),
+        (json!({"op": "rename", "path": "/Inbox/old.txt", "to": "x"}), "dropBox"),
+        (
+            json!({"op": "setFolderMeta", "path": "/Inbox/old.txt", "mode": 420}),
+            "notAFolder",
+        ),
+    ];
+    for (request, kind) in cases {
+        let answer = ask(&rig, request.clone()).await;
+
+        assert_eq!(answer.json(), error(kind), "{request}");
+        assert!(answer.clean, "{request}");
     }
 
-    let text = String::from_utf8(everything).unwrap();
+    rig.set_writable(false);
+    for request in [
+        json!({"op": "mkdir", "path": "/Photos/new", "mode": 493}),
+        json!({"op": "create", "path": "/Photos/new"}),
+        json!({"op": "remove", "path": "/Photos/a.txt"}),
+        json!({"op": "rmdir", "path": "/Photos/full"}),
+        json!({"op": "rename", "path": "/Photos/a.txt", "to": "x"}),
+        json!({"op": "setFolderMeta", "path": "/Photos/full", "mode": 420}),
+    ] {
+        assert_eq!(ask(&rig, request.clone()).await.json(), error("readOnly"), "{request}");
+    }
+    assert!(rig.shared.join("a.txt").exists() && !rig.shared.join("new").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_to_change_that_does_not_fit_its_shape_is_invalid_and_changes_nothing() {
+    let rig = Rig::new().await;
+    fs::write(rig.shared.join("a.txt"), b"abc").unwrap();
+    rig.share_writable();
+
+    for request in [
+        json!({"op": "mkdir", "path": "/Photos/x"}),
+        json!({"op": "mkdir", "path": "/Photos/x", "mode": "755"}),
+        json!({"op": "mkdir", "path": "/Photos/x", "mode": -1}),
+        json!({"op": "mkdir", "path": "/Photos/x", "mode": 4_294_967_296u64}),
+        json!({"op": "rename", "path": "/Photos/a.txt"}),
+        json!({"op": "rename", "path": "/Photos/a.txt", "to": 5}),
+        json!({"op": "setFolderMeta", "path": "/Photos", "mode": 420, "modified": 4_294_967_296u64}),
+        json!({"op": "setFolderMeta", "path": "/Photos", "mode": 420, "modified": -1}),
+        json!({"op": "remove", "path": "/Photos/a.txt", "extra": true}),
+        json!({"op": "create", "path": "/Photos/x", "mode": 420}),
+        json!({"op": "realpath"}),
+    ] {
+        assert_eq!(
+            ask(&rig, request.clone()).await.json(),
+            error("invalidInput"),
+            "{request}"
+        );
+    }
+    assert!(rig.shared.join("a.txt").exists());
+    assert_eq!(fs::read_dir(&rig.shared).unwrap().count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_answers_to_changes_hold_no_path_of_this_computer() {
+    let rig = Rig::new().await;
+    fs::write(rig.shared.join("a.txt"), b"abc").unwrap();
+    rig.share_writable();
+    let secret = rig.area.path().to_str().unwrap().to_owned();
+
+    let text = answers_text(
+        &rig,
+        [
+            json!({"op": "realpath", "path": "/Photos/a.txt"}),
+            json!({"op": "realpath", "path": "/Photos/none"}),
+            json!({"op": "mkdir", "path": "/Photos/x", "mode": 493}),
+            json!({"op": "mkdir", "path": "/Photos/x", "mode": 493}),
+            json!({"op": "rmdir", "path": "/Photos/a.txt"}),
+            json!({"op": "remove", "path": "/Photos/none"}),
+            json!({"op": "rename", "path": "/Photos/a.txt", "to": "x"}),
+            json!({"op": "create", "path": "/Photos/x"}),
+            json!({"op": "create", "path": "/Inbox/none/x"}),
+        ],
+    )
+    .await;
     assert!(!text.contains(&secret), "{text}");
 }

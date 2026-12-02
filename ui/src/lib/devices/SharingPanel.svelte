@@ -18,9 +18,9 @@
   const sharing = new Sharing(ipc, device.nodeId);
 
   const CHOICES: { access: ShareAccess; text: string; about: string }[] = [
-    { access: 'inbox', text: 'Inbox only', about: 'Sees only your Inbox (Downloads/Pairpane).' },
+    { access: 'inbox', text: 'Inbox only', about: 'Sees only the Inbox folder.' },
     { access: 'folders', text: 'Selected folders', about: 'Sees only the folders you add below.' },
-    { access: 'full', text: 'Full access', about: 'Your home folder and the whole disk.' },
+    { access: 'full', text: 'Full access', about: 'Sees and changes everything in your home folder and on the whole disk.' },
   ];
 
   /** Whether a folder that is added may be changed by the device too. */
@@ -106,7 +106,7 @@
         </fieldset>
       {/if}
 
-      <p class="note">Links inside shared folders are never followed. The device can only read for now.</p>
+      <p class="note">Links inside shared folders are never followed. With Read &amp; write, the device can add, change and delete files there.</p>
     {/if}
   </div>
 

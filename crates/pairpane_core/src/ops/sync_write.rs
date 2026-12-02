@@ -265,7 +265,7 @@ impl Run<'_> {
 
 /// Makes the new file `temp` (its name only) in `folder`, for reading and writing, readable by the owner only until its
 /// permissions are set. Fails when anything is there, a link too.
-fn create_in(folder: &Held, temp: &Path) -> io::Result<File> {
+pub(super) fn create_in(folder: &Held, temp: &Path) -> io::Result<File> {
     let name = temp.file_name().unwrap_or_default();
     let flags = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
 

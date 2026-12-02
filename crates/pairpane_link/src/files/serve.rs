@@ -1,11 +1,11 @@
-//! The side that answers: a paired device browses and reads the folders this computer grants it, over the ALPN
-//! [`FILES_ALPN`](super::FILES_ALPN). Nothing is written.
+//! The side that answers: a paired device browses and reads the folders this computer grants it, and changes the ones it
+//! may change, over the ALPN [`FILES_ALPN`](super::FILES_ALPN).
 //!
 //! Every request is a stream of its own. At most [`MAX_IN_FLIGHT`] are answered at once on a connection (a stream is
 //! taken only when there is room for it), a request must arrive within [`REQUEST_TIMEOUT`], and an answer that the other
 //! side does not take for [`WRITE_STALL`] is dropped with its stream reset. A connection that has had no request for
 //! [`IDLE`] is closed. Whether the device is paired, and what it may reach, are looked at again for each request, and for
-//! a read again whenever that has changed. Nothing here logs a node id, a path or a name.
+//! a read or an upload again whenever that has changed. Nothing here logs a node id, a path or a name.
 
 use std::io;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use std::time::Duration;
 use iroh::EndpointId;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use pairpane_core::vfs::{RemoteEntry, RemoteKind, RemoteMeta, RemotePath};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -24,6 +24,8 @@ use super::frame::{self, Frame, MAX_CONTROL, MAX_PAGE, MAX_REQUEST, STREAM_ABORT
 use super::guarded;
 use super::proto::{Message, Request, WireEntry, WireError};
 use super::serve_read;
+use super::serve_upload;
+use super::serve_write;
 use crate::link::ctx::Ctx;
 use crate::wire::{CLOSE_BUSY, CLOSE_DONE, CLOSE_NOT_ALLOWED};
 
@@ -93,9 +95,12 @@ impl Drop for StopOnDrop {
     }
 }
 
-/// Serves a connection of a paired device until it ends or has been idle.
+/// Serves a connection of a paired device until it ends, has been idle, or the device is unpaired (which closes it at
+/// once, with what it had under way).
 pub(crate) async fn serve_files(ctx: &Arc<Ctx>, conn: &Connection) {
     let node = conn.remote_id();
+    // Subscribed before the device is looked at, so an unpairing in between is not missed.
+    let unpaired = ctx.unpaired.subscribe();
     if !ctx.is_paired(&node) {
         conn.close(CLOSE_NOT_ALLOWED, b"not paired");
         return;
@@ -107,6 +112,31 @@ pub(crate) async fn serve_files(ctx: &Arc<Ctx>, conn: &Connection) {
         return;
     };
 
+    tokio::select! {
+        () = accept(ctx, conn) => {}
+        () = until_unpaired(ctx, &node, unpaired) => conn.close(CLOSE_NOT_ALLOWED, b"not paired"),
+    }
+}
+
+/// Returns when `node` is unpaired.
+async fn until_unpaired(ctx: &Ctx, node: &EndpointId, mut unpaired: broadcast::Receiver<EndpointId>) {
+    loop {
+        match unpaired.recv().await {
+            Ok(gone) if gone == *node => return,
+            Ok(_) => {}
+            // Some were missed: whether this one is among them is looked at.
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                if !ctx.is_paired(node) {
+                    return;
+                }
+            }
+            Err(broadcast::error::RecvError::Closed) => std::future::pending().await,
+        }
+    }
+}
+
+/// Takes the requests of the connection and answers them.
+async fn accept(ctx: &Arc<Ctx>, conn: &Connection) {
     let room = Arc::new(Semaphore::new(MAX_IN_FLIGHT));
     // The answers belong to this task: when the connection ends they are dropped with it.
     let mut answering = JoinSet::new();
@@ -157,7 +187,7 @@ async fn answer(ctx: Arc<Ctx>, conn: Connection, mut out: Out, mut recv: RecvStr
     }
 
     let done = match request {
-        Ok(request) => run(&ctx, &conn.remote_id(), request, &mut out).await,
+        Ok(request) => run(&ctx, &conn.remote_id(), request, (&mut out, &mut recv)).await,
         Err(kind) => Err(Stop::Wire(kind)),
     };
 
@@ -185,7 +215,21 @@ fn drop_stream(out: &mut Out, recv: &mut RecvStream) {
     let _ = recv.stop(STREAM_ABORT);
 }
 
-async fn run(ctx: &Arc<Ctx>, node: &EndpointId, request: Request, out: &mut Out) -> Result<(), Stop> {
+async fn run(
+    ctx: &Arc<Ctx>,
+    node: &EndpointId,
+    request: Request,
+    (out, recv): (&mut Out, &mut RecvStream),
+) -> Result<(), Stop> {
+    // What the device made in a drop box is kept while it asks.
+    ctx.made.touch(node);
+
+    // A device whose Pairpane is older does not know the requests that change things.
+    #[cfg(test)]
+    if request.is_newer() && ctx.hooks.old_device.load(Ordering::Relaxed) {
+        return Err(WireError::Unsupported.into());
+    }
+
     // The epoch is read before the grant, so a change that comes between the two is seen by a read as a change.
     let epoch = ctx.sharing_epoch.load(Ordering::Acquire);
     let roots = access::roots(ctx, node, request.path()).await?.ok_or(Stop::Unpaired)?;
@@ -200,6 +244,15 @@ async fn run(ctx: &Arc<Ctx>, node: &EndpointId, request: Request, out: &mut Out)
         Request::Stat { path } => look(ctx, node, &roots, &path, true, out).await,
         Request::Lstat { path } => look(ctx, node, &roots, &path, false, out).await,
         Request::Read { path, offset } => serve_read::read(ctx, node, &roots, epoch, &path, offset, out).await,
+        Request::Realpath { path } => serve_write::realpath(ctx, node, &roots, &path, out).await,
+        Request::Mkdir { path, mode } => serve_write::mkdir(ctx, node, &roots, (&path, mode), out).await,
+        Request::Rmdir { path } => serve_write::remove(ctx, node, &roots, (&path, true), out).await,
+        Request::Remove { path } => serve_write::remove(ctx, node, &roots, (&path, false), out).await,
+        Request::Rename { path, to } => serve_write::rename(ctx, node, &roots, (&path, &to), out).await,
+        Request::SetFolderMeta { path, mode, modified } => {
+            serve_write::set_folder_meta(ctx, node, &roots, (&path, mode, modified), out).await
+        }
+        Request::Create { path } => serve_upload::create(ctx, node, &roots, epoch, &path, (recv, out)).await,
     }
 }
 

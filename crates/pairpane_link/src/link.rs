@@ -420,6 +420,10 @@ mod pairing_tests;
 mod files_tests;
 
 #[cfg(test)]
+#[path = "link_files_site_tests.rs"]
+mod files_site_tests;
+
+#[cfg(test)]
 #[path = "link_files_sharing_tests.rs"]
 mod files_sharing_tests;
 
@@ -432,6 +436,10 @@ mod files_limits_tests;
 mod files_wire_tests;
 
 #[cfg(test)]
+#[path = "link_files_wire_upload_tests.rs"]
+mod files_wire_upload_tests;
+
+#[cfg(test)]
 #[path = "link_files_hostile_tests.rs"]
 mod files_hostile_tests;
 
@@ -442,3 +450,31 @@ mod files_access_tests;
 #[cfg(test)]
 #[path = "link_files_blocking_tests.rs"]
 mod files_blocking_tests;
+
+#[cfg(test)]
+#[path = "link_files_write_tests.rs"]
+mod files_write_tests;
+
+#[cfg(test)]
+#[path = "link_files_repair_tests.rs"]
+mod files_repair_tests;
+
+#[cfg(test)]
+#[path = "link_files_upload_tests.rs"]
+mod files_upload_tests;
+
+#[cfg(test)]
+#[path = "link_files_upload_revoke_tests.rs"]
+mod files_upload_revoke_tests;
+
+#[cfg(test)]
+#[path = "link_files_dropbox_tests.rs"]
+mod files_dropbox_tests;
+
+#[cfg(test)]
+#[path = "link_files_dropbox_made_tests.rs"]
+mod files_dropbox_made_tests;
+
+#[cfg(test)]
+#[path = "link_files_inbox_where_tests.rs"]
+mod files_inbox_where_tests;
