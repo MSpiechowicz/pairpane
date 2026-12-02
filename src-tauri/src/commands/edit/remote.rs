@@ -35,7 +35,7 @@ use tauri::State;
 use super::opened::Opened;
 use crate::commands::items::blocking;
 use crate::commands::ops::remote::server_folder;
-use crate::commands::ops::remote_change::{check_new_name, server_change_error};
+use crate::commands::ops::remote_change::{check_new_name, check_takes_changes, server_change_error};
 use crate::commands::remote::Remotes;
 use crate::commands::view::remote_file::server_file_error;
 use crate::error::{CommandError, CommandResult};
@@ -129,6 +129,7 @@ impl ServerEditor {
             ));
         };
         let fs = remotes.fs_of(site).await?;
+        check_takes_changes(fs.as_ref())?;
         let permit = remotes.begin_change()?;
 
         blocking(permit, move || {

@@ -6092,6 +6092,7 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "keyring",
  "n0-future",
+ "pairpane_core",
  "pretty_assertions",
  "rustix",
  "serde",

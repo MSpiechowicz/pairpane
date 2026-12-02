@@ -55,7 +55,7 @@ impl Node {
 }
 
 /// The setup of a service that is started again in the same folder: the folder is what it keeps.
-fn loopback_config(dir: &std::path::Path) -> LinkConfig {
+pub(super) fn loopback_config(dir: &std::path::Path) -> LinkConfig {
     let mut config = LinkConfig::new(dir, "joiner");
     (config.ports, config.loopback_only, config.discovery) = (vec![0], true, Discovery::Off);
     config

@@ -10,6 +10,7 @@ mod local;
 mod remote;
 mod remote_folder;
 mod remote_write;
+pub mod share_root;
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,5 +105,7 @@ pub fn sorted(entries: Vec<Entry>) -> Vec<Entry> {
 
 #[cfg(test)]
 mod remote_tests;
+#[cfg(test)]
+mod share_root_tests;
 #[cfg(test)]
 mod tests;

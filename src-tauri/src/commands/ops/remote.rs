@@ -15,6 +15,7 @@ use pairpane_core::ops::{Request, check_server_name};
 use pairpane_core::vfs::{RemoteFs, RemotePath, is_remote_name};
 use tauri::State;
 
+use super::remote_change::check_takes_changes;
 use super::{Ops, check_name, failed, unique_names, unnamed};
 use crate::commands::panes::resolve;
 use crate::commands::remote::Remotes;
@@ -75,8 +76,12 @@ impl Ops {
         self.queue(kind, plan, fs, verify)
     }
 
-    /// Queues the checked `plan` against the `fs` of its site, unless the server takes no move and this is one.
+    /// Queues the checked `plan` against the `fs` of its site, unless the server takes no move and this is one, or it takes no
+    /// upload.
     pub(super) fn queue(&self, kind: OpKind, plan: Plan, fs: Arc<dyn RemoteFs>, verify: bool) -> CommandResult<JobId> {
+        if matches!(plan, Plan::Up { .. }) {
+            check_takes_changes(fs.as_ref())?;
+        }
         check_move(kind, fs.as_ref())?;
 
         let request = match plan {

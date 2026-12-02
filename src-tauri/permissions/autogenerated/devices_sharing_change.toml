@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devices-sharing-change"
+description = "Enables the devices_sharing_change command without any pre-configured scope."
+commands.allow = ["devices_sharing_change"]
+
+[[permission]]
+identifier = "deny-devices-sharing-change"
+description = "Denies the devices_sharing_change command without any pre-configured scope."
+commands.deny = ["devices_sharing_change"]

@@ -38,10 +38,15 @@
 //!   and removes (what FTP cannot do exactly is documented on `RemoteFs`); a file is given its mode and time where the server
 //!   has `SITE CHMOD` and `MFMT`. Items are moved to or from a server only when it has `MLST`; without it they are copied.
 //!
+//! - Attached sites (see [`Attached`] and [`Pool::attach`]): a site that another crate runs, such as a paired device, is held
+//!   in the pool beside the servers. It shares their ids, their limit ([`MAX_SITES`]), their disconnect, their idle close and
+//!   their shut down; this crate knows nothing of what it connects to.
+//!
 //! Not supported yet: a proxy, a two-step sign-in, the Windows ssh-agents, and key certificates.
 
 mod agent;
 mod allowed;
+mod attached;
 mod auth;
 mod config;
 mod error;
@@ -93,6 +98,7 @@ mod tests;
 mod verify_tests;
 
 pub use agent::AgentSource;
+pub use attached::Attached;
 pub use auth::Secret;
 pub use config::{PoolConfig, Timeouts};
 pub use keychain::{KEYCHAIN_SERVICE, KeychainError, KeychainPasswords, PasswordStore};

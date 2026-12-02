@@ -84,7 +84,8 @@
 //! the old one). The archive formats themselves are in [`crate::archive`].
 //!
 //! The file tools: `task` (the start of each and what they share), `digest` (checksums and the checksum-file
-//! format), `checksum`, `checksum_verify` and `listed` (opening the files it lists), `split`, `combine`, `held` (walking a tree by
+//! format), `checksum`, `checksum_verify` and `listed` (opening the files it lists, through `below`, the walk below a folder that never follows a
+//! link, which `vfs::share_root` uses too), `split`, `combine`, `held` (walking a tree by
 //! handle), `attrs` and `attrs_apply`, `partial` (temporary files that clean up after themselves) and `props` (the
 //! Properties of an item).
 //!
@@ -114,6 +115,7 @@ mod announce;
 mod attrs;
 mod attrs_apply;
 mod batch_rename;
+pub(crate) mod below;
 mod checksum;
 mod checksum_verify;
 mod combine;

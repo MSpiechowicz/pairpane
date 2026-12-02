@@ -11,6 +11,7 @@ import { IpcFailure, type Transport } from '$lib/ipc/transport';
 import type { PaneTabs } from '$lib/panes/tabs.svelte';
 
 import { openAt } from './open.svelte';
+import { PairedDevices } from './paired.svelte';
 import { Sites } from './saved.svelte';
 import { targetOf } from './savedForm';
 
@@ -52,6 +53,8 @@ export class Remote {
   hosts = $state.raw<SshHost[]>([]);
   /** The connections that were saved. */
   readonly saved: Sites;
+  /** The paired devices the drive menu offers as places to open. */
+  readonly paired: PairedDevices;
   /** The saved connection that is being connected to (and asked a secret for); `undefined` for one typed in the dialog. */
   site = $state.raw<SavedSite | undefined>();
   /** A connection is being made. */
@@ -87,6 +90,7 @@ export class Remote {
     this.#active = active;
     this.#say = say;
     this.saved = new Sites(ipc);
+    this.paired = new PairedDevices(ipc);
   }
 
   /** A dialog has the keyboard: the shortcuts and Tab are its own then. */
@@ -146,6 +150,37 @@ export class Remote {
     this.#hadPassword = site.hasPassword;
     this.target = targetOf(site);
     await this.#try(null);
+  }
+
+  /**
+   * Opens the paired device `nodeId` in the active pane, at the root of what it shares. A device asks for no secret (the
+   * pairing is its credential); a refusal is told in a toast, as for a saved connection chosen in the palette.
+   */
+  async connectDevice(nodeId: string) {
+    if (this.busy) {
+      return;
+    }
+
+    const attempt = ++this.#attempt;
+    this.#flight += 1;
+    this.busy = true;
+
+    try {
+      const outcome = await this.#ipc.invoke('devices_connect', { nodeId });
+      if (outcome.kind === 'secretNeeded') {
+        throw new Error('This device could not be opened.');
+      }
+
+      if (attempt === this.#attempt) {
+        this.#answered(outcome, undefined, true);
+      } else {
+        await this.#release(outcome.site);
+      }
+    } catch (error) {
+      this.#failed(attempt, error);
+    } finally {
+      await this.#landed();
+    }
   }
 
   /** The password of the question on the screen is to be kept in the system keychain, or not. */
@@ -233,14 +268,24 @@ export class Remote {
         await this.#release(outcome.site);
       }
     } catch (error) {
-      if (attempt === this.#attempt) {
-        this.#refused(IpcFailure.from(error).message);
-      }
+      this.#failed(attempt, error);
     } finally {
-      this.#flight -= 1;
-      if (this.#flight === 0) {
-        await this.#sweep();
-      }
+      await this.#landed();
+    }
+  }
+
+  /** The attempt failed: that is told, unless it was given up. */
+  #failed(attempt: number, error: unknown) {
+    if (attempt === this.#attempt) {
+      this.#refused(IpcFailure.from(error).message);
+    }
+  }
+
+  /** An attempt is no longer in flight; when none is, the servers that were left to wait are judged. */
+  async #landed() {
+    this.#flight -= 1;
+    if (this.#flight === 0) {
+      await this.#sweep();
     }
   }
 

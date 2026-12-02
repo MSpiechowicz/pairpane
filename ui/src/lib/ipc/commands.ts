@@ -9,6 +9,7 @@ import type { CompareRoot } from './bindings/CompareRoot';
 import type { ConnectOutcome } from './bindings/ConnectOutcome';
 import type { ConnectTarget } from './bindings/ConnectTarget';
 import type { ControlAction } from './bindings/ControlAction';
+import type { DeviceSharing } from './bindings/DeviceSharing';
 import type { DeviceStatus } from './bindings/DeviceStatus';
 import type { DevicesEvent } from './bindings/DevicesEvent';
 import type { DevicesOverview } from './bindings/DevicesOverview';
@@ -45,6 +46,7 @@ import type { SavedSiteInput } from './bindings/SavedSiteInput';
 import type { SavedSites } from './bindings/SavedSites';
 import type { SavedState } from './bindings/SavedState';
 import type { SearchHit } from './bindings/SearchHit';
+import type { SharingChange } from './bindings/SharingChange';
 import type { ShellEvent } from './bindings/ShellEvent';
 import type { ShellId } from './bindings/ShellId';
 import type { SearchQuery } from './bindings/SearchQuery';
@@ -191,6 +193,11 @@ export const commands = {
   devices_status: cmd<{ nodeId: string }, DeviceStatus>(),
   devices_rename: cmd<{ nodeId: string; name: string }, PairedDevice[]>(),
   devices_unpair: cmd<{ nodeId: string }, PairedDevice[]>(),
+  devices_list: cmd<undefined, PairedDevice[]>(),
+  devices_connect: cmd<{ nodeId: string }, ConnectOutcome>(),
+  devices_sharing: cmd<{ nodeId: string }, DeviceSharing>(),
+  devices_sharing_change: cmd<{ nodeId: string; change: SharingChange }, DeviceSharing>(),
+  devices_share_add: cmd<{ nodeId: string; writable: boolean }, DeviceSharing | null>(),
   state_load: cmd<undefined, SavedState | null>(),
   state_save: cmd<{ state: SavedState }, null>(),
 };

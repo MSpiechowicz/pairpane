@@ -51,6 +51,19 @@ pub fn command_error(error: &Error) -> CommandError {
             "The code is wrong, used, expired or cancelled.",
         ),
         Error::UnknownDevice => (IpcErrorCode::NotFound, "There is no such paired device."),
+        Error::InvalidShare => (
+            IpcErrorCode::InvalidInput,
+            "That folder cannot be shared. Choose a folder on a drive of this computer.",
+        ),
+        Error::TooManyShares => (
+            IpcErrorCode::InvalidInput,
+            "Too many folders are shared with this device.",
+        ),
+        Error::UnknownShare => (IpcErrorCode::NotFound, "That folder is not shared with this device."),
+        Error::SharingLocked => (
+            IpcErrorCode::Unsupported,
+            "The sharing settings were saved by a newer Pairpane: until you use that version again, they cannot be changed and no device can be paired.",
+        ),
         Error::Bind(_) => (
             IpcErrorCode::Io,
             "The device link could not start listening on the network.",
@@ -78,6 +91,9 @@ pub fn error_kind(error: &Error) -> &'static str {
         Error::AlreadyRunning => "already running",
         Error::Bind(_) => "bind",
         Error::Unreachable(_) => "unreachable",
+        Error::InvalidShare | Error::TooManyShares | Error::UnknownShare => "share",
+        Error::SharingLocked => "sharing locked",
+        Error::UnknownDevice => "unknown device",
         Error::Closed | Error::NoRuntime => "not running",
         _ => "other",
     }

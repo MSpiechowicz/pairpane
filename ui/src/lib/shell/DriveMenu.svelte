@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+
   import { volumeOf } from '$lib/panes/crumbs';
   import { displayName, formatFree } from '$lib/panes/format';
   import type { PaneTabs } from '$lib/panes/tabs.svelte';
   import type { Volumes } from '$lib/panes/volumes.svelte';
+  import { stateText } from '$lib/remote/paired.svelte';
   import type { Remote } from '$lib/remote/remote.svelte';
 
   import Dropdown from './Dropdown.svelte';
@@ -22,6 +25,8 @@
 
   const listing = $derived(tabs.view.listing);
   const places = $derived(volumes.list);
+  /** The paired devices follow the drives in the one list of the menu. */
+  const devices = $derived(remote?.paired.devices ?? []);
   /** The volume the pane is in; the menu opens on it. */
   // A server's folders are not on any drive of this computer.
   const current = $derived(listing.remote === undefined ? volumeOf(listing.crumbs, places) : undefined);
@@ -32,9 +37,18 @@
   // The list is read again every 2 s for as long as the menu is open.
   $effect(() => volumes.poll());
 
+  // The devices that are paired are listed, and each asked whether it is there, whenever the menu opens.
+  onMount(() => void remote?.paired.load());
+
   /** The volume's root opens in the current tab like any other move, so it is in the tab's history. */
   function choose(index: number) {
-    void listing.open(places[index].path);
+    if (index >= places.length) {
+      // A device that is offline is still tried: the answer may be old, and the refusal is told in a toast.
+      void remote?.connectDevice(devices[index - places.length].nodeId);
+    } else {
+      void listing.open(places[index].path);
+    }
+
     onClose(true);
   }
 
@@ -52,18 +66,27 @@
 
 <Dropdown
   label="Drives"
-  count={places.length}
+  count={places.length + devices.length}
   bind:active={() => active, (index) => (moved = index)}
-  selected={(index) => places[index].path === current?.path}
+  selected={(index) => index < places.length && places[index].path === current?.path}
+  heading={(index) => (index === places.length ? 'Paired devices' : undefined)}
   empty="No drives found."
   onChoose={choose}
   {onClose}
 >
   {#snippet row(index)}
-    {@const volume = places[index]}
-    <span class="fit">{displayName(volume.name)}</span>
-    {#if volume.label}<span class="dim fit">{displayName(volume.label)}</span>{/if}
-    {#if volume.free !== null}<span class="dim end">{formatFree(volume.free)}</span>{/if}
+    {#if index < places.length}
+      {@const volume = places[index]}
+      <span class="fit">{displayName(volume.name)}</span>
+      {#if volume.label}<span class="dim fit">{displayName(volume.label)}</span>{/if}
+      {#if volume.free !== null}<span class="dim end">{formatFree(volume.free)}</span>{/if}
+    {:else if remote}
+      {@const device = devices[index - places.length]}
+      {@const state = remote.paired.stateOf(device.nodeId)}
+      {@const online = state !== 'checking' && state.kind === 'online'}
+      <span class="fit" class:dim={!online}>{displayName(device.name)}</span>
+      <span class="end" class:dim={!online} class:online>{stateText(state)}</span>
+    {/if}
   {/snippet}
 
   {#snippet footer()}
@@ -75,3 +98,9 @@
     {/if}
   {/snippet}
 </Dropdown>
+
+<style>
+  .online {
+    color: var(--ok);
+  }
+</style>

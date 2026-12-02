@@ -125,7 +125,7 @@ impl Pool {
         let kind = secret.as_ref().map(|secret| secret.kind);
         let known = shared.held_or_room(&key, kind, |held| match held {
             Held::Ssh(site) => site.accepts(&terms),
-            Held::Ftp(_) => Ok(()),
+            Held::Ftp(_) | Held::Attached(_) => Ok(()),
         })?;
 
         if let Some(outcome) = known {

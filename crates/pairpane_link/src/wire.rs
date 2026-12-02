@@ -17,6 +17,9 @@ pub const CLOSE_DONE: VarInt = VarInt::from_u32(0);
 pub const CLOSE_NOT_ALLOWED: VarInt = VarInt::from_u32(1);
 /// The application error code of a pairing that failed.
 pub const CLOSE_REFUSED: VarInt = VarInt::from_u32(2);
+/// The application error code of a connection that was turned down because the device has as many connections of this
+/// kind open as it may.
+pub const CLOSE_BUSY: VarInt = VarInt::from_u32(3);
 
 /// The most bytes in one frame.
 pub const MAX_FRAME: usize = 4096;

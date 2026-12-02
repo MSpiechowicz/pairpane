@@ -10,12 +10,15 @@
     device,
     status,
     onRename,
+    onSharing,
     onUnpair,
   }: {
     device: PairedDevice;
     status: Status;
     /** Gives the device a name; whether it was done. */
     onRename: (name: string) => Promise<boolean>;
+    /** Opens what the device may reach on this computer. */
+    onSharing: () => void;
     onUnpair: () => void;
   } = $props();
 
@@ -68,6 +71,7 @@
   <div class="buttons">
     {#if draft === undefined}
       <button class="btn" type="button" aria-label="Rename {displayName(device.name)}" onclick={() => (draft = device.name)}>Rename</button>
+      <button class="btn" type="button" aria-label="Sharing with {displayName(device.name)}" onclick={onSharing}>Sharing…</button>
       <button class="btn" type="button" aria-label="Unpair {displayName(device.name)}" onclick={() => (asking = true)}>Unpair</button>
     {:else}
       <button class="btn btn-primary" type="button" disabled={saving} onclick={save}>Save</button>

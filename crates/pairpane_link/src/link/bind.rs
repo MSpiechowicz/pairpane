@@ -8,6 +8,7 @@ use iroh::{Endpoint, SecretKey};
 use super::discovery::{self, Discovery};
 use super::{LINK_ALPN, LinkConfig};
 use crate::error::{Error, Result};
+use crate::files::FILES_ALPN;
 use crate::pairing::PAIR_ALPN;
 
 /// Makes the endpoint on the first port of the configuration that can be bound. Relays are off (the endpoint is built
@@ -35,7 +36,7 @@ async fn bind_on(config: &LinkConfig, key: SecretKey, name: &str, port: u16) -> 
 
     let mut builder = Endpoint::builder(presets::Minimal)
         .secret_key(key)
-        .alpns(vec![PAIR_ALPN.to_vec(), LINK_ALPN.to_vec()])
+        .alpns(vec![PAIR_ALPN.to_vec(), LINK_ALPN.to_vec(), FILES_ALPN.to_vec()])
         .clear_ip_transports();
 
     if config.loopback_only {

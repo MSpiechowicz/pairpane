@@ -33,7 +33,9 @@ type Call = { args: Record<string, unknown>; emit: (event: never) => void };
  * says (a function of the arguments; it may return a promise, also a rejected or a never settled one);
  * `invoke` has the calls of all of them.
  */
-export function fakeBackend(answers: Partial<Record<CommandName, (args: never) => unknown>> = {}) {
+export function fakeBackend(given: Partial<Record<CommandName, (args: never) => unknown>> = {}) {
+  // The drive menu lists the paired devices when it opens: none is paired unless a test says so.
+  const answers: Partial<Record<CommandName, (args: never) => unknown>> = { devices_list: () => [], ...given };
   const opens: { args: Record<string, unknown>; emit: (event: ListEvent) => void }[] = [];
   const sizes: { args: Record<string, unknown>; emit: (event: SizeEvent) => void }[] = [];
   const volumes: { args: Record<string, unknown>; emit: (event: VolumeEvent) => void }[] = [];

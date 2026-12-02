@@ -28,6 +28,11 @@ pub struct LinkConfig {
     pub discovery: Discovery,
     /// How long a pairing code can be used; the default is two minutes ([`CODE_TTL`]). Tests shorten it.
     pub pairing_ttl: Duration,
+    /// Where the Inbox is, the one folder a newly paired device may reach, until the user chooses another. It is never
+    /// made by the link: a missing Inbox is an empty folder to the device. `None` is no Inbox folder at all.
+    pub default_inbox: Option<PathBuf>,
+    /// The home folder that a device with full access is shown as `Home`; the default is the user's home folder.
+    pub home_dir: Option<PathBuf>,
 }
 
 impl LinkConfig {
@@ -40,6 +45,8 @@ impl LinkConfig {
             loopback_only: false,
             discovery: Discovery::Find,
             pairing_ttl: CODE_TTL,
+            default_inbox: None,
+            home_dir: std::env::home_dir(),
         }
     }
 }

@@ -100,6 +100,8 @@ impl StartError {
 pub struct LinkService {
     dir: Option<PathBuf>,
     name: String,
+    /// The folder that receives what a newly paired device sends, unless the setup names another.
+    inbox: Option<PathBuf>,
     setup: Setup,
     link: Mutex<Option<Arc<Link>>>,
     /// Held while the link starts, so two callers do not both start one.
@@ -121,10 +123,22 @@ fn production(dir: &Path, name: &str) -> (LinkConfig, KeyStores) {
 
 impl LinkService {
     /// A service that keeps its files in `dir` (none: there is no data folder, so the link never starts) and announces
-    /// itself as `name`; `on_empty` is called (from the async runtime) when the last paired device is gone, so the
+    /// itself as `name`; `inbox` is where what a newly paired device sends goes (none: there is no such folder; it is
+    /// never made here); `on_empty` is called (from the async runtime) when the last paired device is gone, so the
     /// window that hides in the tray can be shown again. Nothing starts yet.
-    pub fn new(dir: Option<PathBuf>, name: String, on_empty: EmptyHook) -> Self {
-        Self::with_hook(dir, name, production, on_empty)
+    pub fn new(dir: Option<PathBuf>, name: String, inbox: Option<PathBuf>, on_empty: EmptyHook) -> Self {
+        Self {
+            inbox,
+            ..Self::with_hook(dir, name, production, on_empty)
+        }
+    }
+
+    /// The same service with `inbox` as the folder that receives what a newly paired device sends.
+    #[cfg(test)]
+    pub fn with_inbox(mut self, inbox: PathBuf) -> Self {
+        self.inbox = Some(inbox);
+
+        self
     }
 
     #[cfg(test)]
@@ -136,6 +150,7 @@ impl LinkService {
         Self {
             dir,
             name,
+            inbox: None,
             setup,
             link: Mutex::new(None),
             start: tokio::sync::Mutex::new(()),
@@ -182,7 +197,10 @@ impl LinkService {
         }
 
         let dir = self.dir.as_deref().ok_or(StartError::NoFolder)?;
-        let (config, stores) = (self.setup)(dir, &self.name);
+        let (mut config, stores) = (self.setup)(dir, &self.name);
+        if config.default_inbox.is_none() {
+            config.default_inbox.clone_from(&self.inbox);
+        }
         let link = Arc::new(Link::start(config, stores).await.map_err(StartError::Link)?);
 
         self.shared.refresh(&link);

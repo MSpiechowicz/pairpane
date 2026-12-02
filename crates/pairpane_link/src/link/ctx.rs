@@ -3,18 +3,24 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
+use pairpane_core::model::DeviceSharing;
+use pairpane_core::vfs::share_root::Hidden;
+use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, broadcast, watch};
 
+use super::LinkConfig;
 use super::discovery::FoundEntry;
 use super::local_net::source_key;
 use crate::devices::{Device, DeviceStore, MAX_ADDRS, merged};
 use crate::error::{Error, Result};
 use crate::pairing::{PairingEndReason, PairingHost};
+use crate::sharing::SharingStore;
 
 /// The most devices whose addresses are remembered in memory, and the most devices mDNS finds that are listed.
 pub const MAX_REMEMBERED: usize = 256;
@@ -56,6 +62,29 @@ pub struct Ctx {
     pub endpoint: Endpoint,
     pub name: String,
     pub devices: Mutex<DeviceStore>,
+    /// What each paired device may reach. Taken before `devices` when both are held (and after `remembered`).
+    pub sharing: Mutex<SharingStore>,
+    /// Counts every change of what a device may reach, and every unpairing. A read that is under way looks at it between
+    /// chunks, and looks at what the device may reach again when it has changed.
+    pub sharing_epoch: AtomicU64,
+    /// Where the Inbox is when the user has not chosen one (`None`: there is none, and the Inbox is empty).
+    pub default_inbox: Option<PathBuf>,
+    /// The home folder a device with full access is shown.
+    pub home: Option<PathBuf>,
+    /// What no device sees, whatever it is granted: the data folder of this service (the device key when a file keeps it,
+    /// the device list, the sharing file). It is told by what the folder is, so a link or another path to it hides it too.
+    pub hidden: Arc<Hidden>,
+    /// The data folder by its path, to be looked at again: see [`Ctx::hidden_now`].
+    data_dir: PathBuf,
+    /// The connections of the files protocol each device has open.
+    pub files_slots: crate::files::Slots,
+    /// The blocking calls that answering each device has under way (see `files::guarded`).
+    pub blocking_ops: crate::files::Slots,
+    /// The runtime of the service, for the blocking calls of a site (see [`crate::DeviceSite`]).
+    pub runtime: Handle,
+    /// What the tests change in the answers of this device.
+    #[cfg(test)]
+    pub hooks: crate::files::Hooks,
     pub host: Arc<PairingHost>,
     pub events: broadcast::Sender<LinkEvent>,
     /// Connections that are being set up or served, so a flood of them cannot use up the process.
@@ -94,11 +123,33 @@ impl Drop for IpGuard {
 }
 
 impl Ctx {
-    pub fn new(endpoint: Endpoint, name: String, devices: DeviceStore, host: Arc<PairingHost>) -> Self {
-        Self {
+    /// [`Error::Io`] when the data folder of `config` cannot be identified, so it could not be hidden: the service does not
+    /// start rather than risk showing it.
+    pub fn new(
+        endpoint: Endpoint,
+        name: String,
+        devices: DeviceStore,
+        sharing: SharingStore,
+        host: Arc<PairingHost>,
+        config: &LinkConfig,
+    ) -> Result<Self> {
+        let hidden = Hidden::of(&[config.data_dir.as_path()]).map_err(Error::Io)?;
+
+        Ok(Self {
             endpoint,
             name,
             devices: Mutex::new(devices),
+            sharing: Mutex::new(sharing),
+            sharing_epoch: AtomicU64::new(0),
+            default_inbox: config.default_inbox.clone(),
+            home: config.home_dir.clone(),
+            hidden: Arc::new(hidden),
+            data_dir: config.data_dir.clone(),
+            files_slots: crate::files::Slots::default(),
+            blocking_ops: crate::files::Slots::with_limit(crate::files::MAX_BLOCKING_PER_DEVICE),
+            runtime: Handle::current(),
+            #[cfg(test)]
+            hooks: crate::files::Hooks::default(),
             host,
             events: broadcast::channel(16).0,
             connections: Arc::new(Semaphore::new(super::MAX_CONNECTIONS)),
@@ -109,7 +160,7 @@ impl Ctx {
             remembered: Mutex::default(),
             found: Mutex::default(),
             found_clock: AtomicU64::new(0),
-        }
+        })
     }
 
     pub fn devices(&self) -> MutexGuard<'_, DeviceStore> {
@@ -129,6 +180,70 @@ impl Ctx {
 
     pub fn is_paired(&self, node_id: &EndpointId) -> bool {
         self.devices().is_paired(node_id)
+    }
+
+    /// The sharing file for a read.
+    pub fn sharing(&self) -> MutexGuard<'_, SharingStore> {
+        lock(&self.sharing)
+    }
+
+    /// The sharing file for a change; like [`Ctx::writer`], the service being shut down is checked under its lock.
+    fn sharing_writer(&self) -> Result<MutexGuard<'_, SharingStore>> {
+        let sharing = lock(&self.sharing);
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Error::Closed);
+        }
+
+        Ok(sharing)
+    }
+
+    /// What no device sees, as it is now: [`Ctx::hidden`] and the data folder as the path to it leads now, so a folder
+    /// that was deleted and made again, or moved away and replaced, is hidden as well as the one found at the start.
+    pub fn hidden_now(&self) -> Hidden {
+        self.hidden.with_existing(&[self.data_dir.as_path()])
+    }
+
+    /// Whether the sharing file is of a newer version, so that nothing about sharing can be changed.
+    pub fn sharing_locked(&self) -> bool {
+        self.sharing().is_locked()
+    }
+
+    /// Notes that what a device may reach has changed, or that one is unpaired.
+    fn bump_sharing(&self) {
+        self.sharing_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// What the device may reach now, `None` when it is not paired (so it may reach nothing). Takes the locks of the device
+    /// list and of the sharing file, which a write waits on, so a task of the runtime calls it on a thread meant for
+    /// blocking work.
+    pub fn grant(&self, node_id: &EndpointId) -> Option<DeviceSharing> {
+        self.granted(node_id).map(|(sharing, _)| sharing)
+    }
+
+    /// [`Ctx::grant`] with where the Inbox the user chose is (`None` for the default), as one look at the sharing file.
+    pub fn granted(&self, node_id: &EndpointId) -> Option<(DeviceSharing, Option<PathBuf>)> {
+        let sharing = self.sharing();
+
+        self.is_paired(node_id)
+            .then(|| (sharing.sharing(node_id), sharing.inbox()))
+    }
+
+    /// A change of what a paired device may reach, as one step with the device staying paired: `change` is given the
+    /// sharing file, and the epoch moves when it succeeds. A device that is not paired is [`Error::UnknownDevice`].
+    pub fn change_sharing(
+        &self,
+        node_id: &EndpointId,
+        change: impl FnOnce(&mut SharingStore) -> Result<DeviceSharing>,
+    ) -> Result<DeviceSharing> {
+        let mut sharing = self.sharing_writer()?;
+        if !self.is_paired(node_id) {
+            return Err(Error::UnknownDevice);
+        }
+
+        let done = change(&mut sharing)?;
+        self.bump_sharing();
+
+        Ok(done)
     }
 
     /// Counts a connection from `ip`, or `None` when its source already has [`MAX_CONNECTIONS_PER_IP`]. A source is its
@@ -157,7 +272,20 @@ impl Ctx {
         let remembered = table.addrs.get(&node_id).map(|(addrs, _)| addrs.clone());
         let all: Vec<SocketAddr> = addrs.iter().copied().chain(remembered.into_iter().flatten()).collect();
 
-        let device = self.writer()?.add_with_addrs(node_id, name, now_ms(), &all)?;
+        // A pairing starts from the Inbox only: what an earlier pairing of the device shared is not carried over. This
+        // is done first, so a failure to write leaves no pairing that has more than it should. A file of a newer version
+        // cannot be forgotten from, so nothing is paired while it stands: the device could later get back what it had.
+        let mut sharing = self.sharing_writer()?;
+        if sharing.is_locked() {
+            return Err(Error::SharingLocked);
+        }
+        sharing.forget(&node_id)?;
+
+        let added = self
+            .writer()
+            .and_then(|mut devices| devices.add_with_addrs(node_id, name, now_ms(), &all));
+        self.bump_sharing();
+        let device = added?;
         table.addrs.remove(&node_id);
 
         Ok(device)
@@ -172,10 +300,20 @@ impl Ctx {
             .map_err(|_| Error::Closed)?
     }
 
-    /// Unpairs a device and forgets what is remembered about it, as one step to [`Ctx::remember`].
+    /// Unpairs a device and forgets what is remembered about it, as one step to [`Ctx::remember`]. What was shared with it
+    /// goes first, then the device, so a device is never paired with the shares of an earlier pairing.
     pub fn unpair(&self, node_id: &EndpointId) -> Result<()> {
         let mut table = lock(&self.remembered);
-        self.writer()?.remove(node_id)?;
+        let mut sharing = self.sharing_writer()?;
+        if !self.is_paired(node_id) {
+            return Err(Error::UnknownDevice);
+        }
+
+        sharing.forget(node_id)?;
+        let removed = self.writer().and_then(|mut devices| devices.remove(node_id));
+        // Reads under way look again at whether the device is paired, whatever came of the removal.
+        self.bump_sharing();
+        removed?;
         table.addrs.remove(node_id);
 
         Ok(())

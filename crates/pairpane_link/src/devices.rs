@@ -70,7 +70,7 @@ pub fn validate_name(name: &str) -> Result<String> {
 /// Whether `c` is in Unicode's general category Cf (format), Zl (line separator) or Zp (paragraph separator). There is no
 /// crate for the categories in the dependency tree, so the characters of the categories are listed, with the
 /// unassigned ones of the same blocks (a character that is assigned later is refused already).
-fn is_invisible(c: char) -> bool {
+pub(crate) fn is_invisible(c: char) -> bool {
     matches!(c,
         // Soft hyphen, Arabic number signs and the Arabic letter mark, the Syriac abbreviation mark, the Arabic
         // disputed end of ayah and small high marks.

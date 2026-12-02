@@ -94,6 +94,11 @@
     "allow-devices-discovered",
     "allow-devices-status",
     "allow-devices-rename",
-    "allow-devices-unpair"
+    "allow-devices-unpair",
+    "allow-devices-list",
+    "allow-devices-connect",
+    "allow-devices-sharing",
+    "allow-devices-sharing-change",
+    "allow-devices-share-add"
   ]
 }

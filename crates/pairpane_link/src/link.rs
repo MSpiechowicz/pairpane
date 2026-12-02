@@ -12,10 +12,11 @@
 mod accept;
 mod bind;
 mod config;
-mod ctx;
+pub(crate) mod ctx;
 mod discovery;
-mod hello;
+pub(crate) mod hello;
 mod local_net;
+mod share;
 mod target;
 
 use std::fs::File;
@@ -46,6 +47,7 @@ use crate::error::{Error, Result};
 use crate::fsutil;
 use crate::identity::{KeyStores, StoreKind, open_identity};
 use crate::pairing::{Change, PAIR_ALPN, PairingHost, PairingOffer, PairingState, SESSION_TIMEOUT, join_session};
+use crate::sharing::SharingStore;
 use crate::wire::{CLOSE_DONE, CLOSE_REFUSED};
 
 /// The UDP port tried first, so a device keeps its address over a VPN.
@@ -79,6 +81,7 @@ impl Link {
         let folder_lock = fsutil::lock_dir(&config.data_dir, fsutil::LOCK_FILE_NAME)?;
 
         let devices = DeviceStore::open(&config.data_dir)?;
+        let sharing = SharingStore::open(&config.data_dir)?;
         let has_devices = !devices.list().is_empty();
 
         let dir = config.data_dir.clone();
@@ -87,7 +90,8 @@ impl Link {
             .map_err(|_| Error::Closed)??;
 
         let endpoint = bind::bind(&config, key, &name).await?;
-        let ctx = Arc::new(Ctx::new(endpoint, name, devices, PairingHost::new(config.pairing_ttl)));
+        let host = PairingHost::new(config.pairing_ttl);
+        let ctx = Arc::new(Ctx::new(endpoint, name, devices, sharing, host, &config)?);
         watch_pairing(&ctx);
 
         let mut tasks = vec![tokio::spawn(accept::run(Arc::clone(&ctx)))];
@@ -136,8 +140,15 @@ impl Link {
     /// The timer that ends the code is a task of the async runtime, so this must be called where one is running (on
     /// one of its threads, or inside [`tokio::runtime::Handle::enter`]); anywhere else it is [`Error::NoRuntime`], and
     /// no code is made. This is a plain function, not an async one, so a caller that is not async can use it.
+    ///
+    /// Pairing is paused ([`Error::SharingLocked`]) while the sharing file is of a newer Pairpane: a device paired now
+    /// could get back what an earlier pairing of it shared, which this version cannot take away.
     pub fn begin_pairing(&self) -> Result<PairingOffer> {
         self.open()?;
+        // A pairing could not be finished while the sharing file is of a newer version (see `Ctx::add_device`).
+        if self.ctx.sharing_locked() {
+            return Err(Error::SharingLocked);
+        }
         let runtime = tokio::runtime::Handle::try_current().map_err(|_| Error::NoRuntime)?;
         // The timer's slot is held while the code is made, so two calls at once cannot leave the newer code with the
         // older code's timer (which the newer timer would have replaced): codes and their timers change in one order.
@@ -190,10 +201,14 @@ impl Link {
     /// The addresses of the target are tried first, then what is kept about the device, what was remembered in memory
     /// and what mDNS found; this last also for a target made from a [`Found`], which carries no addresses of its own.
     /// The device is kept with the address the connection really used, the addresses that were typed and the ones
-    /// given earlier to [`Link::remember_addresses`], but never with what mDNS said.
+    /// given earlier to [`Link::remember_addresses`], but never with what mDNS said. Like [`Link::begin_pairing`], this is
+    /// [`Error::SharingLocked`] while the sharing file is of a newer Pairpane.
     pub async fn join(&self, code: &str, target: &Target) -> Result<Device> {
         let code = PairingCode::parse(code)?;
         self.open()?;
+        if self.ctx.sharing_locked() {
+            return Err(Error::SharingLocked);
+        }
 
         let conn = self.connect(target, PAIR_ALPN).await?;
         let own_id = self.ctx.endpoint.id();
@@ -331,6 +346,7 @@ impl Link {
         // A change of the device list that is being written finishes first, and none starts after this (see
         // `Ctx::writer`), so the lock on the folder is let go only when nothing of this service writes in it.
         drop(self.ctx.devices());
+        drop(self.ctx.sharing());
         lock(&self.folder_lock).take();
     }
 }
@@ -346,6 +362,7 @@ impl Drop for Link {
         // lock on the folder (a field, let go after this) is, so a second service on the folder never races a write.
         let was_closed = self.ctx.closed.swap(true, Ordering::AcqRel);
         drop(self.ctx.devices());
+        drop(self.ctx.sharing());
 
         // Closing waits for the peers, which Drop cannot do; it is left to the runtime if there is one.
         if !was_closed && let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -397,3 +414,31 @@ mod hardening_tests;
 #[cfg(test)]
 #[path = "link_pairing_tests.rs"]
 mod pairing_tests;
+
+#[cfg(test)]
+#[path = "link_files_tests.rs"]
+mod files_tests;
+
+#[cfg(test)]
+#[path = "link_files_sharing_tests.rs"]
+mod files_sharing_tests;
+
+#[cfg(test)]
+#[path = "link_files_limits_tests.rs"]
+mod files_limits_tests;
+
+#[cfg(test)]
+#[path = "link_files_wire_tests.rs"]
+mod files_wire_tests;
+
+#[cfg(test)]
+#[path = "link_files_hostile_tests.rs"]
+mod files_hostile_tests;
+
+#[cfg(test)]
+#[path = "link_files_access_tests.rs"]
+mod files_access_tests;
+
+#[cfg(test)]
+#[path = "link_files_blocking_tests.rs"]
+mod files_blocking_tests;

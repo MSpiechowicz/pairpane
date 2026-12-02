@@ -99,6 +99,11 @@ const COMMANDS: &[&str] = &[
     "devices_status",
     "devices_rename",
     "devices_unpair",
+    "devices_list",
+    "devices_connect",
+    "devices_sharing",
+    "devices_sharing_change",
+    "devices_share_add",
 ];
 
 fn main() {

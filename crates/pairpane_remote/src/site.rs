@@ -30,20 +30,24 @@ use crate::verify::Policy;
 /// How long a failed reopening is remembered: callers within it get the failure without another attempt.
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
-/// Who a site is: the protocol, the user, the host (in lower case) and the port. Two requests for the same one share a
-/// site; FTPS and FTP to the same server are two sites, as are SFTP and either.
+/// Who a site is: for a server, the protocol, the user, the host (in lower case) and the port; two requests for the same
+/// one share a site, FTPS and FTP to the same server are two sites, as are SFTP and either. For a site that another crate
+/// runs (see [`Attached`](crate::Attached)), the key it was attached under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct SiteKey {
-    protocol: RemoteProtocol,
-    user: String,
-    host: String,
-    port: u16,
+pub(crate) enum SiteKey {
+    Server {
+        protocol: RemoteProtocol,
+        user: String,
+        host: String,
+        port: u16,
+    },
+    Attached(String),
 }
 
 impl SiteKey {
     /// The key of an SFTP site.
     pub(crate) fn of(target: &Target) -> Self {
-        Self {
+        Self::Server {
             protocol: RemoteProtocol::Sftp,
             user: target.user.clone(),
             host: target.host.to_lowercase(),
@@ -53,12 +57,17 @@ impl SiteKey {
 
     /// The key of an FTPS or FTP site.
     pub(crate) fn ftp(target: &FtpTarget) -> Self {
-        Self {
+        Self::Server {
             protocol: target.protocol,
             user: target.user.clone(),
             host: target.host.to_lowercase(),
             port: target.port,
         }
+    }
+
+    /// The key of a site that another crate runs.
+    pub(crate) fn attached(key: &str) -> Self {
+        Self::Attached(key.to_owned())
     }
 }
 
