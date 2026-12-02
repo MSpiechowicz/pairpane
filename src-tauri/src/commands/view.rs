@@ -55,6 +55,8 @@ mod heic_tests;
 #[cfg(test)]
 mod private_temp_tests;
 #[cfg(test)]
+mod remote_device_tests;
+#[cfg(test)]
 mod remote_file_tests;
 #[cfg(test)]
 mod serve_tests;

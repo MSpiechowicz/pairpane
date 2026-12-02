@@ -39,6 +39,15 @@ pub enum Error {
     InvalidTarget,
     /// The device list holds as many devices as it may.
     TooManyDevices,
+    /// A folder to share is not an absolute local folder this computer can open, or its name is not allowed.
+    InvalidShare,
+    /// The device already has as many shared folders as it may.
+    TooManyShares,
+    /// There is no shared folder of that name for the device.
+    UnknownShare,
+    /// The sharing file was written by a newer Pairpane: nothing is shared beyond the Inbox, and nothing is changed, so
+    /// that file is not overwritten.
+    SharingLocked,
     /// There is no paired device with that id.
     UnknownDevice,
     /// The network endpoint could not be started; the text is the reason.
@@ -81,6 +90,10 @@ impl fmt::Display for Error {
             Self::InvalidCode => out.write_str("that is not a pairing code"),
             Self::InvalidTarget => out.write_str("that is not a device id with addresses"),
             Self::TooManyDevices => out.write_str("too many paired devices"),
+            Self::InvalidShare => out.write_str("that folder cannot be shared"),
+            Self::TooManyShares => out.write_str("too many shared folders for this device"),
+            Self::UnknownShare => out.write_str("there is no such shared folder"),
+            Self::SharingLocked => out.write_str("sharing was set up by a newer Pairpane and cannot be changed here"),
             Self::UnknownDevice => out.write_str("there is no such paired device"),
             Self::Bind(reason) => write!(out, "the link could not start: {reason}"),
             Self::Unreachable(reason) => write!(out, "the device could not be reached: {reason}"),

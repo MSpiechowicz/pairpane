@@ -10,6 +10,7 @@
     onChoose,
     onRemove,
     removeLabel = 'Remove',
+    heading,
     onClose,
     header,
     row,
@@ -29,6 +30,8 @@
     /** When given, a row has a remove button (shown on hover), and Shift+Delete removes the highlighted row. */
     onRemove?: (index: number) => void;
     removeLabel?: string;
+    /** A caption set above the row where a new section of the list starts; none for the other rows. */
+    heading?: (index: number) => string | undefined;
     /** `refocus`: it closed from inside (Escape, a choice), so the focus goes back to where it came from. */
     onClose: (refocus: boolean) => void;
     /** Above the list, the text field that filters it. It points the field at the list and the highlighted row. */
@@ -150,6 +153,10 @@
     aria-activedescendant={activeId}
   >
     {#each { length: count } as _, index (index)}
+      {@const caption = heading?.(index)}
+      {#if caption !== undefined}
+        <div class="heading" role="presentation">{caption}</div>
+      {/if}
       <div class="item" role="presentation">
         <div
           class="option"
@@ -187,6 +194,12 @@
     max-height: min(320px, 50vh);
     overflow-y: auto;
     outline: none;
+  }
+
+  .heading {
+    padding: 8px 8px 2px;
+    color: var(--dim);
+    font-size: 11.5px;
   }
 
   .item {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import type { PairedDevice } from '$lib/ipc/bindings/PairedDevice';
   import type { Transport } from '$lib/ipc/transport';
   import DialogFooter from '$lib/ops/DialogFooter.svelte';
   import { displayName } from '$lib/panes/format';
@@ -12,12 +13,16 @@
   import { keyStorageNote, shortId, TRAY_NOTE } from './format';
   import JoinPanel from './JoinPanel.svelte';
   import PairPanel from './PairPanel.svelte';
+  import SharingPanel from './SharingPanel.svelte';
 
   let { ipc, onClose }: { ipc: Transport; onClose: () => void } = $props();
 
   // The transport does not change while the dialog is open.
   // svelte-ignore state_referenced_locally
   const devices = new Devices(ipc);
+
+  /** The device whose sharing is being set, when its panel is open. */
+  let sharing = $state<PairedDevice>();
 
   // The screen is open while the dialog is: the code it offers is withdrawn and the timers stop when it goes.
   onMount(() => {
@@ -73,6 +78,7 @@
                 {device}
                 status={devices.statuses[device.nodeId] ?? 'checking'}
                 onRename={(name) => devices.rename(device.nodeId, name)}
+                onSharing={() => (sharing = device)}
                 onUnpair={() => devices.unpair(device.nodeId)}
               />
             {/each}
@@ -84,6 +90,10 @@
 
   <DialogFooter busy={false} cancel="Close" focus="cancel" failure={devices.notice?.bad ? devices.notice.text : undefined} onCancel={onClose} />
 </Modal>
+
+{#if sharing}
+  <SharingPanel {ipc} device={sharing} onClose={() => (sharing = undefined)} />
+{/if}
 
 <style>
   .sections {

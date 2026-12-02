@@ -1,9 +1,11 @@
 // Fixtures for the Devices screen: a backend whose `devices_*` commands the test answers and whose channel it drives.
 import type { DeviceStatus } from '$lib/ipc/bindings/DeviceStatus';
 import type { DevicesEvent } from '$lib/ipc/bindings/DevicesEvent';
+import type { DeviceSharing } from '$lib/ipc/bindings/DeviceSharing';
 import type { DevicesOverview } from '$lib/ipc/bindings/DevicesOverview';
 import type { PairedDevice } from '$lib/ipc/bindings/PairedDevice';
 import type { PairingShown } from '$lib/ipc/bindings/PairingShown';
+import type { SharedFolder } from '$lib/ipc/bindings/SharedFolder';
 
 import { channelBackend } from './channels';
 
@@ -16,6 +18,11 @@ export const overviewOf = (...devices: PairedDevice[]): DevicesOverview => ({
   own: { nodeId: 'ffeeddccbbaa99887766554433221100', name: 'Desk', keyStorage: 'file' },
   devices,
 });
+
+/** What a device may reach: the Inbox only unless said otherwise. */
+export const sharingOf = (nodeId: string, access: DeviceSharing['access'] = 'inbox', folders: SharedFolder[] = []): DeviceSharing => ({ nodeId, access, folders });
+
+export const sharedFolder = (name: string, writable = false): SharedFolder => ({ name, path: `/home/me/${name}`, writable });
 
 export const offered = (changes: Partial<PairingShown> = {}): PairingShown => ({
   code: '482913',
@@ -32,6 +39,8 @@ export function devicesBackend(devices: PairedDevice[] = [], answers: Answers = 
   const online: DeviceStatus = { kind: 'online', name: 'Laptop' };
   const backend = channelBackend<{ onEvent: (event: DevicesEvent) => void; session: number }, DevicesEvent>('devices_open', {
     devices_open: () => overviewOf(...devices),
+    devices_list: () => devices,
+    devices_sharing: (args: { nodeId: string }) => sharingOf(args.nodeId),
     devices_status: () => online,
     devices_discovered: () => [],
     devices_pair_begin: () => offered(),

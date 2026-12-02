@@ -15,20 +15,27 @@
 //!    [`Link::discovered`], or the text another device showed).
 //! 3. [`Link::devices`], [`Link::status`], [`Link::rename_device`] and [`Link::unpair`] for the list, and
 //!    [`Link::subscribe`] for what happens (a pairing, an unpairing, the end of a code).
-//! 4. [`Link::shutdown`].
+//! 4. [`Link::sharing`], [`Link::set_sharing`] and [`Link::add_share`] for what a paired device may reach on this
+//!    computer (the Inbox only, until the user shares more), kept in [`sharing`]; and [`Link::device_site`] for a
+//!    [`DeviceSite`], the folders a paired device shares with this one, which a pane lists and a copy reads from like any
+//!    remote site (read-only; the protocol is described in the `files` module, ALPN [`FILES_ALPN`]).
+//! 5. [`Link::shutdown`].
 
 pub mod code;
 pub mod devices;
 mod error;
+mod files;
 mod fsutil;
 pub mod identity;
 mod link;
 pub mod pairing;
+pub mod sharing;
 mod wire;
 
 pub use code::PairingCode;
 pub use devices::{Device, DeviceStore, MAX_NAME_CHARS, reset_devices};
 pub use error::{Error, Result};
+pub use files::{DeviceSite, FILES_ALPN};
 #[cfg(unix)]
 pub use identity::FileStore;
 pub use identity::{
@@ -38,6 +45,7 @@ pub use link::{
     DEFAULT_PORT, Discovery, Found, HELLO_VERSION, LINK_ALPN, Link, LinkConfig, LinkEvent, Status, Target, ThisDevice,
 };
 pub use pairing::{PAIR_ALPN, PairingEndReason, PairingOffer, PairingState};
+pub use sharing::{MAX_FOLDERS, SHARING_FILE_NAME, SharingStore};
 
 /// The node id type of a device (its Ed25519 public key).
 pub use iroh::EndpointId as NodeId;

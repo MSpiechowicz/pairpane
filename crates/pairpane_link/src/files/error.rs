@@ -1,0 +1,82 @@
+//! The errors of the files protocol: always an `io::Error` with a fixed text, as the other remote sites give. A text never
+//! holds a path, a name or anything the other device sent, and the kind says what happened.
+
+use std::io;
+
+/// An error of `kind` with a text that is the same every time.
+pub(super) fn fail(kind: io::ErrorKind, text: &'static str) -> io::Error {
+    io::Error::new(kind, text)
+}
+
+/// The connection is gone: the next call may open it again.
+pub(super) fn lost() -> io::Error {
+    fail(
+        io::ErrorKind::ConnectionAborted,
+        "the connection to the device was lost",
+    )
+}
+
+/// A step took longer than its limit.
+pub(super) fn timed_out() -> io::Error {
+    fail(io::ErrorKind::TimedOut, "the device did not answer in time")
+}
+
+/// The caller asked to stop a call that was waiting for the device.
+pub(super) fn cancelled() -> io::Error {
+    fail(io::ErrorKind::Interrupted, "the read was cancelled")
+}
+
+/// The site was closed, or the service that runs it was shut down.
+pub(super) fn closed() -> io::Error {
+    fail(io::ErrorKind::NotConnected, "the connection to the device is closed")
+}
+
+/// The device sent something that is not part of the protocol.
+pub(super) fn unexpected() -> io::Error {
+    fail(io::ErrorKind::InvalidData, "the device sent something unexpected")
+}
+
+/// What was read does not match the hash the device sent after it.
+pub(super) fn damaged() -> io::Error {
+    fail(io::ErrorKind::InvalidData, "the file arrived damaged")
+}
+
+/// The device does not have this one paired (or has it paired no more).
+pub(super) fn not_paired() -> io::Error {
+    fail(
+        io::ErrorKind::PermissionDenied,
+        "the device does not have this computer paired",
+    )
+}
+
+/// The device answers hello but does not speak the files protocol: its Pairpane is older.
+pub(super) fn needs_update() -> io::Error {
+    fail(
+        io::ErrorKind::Unsupported,
+        "update Pairpane on that device to browse its files",
+    )
+}
+
+/// The device could not be reached.
+pub(super) fn unreachable() -> io::Error {
+    fail(io::ErrorKind::NotConnected, "the device could not be reached")
+}
+
+/// A cap on the entries of a listing was passed.
+pub(super) fn too_many() -> io::Error {
+    fail(io::ErrorKind::InvalidData, "the folder has too many entries")
+}
+
+/// The names of a listing add up to more than is taken.
+pub(super) fn too_large() -> io::Error {
+    fail(io::ErrorKind::Other, "the folder is too large to list")
+}
+
+/// The device has as many connections (or calls under way) from this computer as it allows. The kind is `ResourceBusy`,
+/// which the app tells from `QuotaExceeded`, the kind of its own limit on the sites that are open.
+pub(super) fn busy() -> io::Error {
+    fail(
+        io::ErrorKind::ResourceBusy,
+        "the device has too many connections from this computer open",
+    )
+}

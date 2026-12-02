@@ -19,6 +19,7 @@ mod ops;
 mod pack;
 mod remote;
 mod rename;
+mod sharing;
 mod shell;
 mod sites;
 mod state;
@@ -55,6 +56,7 @@ pub use rename::{
     CaseChange, CasePart, RenameCounter, RenamePreview, RenameProblem, RenameRow, RenameRule, RuleError, RuleField,
     SavedRename,
 };
+pub use sharing::{DeviceSharing, ShareAccess, SharedFolder, SharingChange};
 pub use shell::{ShellEvent, ShellId};
 pub use sites::{
     SITES_FILE_VERSION, SavedConnectOutcome, SavedSite, SavedSiteInput, SavedSites, SitesFileError, read_sites_file,

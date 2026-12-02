@@ -174,3 +174,38 @@ A password whose connection had its host, port or user changed in `sites.json` b
 remove its `sftp-password-…` or `ftps-password-…` entry in your keychain app. To remove everything by hand, quit
 Pairpane, delete `sites.json` and the `sftp-password-…` and `ftps-password-…` entries of the service above in your
 keychain app.
+
+
+## Paired devices: sharing and the Inbox
+
+A paired device (Devices screen) appears in the drive menu under "Paired devices" with its status (Checking…, Online,
+Offline or Not paired). Choosing it opens its files in the active pane: you can browse, view (F3) and copy (F5) from it.
+Copied files are checked with BLAKE3 end to end and get the same "downloaded from elsewhere" marker as SFTP downloads.
+In this version a device is read-only: F6 (move) from a device, and any change there (upload, delete, rename, new folder,
+saving from the editor), are refused with "A paired device does not take changes yet."; copy instead of moving.
+
+What a device sees on **this** computer is set per device: Devices screen, then **Sharing…**.
+
+- **Inbox only** (the default): the Inbox, `~/Downloads/Pairpane`. Browsing never creates it; while it is missing the
+  device sees it empty.
+- **Selected folders**: folders added with the system folder picker, each read-only or read & write (writing comes in a
+  later version, so a device cannot change them yet).
+- **Full access**: your home folder and the whole disk ("Computer" on macOS and Linux, one "Drive X" per drive on
+  Windows). Pairpane asks for confirmation. Network and other mounted disks under `/` are included. On macOS and Linux,
+  the system's `/proc`, `/sys` and `/dev` are left out of every share (a shared folder or a home folder that is `/`
+  does not have them either), and `/run` is left out of "Computer" (a folder you share from below `/run`, such as a
+  mounted drive, is shown as you chose it). Another proc or sys mount, such as one inside a running chroot, is not
+  recognised and is shown like any other folder.
+
+A change applies to the next request of the device, also to transfers that are already running. Unpairing a device
+removes its sharing. Links (symlinks, junctions) inside shared folders are never followed, and Pairpane's own link data
+folder (the device key, the paired devices and the sharing settings) is never visible to a device, even with Full access.
+
+The settings are kept in `link-sharing.json` in the app's link data folder, next to `link-devices.json` (written only by
+Pairpane, with owner-only permissions, 0600; do not edit it by hand). A file written by a newer Pairpane is left as it is
+and every device falls back to Inbox only, and no new device can be paired until that version is used again; a damaged
+file is set aside and the defaults are used. If the Inbox folder is itself a link, it is not followed and the Inbox shows
+empty.
+
+Only devices on your local network or VPN that you paired reach these files; an unknown key is refused. Files travel over
+the link protocol `pairpane/files/1`, which is read-only in this version.

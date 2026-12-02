@@ -20,7 +20,7 @@ use pairpane_core::ops::{
     MAX_NAME_UNITS, Request, check_server_name, check_server_target, make_server_folders, rename_on_server,
     server_folder_steps,
 };
-use pairpane_core::vfs::is_remote_name;
+use pairpane_core::vfs::{RemoteFs, is_remote_name};
 use tauri::State;
 
 use super::remote::server_folder;
@@ -79,6 +79,7 @@ impl Ops {
         let dir = server_folder(&dir)?;
         let names = unique_names(names, check_deleted_name)?;
         let fs = remotes.fs_of(site).await?;
+        check_takes_changes(fs.as_ref())?;
 
         self.engine
             .submit(Request::remote_delete(fs, dir, names))
@@ -98,6 +99,7 @@ pub(super) async fn rename(
     check_new_name(&from)?;
     check_new_name(&to)?;
     let fs = remotes.fs_of(site).await?;
+    check_takes_changes(fs.as_ref())?;
     let permit = remotes.begin_change()?;
 
     blocking(permit, move || rename_on_server(fs.as_ref(), &dir, &from, &to))
@@ -110,11 +112,21 @@ pub(super) async fn make_folders(remotes: &Remotes, site: SiteId, dir: String, n
     let dir = server_folder(&dir)?;
     server_folder_steps(&name).map_err(|error| server_change_error(&error))?;
     let fs = remotes.fs_of(site).await?;
+    check_takes_changes(fs.as_ref())?;
     let permit = remotes.begin_change()?;
 
     blocking(permit, move || make_server_folders(fs.as_ref(), &dir, &name))
         .await?
         .map_err(|error| server_change_error(&error))
+}
+
+/// Refuses a change on a site that takes none yet (a paired device's folders), with the site's own fixed words, before
+/// anything is queued, made or removed (`RemoteFs::refuses_changes`).
+pub(in crate::commands) fn check_takes_changes(fs: &dyn RemoteFs) -> CommandResult<()> {
+    match fs.refuses_changes() {
+        Some(words) => Err(CommandError::fixed(IpcErrorCode::Unsupported, words)),
+        None => Ok(()),
+    }
 }
 
 /// `name` as the name of an item to delete: a plain name that a server may hold, and one that a server on Windows does not

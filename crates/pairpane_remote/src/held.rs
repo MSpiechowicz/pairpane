@@ -1,5 +1,5 @@
-//! A site the pool holds: an SSH site (SFTP) or an FTP site (FTPS and plain FTP). The pool asks the same of both; what
-//! differs is what a connection is.
+//! A site the pool holds: an SSH site (SFTP), an FTP site (FTPS and plain FTP), or a site that another crate runs (a paired
+//! device). The pool asks the same of all; what differs is what a connection is.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use pairpane_core::model::{ConnectOutcome, SiteId};
 use pairpane_core::vfs::RemoteFs;
 
+use crate::attached::AttachedSite;
 use crate::ftp::{FtpFs, FtpSite};
 use crate::sftp::SftpFs;
 use crate::site::{Site, SiteKey};
@@ -31,6 +32,7 @@ pub(crate) use site_identity;
 pub(crate) enum Held {
     Ssh(Arc<Site>),
     Ftp(Arc<FtpSite>),
+    Attached(Arc<AttachedSite>),
 }
 
 impl Held {
@@ -38,6 +40,7 @@ impl Held {
         match self {
             Self::Ssh(site) => site.id,
             Self::Ftp(site) => site.id,
+            Self::Attached(site) => site.id,
         }
     }
 
@@ -45,6 +48,7 @@ impl Held {
         match self {
             Self::Ssh(site) => &site.key,
             Self::Ftp(site) => &site.key,
+            Self::Attached(site) => &site.key,
         }
     }
 
@@ -52,6 +56,7 @@ impl Held {
         match self {
             Self::Ssh(site) => site.outcome(),
             Self::Ftp(site) => site.outcome(),
+            Self::Attached(site) => site.outcome(),
         }
     }
 
@@ -60,6 +65,7 @@ impl Held {
         match self {
             Self::Ssh(site) => Arc::new(SftpFs::new(Arc::clone(site))),
             Self::Ftp(site) => Arc::new(FtpFs::new(Arc::clone(site))),
+            Self::Attached(site) => site.inner.fs(),
         }
     }
 
@@ -68,6 +74,8 @@ impl Held {
         match self {
             Self::Ssh(site) => site.forgive(),
             Self::Ftp(site) => site.forgive(),
+            // It reconnects by itself on the next call: there is no failure to forgive.
+            Self::Attached(_) => {}
         }
     }
 
@@ -76,6 +84,7 @@ impl Held {
         match self {
             Self::Ssh(site) => site.close().await,
             Self::Ftp(site) => site.close().await,
+            Self::Attached(site) => site.inner.close(),
         }
     }
 
@@ -84,6 +93,7 @@ impl Held {
         match self {
             Self::Ssh(site) => site.close_if_idle(idle).await,
             Self::Ftp(site) => site.close_if_idle(idle).await,
+            Self::Attached(site) => site.inner.close_if_idle(idle),
         }
     }
 }

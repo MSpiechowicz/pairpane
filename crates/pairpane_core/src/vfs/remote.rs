@@ -275,6 +275,13 @@ pub trait RemoteFs: Send + Sync {
         MOVE_NEEDS_EXACT
     }
 
+    /// The fixed words shown to the user when this site takes no changes yet (a device's folders, say), `None` when it takes
+    /// them. A caller that is about to change something here asks first and refuses the job with these words, before
+    /// anything is made or removed, instead of failing item by item. The default is `None`.
+    fn refuses_changes(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Whether a file made by [`create_new`](Self::create_new) with a private mode (no permission for the group or others) is
     /// private from the moment it exists, as an SFTP file that is opened with its mode is. An FTP server makes it with its
     /// own defaults, as `STOR` carries no mode, and the file is only private once the mode is set afterwards

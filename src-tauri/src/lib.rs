@@ -26,6 +26,9 @@ fn manage_devices(app: &mut tauri::App) {
     let dir = app.path().app_data_dir().ok();
     let paired = dir.as_deref().is_some_and(paired_on_disk);
     let name = device_name(host_name().as_deref());
+    // What a device that is paired sends is received here, in a `Pairpane` folder of the downloads (made by whoever puts a
+    // file there, not by the link).
+    let inbox = app.path().download_dir().ok().map(|folder| folder.join("Pairpane"));
 
     // When the last device is gone, nothing keeps the app alive in the tray: the window comes back (on the main thread,
     // where the tray is).
@@ -33,6 +36,7 @@ fn manage_devices(app: &mut tauri::App) {
     app.manage(LinkService::new(
         dir,
         name,
+        inbox,
         Arc::new(move || {
             let app = on_empty.clone();
             if let Err(error) = on_empty.run_on_main_thread(move || tray::reveal_if_hidden(&app)) {
@@ -228,6 +232,11 @@ pub fn run() -> ExitCode {
             commands::devices::devices_status,
             commands::devices::devices_rename,
             commands::devices::devices_unpair,
+            commands::devices::devices_list,
+            commands::devices::connect::devices_connect,
+            commands::devices::sharing::devices_sharing,
+            commands::devices::sharing::devices_sharing_change,
+            commands::devices::sharing::devices_share_add,
             close::editor_set_dirty,
             close::editor_close_ack,
             close::app_close_confirmed,

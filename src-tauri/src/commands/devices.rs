@@ -14,11 +14,14 @@ use pairpane_link::{Error, Link, Target};
 use tauri::State;
 use tauri::ipc::Channel;
 
+use crate::commands::remote::Remotes;
 use crate::error::CommandResult;
 
+pub mod connect;
 mod convert;
 mod qr;
 mod service;
+pub mod sharing;
 
 pub use self::convert::{device_name, host_name};
 pub use self::service::{LinkService, paired_on_disk};
@@ -151,24 +154,54 @@ pub async fn devices_rename(
     paired_devices(&link)
 }
 
-/// Unpairs a device and answers with the paired devices.
+/// Unpairs a device, closes its site if it is open, and answers with the paired devices.
 #[tauri::command]
-pub async fn devices_unpair(service: State<'_, LinkService>, node_id: String) -> CommandResult<Vec<PairedDevice>> {
+pub async fn devices_unpair(
+    service: State<'_, LinkService>,
+    remotes: State<'_, Remotes>,
+    node_id: String,
+) -> CommandResult<Vec<PairedDevice>> {
+    unpair(&service, &remotes, &node_id).await
+}
+
+/// `devices_unpair`: the site of the device goes with it, so nothing of it stays open.
+async fn unpair(service: &LinkService, remotes: &Remotes, node_id: &str) -> CommandResult<Vec<PairedDevice>> {
     let link = service.link()?;
-    let node_id = convert::parse_node_id(&node_id)?;
+    let node_id = convert::parse_node_id(node_id)?;
 
     link.unpair(&node_id).map_err(|error| failed(&error))?;
     service.refresh_paired(&link);
+    connect::detach(remotes, &node_id).await;
 
     paired_devices(&link)
+}
+
+/// The paired devices, for the places that offer them as sites. It never starts the link: while it does not run (nothing
+/// was paired at launch and the Devices screen was not opened), no device is paired that could be offered.
+#[tauri::command]
+pub async fn devices_list(service: State<'_, LinkService>) -> CommandResult<Vec<PairedDevice>> {
+    listed(&service)
+}
+
+fn listed(service: &LinkService) -> CommandResult<Vec<PairedDevice>> {
+    match service.running() {
+        Some(link) => paired_devices(&link),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// How long quitting waits for the link to close its connections.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
+mod connect_tests;
+#[cfg(test)]
 mod convert_tests;
 #[cfg(test)]
+pub(in crate::commands) mod fixtures;
+#[cfg(test)]
 mod qr_tests;
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 mod tests;

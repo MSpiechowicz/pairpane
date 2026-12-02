@@ -1,5 +1,6 @@
 //! End-to-end tests: a [`Pool`] against the in-process server, with every file it reads or writes below a temporary home.
 
+mod attached;
 mod browse;
 mod connect;
 mod connect_turns;

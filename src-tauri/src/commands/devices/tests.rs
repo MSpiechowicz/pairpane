@@ -6,23 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pairpane_core::model::{DevicesEvent, IpcErrorCode, PairingEnd};
-use pairpane_link::{
-    DeviceStore, Discovery, KeyStores, Link, LinkConfig, LinkEvent, MemoryStore, PairingEndReason, PairingState,
-};
+use pairpane_link::{DeviceStore, Link, LinkEvent, PairingEndReason, PairingState};
 use tauri::async_runtime::block_on;
 
 use super::convert_tests::NODE_ID;
+use super::fixtures::loopback;
 use super::service::{StartError, forward, left_empty};
 use super::{LinkService, paired_on_disk};
 use crate::commands::testing::{collecting, wait_until};
-
-/// The same service as the app's, on loopback and with the key in memory, so a test touches neither network nor keychain.
-fn loopback(dir: &Path, name: &str) -> (LinkConfig, KeyStores) {
-    let mut config = LinkConfig::new(dir, name);
-    (config.ports, config.loopback_only, config.discovery) = (vec![0], true, Discovery::Off);
-
-    (config, KeyStores::single(MemoryStore::new()))
-}
 
 fn service(dir: &Path) -> LinkService {
     LinkService::with_setup(Some(dir.to_owned()), "Desk".to_owned(), loopback)
