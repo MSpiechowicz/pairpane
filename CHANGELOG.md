@@ -1,3 +1,10 @@
+# [0.46.0](https://github.com/MSpiechowicz/pairpane/compare/v0.45.0...v0.46.0) (2026-12-02)
+
+
+### Features
+
+* **link:** browse, view and copy from a paired device, with per-device sharing (#28 part 1) (#105) ([6d736d1](https://github.com/MSpiechowicz/pairpane/commit/6d736d1a1858a458ac096e7c8c0fe702c86fbdba)), closes [#28](https://github.com/MSpiechowicz/pairpane/issues/28) [#28](https://github.com/MSpiechowicz/pairpane/issues/28)
+
 # [0.45.0](https://github.com/MSpiechowicz/pairpane/compare/v0.44.0...v0.45.0) (2026-12-01)
 
 
