@@ -63,10 +63,13 @@ fn kept(error: io::Error) -> io::Error {
 }
 
 /// What a finished new file is, and what could be done to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     /// What the file is now (`fstat`): its size and its time.
     pub meta: RemoteMeta,
+    /// What the file is told by now: setting its time can change that (see [`ItemId`]), so it is read once more after
+    /// it.
+    pub id: ItemId,
     /// Whether the permissions and the time asked for were set.
     pub meta_set: bool,
     /// Whether the file was flushed to the disk, as asked.
@@ -121,12 +124,19 @@ impl NewFile {
     /// that fails, are told by the result and do not fail the file; any other error removes it.
     pub fn finish(mut self, mode: u32, modified_s: Option<u32>, sync: bool) -> io::Result<Written> {
         let done = below_write::finish(&self.file, mode, modified_s, sync);
+
+        // Read again, and before anything can fail: a file that is removed from here is looked for by this id. One that
+        // cannot be read keeps the old (a file whose owner then cannot change it any more).
+        if let Ok(id) = below_write::id_of_open(&self.file) {
+            self.id = id;
+        }
         let meta = meta_of(&self.file)?;
 
         self.keep = true;
 
         Ok(Written {
             meta,
+            id: self.id.clone(),
             meta_set: done.meta_set,
             synced: done.synced,
         })
@@ -246,13 +256,14 @@ impl ShareRoot {
     /// Gives the folder `names` lead to the permissions `mode` (the low nine bits are used) and, when `modified_s` is
     /// given, that modification time (seconds since the Unix epoch). A link is refused (`InvalidInput`), never followed;
     /// anything else that is not a folder is `NotADirectory`. As for [`ShareRoot::remove_file`], `may` is asked about it first.
+    /// Gives the id the folder had and the one it has now (a time that is set can change it, see [`ItemId`]).
     pub fn set_folder_meta(
         &self,
         names: &[&str],
         mode: u32,
         modified_s: Option<u32>,
         may: &dyn Fn(&ItemId) -> bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<(ItemId, ItemId)> {
         let (parent, name) = self.parent_and_name(names)?;
 
         below_write::set_folder_meta(&parent, name, &self.hidden, (mode, modified_s), may).map_err(kept)

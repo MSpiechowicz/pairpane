@@ -5,7 +5,8 @@
 //! that fails because the connection was lost is made once more on a new one (`read_dir`, `stat`, `lstat`, `realpath` and
 //! the open of a file); a read that is under way is never repeated, and neither is a call that changes something (`remove`,
 //! `rmdir`, `rename`, `mkdir`, the permissions of a folder, the making of a file): after a lost connection it is not known
-//! whether it took effect, and the caller is told so. A device whose Pairpane does not know these calls answers `unsupported`,
+//! whether it took effect, and the caller is told so. The one exception is an upload that the device can take up again, which
+//! asks for the file it made by its token (see [`writer_resume`](super::writer_resume)). A device whose Pairpane does not know these calls answers `unsupported`,
 //! which is taken as an older Pairpane (see `error::needs_update_to_change`). Every wait has a limit ([`Limits`]), and a call that is given a
 //! cancel flag ends with `Interrupted` within 50 ms of it being set. The errors are fixed texts: what the other device
 //! says is told by its kind only, and never shown.
@@ -50,6 +51,11 @@ pub(crate) struct Limits {
     /// The end of an upload: the device checks the bytes and flushes the file to its disk, and answers after that. Longer than
     /// the 120 seconds the device itself waits for the file.
     pub(crate) finish: Duration,
+    /// How long an upload that can be taken up again tries to make a connection after one is lost (the device keeps the file
+    /// for a minute).
+    pub(crate) reconnect: Duration,
+    /// How long it waits between two tries.
+    pub(crate) retry: Duration,
     /// The most a listing is taken.
     pub(crate) caps: Caps,
 }
@@ -61,6 +67,8 @@ impl Default for Limits {
             header: Duration::from_secs(15),
             stall: Duration::from_secs(30),
             finish: Duration::from_secs(135),
+            reconnect: Duration::from_secs(30),
+            retry: Duration::from_secs(1),
             caps: Caps::default(),
         }
     }
@@ -127,6 +135,9 @@ pub(super) struct Inner {
     limits: Mutex<Limits>,
     /// The device answered a call that changes something with `unsupported`: its Pairpane is older and takes no changes.
     pub(super) old: AtomicBool,
+    /// The device answered `upload` with `unsupported` and took `create`: its Pairpane cannot take an upload up again, so the
+    /// next uploads are `create` at once (and the device is not an older one that takes no changes, which `old` says).
+    pub(super) no_upload: AtomicBool,
 }
 
 impl Inner {
@@ -139,8 +150,13 @@ impl Inner {
         self.old.load(Ordering::Acquire)
     }
 
+    /// Whether the site was closed.
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
     /// The kept connection if it is still open, else a new one.
-    async fn connection(&self) -> io::Result<Connection> {
+    pub(super) async fn connection(&self) -> io::Result<Connection> {
         if self.closed.load(Ordering::Acquire) {
             return Err(closed());
         }
@@ -207,14 +223,21 @@ impl Inner {
         if error.kind() != io::ErrorKind::ConnectionAborted {
             return Err(error);
         }
-        if is_closed_with(&conn, CLOSE_NOT_ALLOWED) {
-            return Err(not_paired());
-        }
-        if is_closed_with(&conn, CLOSE_BUSY) {
-            return Err(busy());
+        if let Some(refused) = self.refusal(&conn) {
+            return Err(refused);
         }
 
         Ok(Err((conn, error)))
+    }
+
+    /// What the device said by closing the connection, when it did not take this one: it does not have it paired, or has as
+    /// many connections of it as it allows.
+    pub(super) fn refusal(&self, conn: &Connection) -> Option<io::Error> {
+        if is_closed_with(conn, CLOSE_NOT_ALLOWED) {
+            return Some(not_paired());
+        }
+
+        is_closed_with(conn, CLOSE_BUSY).then(busy)
     }
 
     /// Runs `attempt` on the connection, and once more on a new one when the connection was lost. A device that closed the
@@ -257,7 +280,7 @@ impl Inner {
         Err(error)
     }
 
-    fn drop_connection(&self, conn: &Connection) {
+    pub(super) fn drop_connection(&self, conn: &Connection) {
         let mut kept = lock(&self.conn);
         if kept.as_ref().is_some_and(|kept| kept.stable_id() == conn.stable_id()) {
             *kept = None;
@@ -321,6 +344,7 @@ impl DeviceSite {
                 last_used: Mutex::new(Instant::now()),
                 limits: Mutex::new(Limits::default()),
                 old: AtomicBool::new(false),
+                no_upload: AtomicBool::new(false),
             }),
         })
     }
@@ -369,5 +393,20 @@ impl DeviceSite {
     #[cfg(test)]
     pub(crate) fn set_limits(&self, limits: Limits) {
         *lock(&self.inner.limits) = limits;
+    }
+
+    /// Closes the connection as one that is lost is closed for the device (with a code that is not "done"), and does not
+    /// close the site: a call that goes on makes a new connection.
+    #[cfg(test)]
+    pub(crate) fn sever(&self) {
+        if let Some(conn) = lock(&self.inner.conn).take() {
+            conn.close(iroh::endpoint::VarInt::from_u32(77), b"cut");
+        }
+    }
+
+    /// Which connection is kept, if one is: a call that closed it and made another is told by this changing.
+    #[cfg(test)]
+    pub(crate) fn connection_id(&self) -> Option<usize> {
+        lock(&self.inner.conn).as_ref().map(|conn| conn.stable_id())
     }
 }

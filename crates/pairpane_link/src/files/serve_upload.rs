@@ -1,87 +1,161 @@
-//! The answer to a `create`: a new file of this computer, filled with the bytes the device sends and checked against the
-//! BLAKE3 it says at the end.
+//! The answer to a `create`, an `upload` or a `resume`: a new file of this computer, filled with the bytes the device
+//! sends and checked against the BLAKE3 it says at the end.
 //!
-//! The file is made, written and hashed by one task for blocking work, fed by the stream through a channel of two frames,
-//! so the disk and the network work at the same time and a device that sends faster than the disk takes is held back. The
-//! file is made readable by its owner only, and it is kept only when the stream ended as it should: the frames of bytes,
-//! the `finish` message that says how many there are and their hash, and the end of the device's half of the stream. Any
+//! The file is made, written and hashed by one task for blocking work (see [`upload_task`](super::upload_task)), fed by
+//! the stream through a channel of two frames (see [`serve_receive`](super::serve_receive)), so the disk and the
+//! network work at the same time and a device that sends faster than the disk takes is held back. The file is made
+//! readable by its owner only, and it is kept only when the stream ended as it should: the frames of bytes, the
+//! `finish` message that says how many there are and their hash, and the end of the device's half of the stream. Any
 //! other end removes it again, and the removal is done before the other side is told: an error of the disk (the space
-//! of the disk is checked when the file is made and after every [`CHECK_SPACE_EVERY`] bytes: below [`FLOOR`] the upload
-//! is refused), a frame that is not allowed, a stream that is reset or ends early, nothing for [`UPLOAD_STALL`], a hash
-//! that is not the bytes', and what the device may reach changing so that it may not write here (between frames, the grant is
-//! worked out again, as for a read). A file that was already finished when the answer was given up (a flush that took
-//! longer than [`FINISH_WAIT`]) stays.
+//! of the disk is checked when the file is made and before every frame is written: below the floor of
+//! [`space`](super::space) the upload is refused), a frame that is not allowed, a stream that is reset or ends early,
+//! nothing for 30 seconds, a hash that is not the bytes', and what the device may reach changing so that it may not
+//! write here (between frames, the grant is worked out again, as for a read). A file that was already finished when the
+//! answer was given up (a flush that took longer than two minutes) stays.
+//!
+//! An `upload` is a `create` that the device may take up again: it is told a token, and is sent how many bytes are
+//! written (`have`) as they are, at the latest after every mebibyte and when what it has sent is all written. When its
+//! connection is lost, and it neither said an error nor ended the stream nor was closed by this computer or by the
+//! device on purpose, the file is parked (see [`parked`](super::parked)) and not removed. So it is when the device
+//! resets the stream with [`STREAM_PARK`](super::frame::STREAM_PARK), which it does to give up a stream that stalled
+//! and go on with the file on another one of the same connection, and when it sends nothing for 30 seconds (it may be
+//! giving up the stream at that very moment); any other reset of the stream gives the upload up. A `resume` takes a
+//! parked file up again for the same device and the same place, once what the device may do there is looked at again,
+//! and goes on as an upload from the byte `have` of the answer. (A `create` is never parked: any of these ends it.)
 
-use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
-use iroh::EndpointId;
-use iroh::endpoint::RecvStream;
-use pairpane_core::vfs::share_root::{NewFile, Written};
-use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
+use iroh::endpoint::{ApplicationClose, Connection, ConnectionError, RecvStream};
+use pairpane_core::vfs::share_root::Written;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::timeout;
 
-use super::access::{self, Rights, Root};
-use super::frame::{self, Frame, MAX_CONTROL};
+use super::access::Root;
+use super::frame::MAX_CONTROL;
 use super::guarded;
-use super::proto::{Message, UploadEnd, UploadMessage, WireError};
+use super::parked::Parked;
+use super::proto::{Message, WireError};
 use super::serve::{Out, Stop, StopOnDrop};
-use super::serve_write::{Target, parent_may, refs, why};
-use super::space;
+use super::serve_receive::{First, Wires, receive};
+use super::serve_write::Target;
+use super::slots::SlotGuard;
+use super::token::Token;
+use super::upload_task::{Begin, Resumable, Task};
 use crate::link::ctx::Ctx;
+use crate::wire::{CLOSE_BUSY, CLOSE_DONE, CLOSE_NOT_ALLOWED, CLOSE_REFUSED};
 
-/// How long the device may send nothing before the upload is given up.
-const UPLOAD_STALL: Duration = Duration::from_secs(30);
-
-/// How long the file is waited for once the device has sent it all: the flush to the disk may take long.
-const FINISH_WAIT: Duration = Duration::from_secs(120);
-
-/// How often what the device may do is looked at while it sends nothing.
-const REVOKE_CHECK: Duration = Duration::from_secs(1);
-
-/// What the stream hands to the task that writes.
-enum Chunk {
-    Data(Vec<u8>),
-    Finish(UploadEnd),
+/// What a request of an upload is answered by.
+pub(super) struct Call<'a> {
+    pub(super) ctx: &'a Arc<Ctx>,
+    pub(super) conn: &'a Connection,
+    pub(super) roots: &'a [Root],
+    /// What the device may reach was last looked at as of this count of changes.
+    pub(super) epoch: u64,
 }
 
-/// What the task that writes ended with: the file as it is, or why it was removed.
-type Ended = Result<Written, WireError>;
+/// What an upload is asked for.
+enum How {
+    Plain,
+    Resumable,
+    Resume(Token),
+}
 
-pub(super) async fn create(
-    ctx: &Arc<Ctx>,
-    node: &EndpointId,
-    roots: &[Root],
-    epoch: u64,
-    path: &str,
-    (recv, out): (&mut RecvStream, &mut Out),
+/// How the upload starts, and where.
+struct Start {
+    begin: Begin,
+    root: Root,
+    names: Vec<String>,
+    token: Option<Token>,
+    first: First,
+}
+
+pub(super) async fn create(call: &Call<'_>, path: &str, io: (&mut RecvStream, &mut Out)) -> Result<(), Stop> {
+    serve(call, path, How::Plain, io).await
+}
+
+pub(super) async fn upload(call: &Call<'_>, path: &str, io: (&mut RecvStream, &mut Out)) -> Result<(), Stop> {
+    asked(call.ctx)?;
+
+    serve(call, path, How::Resumable, io).await
+}
+
+pub(super) async fn resume(
+    call: &Call<'_>,
+    (path, token): (&str, Token),
+    io: (&mut RecvStream, &mut Out),
 ) -> Result<(), Stop> {
-    let Target { root, names } = Target::of(path, roots)?;
+    asked(call.ctx)?;
+
+    serve(call, path, How::Resume(token), io).await
+}
+
+/// Counts the request, and refuses it as a Pairpane that has `create` and nothing newer does, when a test says so.
+#[cfg(test)]
+fn asked(ctx: &Ctx) -> Result<(), WireError> {
+    ctx.hooks.uploads_asked.fetch_add(1, Ordering::Relaxed);
+
+    if ctx.hooks.no_resume.load(Ordering::Relaxed) {
+        return Err(WireError::Unsupported);
+    }
+
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn asked(_ctx: &Ctx) -> Result<(), WireError> {
+    Ok(())
+}
+
+async fn serve(call: &Call<'_>, path: &str, how: How, io: (&mut RecvStream, &mut Out)) -> Result<(), Stop> {
+    let (recv, out) = io;
+    let (ctx, node) = (call.ctx, call.conn.remote_id());
 
     // The task is a blocking call of the device for as long as the upload lasts, and stays counted until it returns.
-    let held = guarded::take(ctx, node)?;
+    let held = guarded::take(ctx, &node)?;
+    let (start, held) = match how {
+        How::Plain => (fresh(call, path, false)?, held),
+        How::Resumable => (fresh(call, path, true)?, held),
+        How::Resume(token) => taken_up(call, path, token, held).await?,
+    };
+
     let stop = Arc::new(AtomicBool::new(false));
     let _stop = StopOnDrop(Arc::clone(&stop));
+    let park = Arc::new(AtomicBool::new(false));
 
     let (made, created) = oneshot::channel();
     let (finished, ended) = oneshot::channel();
     let (chunks, wanted) = mpsc::channel(2);
+    let (progress, written) = watch::channel(0);
+
+    // Decides what becomes of the file when this is dropped (the connection ended): declared after what it must outlive.
+    let mut fate = Fate::new(call.conn, start.token.is_some().then(|| Arc::clone(&park)));
 
     let task = Task {
         ctx: Arc::clone(ctx),
-        node: *node,
-        root: root.clone(),
-        names,
+        node,
+        root: start.root.clone(),
+        names: start.names,
         stop,
+        progress,
+        resumable: start.token.map(|token| Resumable { token, park }),
     };
-    let working = guarded::spawn(held, move || task.run(made, finished, wanted));
+    let working = guarded::spawn(held, move || task.run(start.begin, made, finished, wanted));
 
-    let result = receive(ctx, node, (&root, epoch), (recv, out), (chunks, created, ended)).await;
+    let wires = Wires {
+        chunks: &chunks,
+        created,
+        ended,
+        first: start.first,
+        written: start.token.map(|_| written),
+    };
+    let result = receive(call, &start.root, (recv, out), wires).await;
 
-    // The file is removed, or kept, when the task returns: the answer is given after that, so what the device is told is
-    // what is on the disk. A task that is stuck in the system is not waited for.
+    // What the file becomes is decided before the task is told that the stream is over, and the file is removed, kept or parked
+    // when the task returns: the answer is given after that, so what the device is told is what is on the disk. A task that is
+    // stuck in the system is not waited for.
+    fate.settle(&result);
+    drop(chunks);
     let _ = timeout(guarded::wait(ctx), working).await;
 
     let written = result?;
@@ -103,315 +177,137 @@ pub(super) async fn create(
     .await
 }
 
-/// Takes the frames of the stream and hands them to the task, until the file is whole or the upload is over.
-async fn receive(
-    ctx: &Arc<Ctx>,
-    node: &EndpointId,
-    (root, epoch): (&Root, u64),
-    (recv, out): (&mut RecvStream, &mut Out),
-    (chunks, created, mut ended): (
-        mpsc::Sender<Chunk>,
-        oneshot::Receiver<Result<(), WireError>>,
-        oneshot::Receiver<Ended>,
-    ),
-) -> Result<Written, Stop> {
-    match timeout(guarded::wait(ctx), created).await {
-        Ok(Ok(made)) => made?,
-        Ok(Err(_)) => return Err(WireError::Other.into()),
-        Err(_) => return Err(WireError::Busy.into()),
-    }
+/// The start of a new file, which is told by a token when the upload may be taken up again.
+fn fresh(call: &Call<'_>, path: &str, resumable: bool) -> Result<Start, WireError> {
+    let Target { root, names } = Target::of(path, call.roots)?;
 
-    out.json(&Message::Created {}, MAX_CONTROL).await?;
+    let token = if resumable { Some(Token::random()?) } else { None };
+    let first = match token {
+        Some(token) => {
+            call.ctx.parking.begin(&call.conn.remote_id(), token)?;
 
-    #[cfg(test)]
-    if ctx.hooks.stall_data.load(Ordering::Relaxed) {
-        std::future::pending::<()>().await;
-    }
-
-    let mut ticker = interval_at(Instant::now() + REVOKE_CHECK, REVOKE_CHECK);
-    ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut watch = Watch { ctx, node, root, epoch };
-
-    loop {
-        let frame = {
-            let mut reading = pin!(timeout(stall(ctx), frame::read_frame(recv, MAX_CONTROL)));
-
-            loop {
-                tokio::select! {
-                    biased;
-                    ended = &mut ended => return by_task(ended),
-                    frame = &mut reading => break frame,
-                    // The device may be sending nothing: what it may do is looked at all the same.
-                    _ = ticker.tick() => watch.look_again().await?,
-                }
-            }
-        };
-        let frame = match frame {
-            Ok(Ok(Some(frame))) => frame,
-            // The stream ended without the message that ends an upload, or is broken, or sent what is not a frame.
-            Ok(Ok(None) | Err(_)) => return Err(WireError::InvalidInput.into()),
-            Err(_) => return Err(WireError::Other.into()),
-        };
-
-        // What the device made is kept while it sends.
-        ctx.made.touch(node);
-        watch.look_again().await?;
-
-        match frame {
-            Frame::Data(bytes) => hand_over(&chunks, Chunk::Data(bytes), (&mut ended, &mut ticker, &mut watch)).await?,
-            Frame::Json(bytes) => {
-                let UploadMessage::Finish(end) = serde_json::from_slice(&bytes).map_err(|_| WireError::InvalidInput)?;
-
-                #[cfg(test)]
-                hold_before_the_end(ctx).await;
-
-                // Nothing comes after the message that ends the upload but the end of the stream.
-                if !matches!(
-                    timeout(stall(ctx), frame::read_frame(recv, MAX_CONTROL)).await,
-                    Ok(Ok(None))
-                ) {
-                    return Err(WireError::InvalidInput.into());
-                }
-
-                // The device may have lost what it may do while the end was on its way.
-                watch.look_again().await?;
-                hand_over(&chunks, Chunk::Finish(end), (&mut ended, &mut ticker, &mut watch)).await?;
-
-                return match timeout(FINISH_WAIT, &mut ended).await {
-                    Ok(ended) => by_task(ended),
-                    Err(_) => Err(WireError::Busy.into()),
-                };
-            }
+            First::Uploading(token)
         }
-    }
+        None => First::Created,
+    };
+
+    Ok(Start {
+        begin: Begin::New,
+        root,
+        names,
+        token,
+        first,
+    })
 }
 
-/// Holds the upload back after the message that ends it, while a test says so (for a minute at most).
-#[cfg(test)]
-async fn hold_before_the_end(ctx: &Ctx) {
-    let started = std::time::Instant::now();
+/// The start of an upload that was parked: the file of this device under the token, for the same place, which the device
+/// may still write in, and the place of the request, which goes on to the task. The file is removed when it is not so, which
+/// touches the disk: it is done in the place of the request, so it is counted among the blocking calls of the device, and
+/// a disk that hangs cannot be given more than the device may have.
+async fn taken_up(call: &Call<'_>, path: &str, token: Token, held: SlotGuard) -> Result<(Start, SlotGuard), WireError> {
+    let (ctx, node) = (call.ctx, call.conn.remote_id());
+    let parked = ctx.parking.take(&node, token)?;
 
-    while ctx.hooks.hold_end.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(60) {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
-
-/// What is looked at again while an upload goes on: what the device may do where it is writing.
-struct Watch<'a> {
-    ctx: &'a Arc<Ctx>,
-    node: &'a EndpointId,
-    root: &'a Root,
-    /// What the device may reach was last looked at as of this count of changes.
-    epoch: u64,
-}
-
-impl Watch<'_> {
-    /// Looks again at what the device may do where it is writing, when what it may reach has changed since the last look:
-    /// `permissionDenied` when it may not write there any more.
-    async fn look_again(&mut self) -> Result<(), WireError> {
-        let now = self.ctx.sharing_epoch.load(Ordering::Acquire);
-        if now == self.epoch {
-            return Ok(());
-        }
-
-        let (ctx, node, root) = (Arc::clone(self.ctx), *self.node, self.root.clone());
-        let writable = guarded::quick(self.ctx, move || is_still_writable(&ctx, &node, &root)).await?;
-        if !writable {
-            return Err(WireError::PermissionDenied);
-        }
-
-        self.epoch = now;
-
-        Ok(())
-    }
-}
-
-/// Gives the chunk to the task, which is waited for while its channel is full (the disk is slower than the device): what the
-/// device may do is looked at all the same, every [`REVOKE_CHECK`], so an upload that was taken away is not held by a disk that
-/// hangs. A task that has ended says why.
-async fn hand_over(
-    chunks: &mpsc::Sender<Chunk>,
-    chunk: Chunk,
-    (ended, ticker, watch): (&mut oneshot::Receiver<Ended>, &mut Interval, &mut Watch<'_>),
-) -> Result<(), Stop> {
-    let mut sending = pin!(chunks.send(chunk));
-
-    loop {
-        tokio::select! {
-            biased;
-            ended = &mut *ended => return by_task(ended).map(drop),
-            sent = &mut sending => {
-                return match sent {
-                    Ok(()) => Ok(()),
-                    // The task is gone, and tells why.
-                    Err(_) => by_task(ended.await).map(drop),
-                };
-            }
-            _ = ticker.tick() => watch.look_again().await?,
-        }
-    }
-}
-
-/// What the task ended with.
-fn by_task(ended: Result<Ended, oneshot::error::RecvError>) -> Result<Written, Stop> {
-    match ended {
-        Ok(Ok(written)) => Ok(written),
-        Ok(Err(kind)) => Err(kind.into()),
-        Err(_) => Err(WireError::Other.into()),
-    }
-}
-
-/// Whether the device may still write where it is writing: the root is the same folder and still takes what it took. Told from
-/// what is in memory, with locks that a write of the sharing file holds: not for a task of the runtime to call directly.
-fn is_still_writable(ctx: &Ctx, node: &EndpointId, root: &Root) -> bool {
-    access::rights_now(ctx, node, root).is_some_and(|now| now != Rights::ReadOnly && now == root.rights)
-}
-
-#[cfg(not(test))]
-fn stall(_ctx: &Ctx) -> Duration {
-    UPLOAD_STALL
-}
-
-/// The wait that a test shortens.
-#[cfg(test)]
-fn stall(ctx: &Ctx) -> Duration {
-    match ctx.hooks.upload_stall_ms.load(Ordering::Relaxed) {
-        0 => UPLOAD_STALL,
-        millis => Duration::from_millis(millis),
-    }
-}
-
-/// What the blocking task knows.
-struct Task {
-    ctx: Arc<Ctx>,
-    node: EndpointId,
-    root: Root,
-    names: Vec<String>,
-    /// Set when the answer is given up.
-    stop: Arc<AtomicBool>,
-}
-
-impl Task {
-    /// Makes the file, says so, and writes what comes until the upload ends.
-    fn run(
-        self,
-        made: oneshot::Sender<Result<(), WireError>>,
-        finished: oneshot::Sender<Ended>,
-        mut wanted: mpsc::Receiver<Chunk>,
-    ) {
-        #[cfg(test)]
-        guarded::hold(&self.ctx.hooks.hang_files);
-
-        let file = match self.make() {
-            Ok(file) => file,
-            Err(kind) => {
-                let _ = made.send(Err(kind));
-                return;
-            }
-        };
-        let id = file.id().clone();
-        let owned = self.root.rights == Rights::DropBox;
-
-        // What a drop box is made of is what its device made: the file is its own from the moment it is there. Until it is whole
-        // or gone it is told as being filled, so it is not renamed or removed meanwhile.
-        self.ctx.made.begin_upload(&self.node, id.clone());
-        if owned {
-            self.ctx.made.add(&self.node, id.clone());
-        }
-
-        // The answer was given up while the file was made: it is removed (as the file drops), and so is its place.
-        let ended = if made.send(Ok(())).is_err() {
-            drop(file);
-            Err(WireError::Other)
-        } else {
-            self.write(file, &mut wanted)
-        };
-
-        // The file is kept or removed by now.
-        self.ctx.made.end_upload(&self.node, &id);
-        if ended.is_err() {
-            self.ctx.made.forget(&self.node, &id);
-        }
-        let _ = finished.send(ended);
-    }
-
-    /// Makes the new file, unless the disk is too full for it or the device owns as much as it may.
-    fn make(&self) -> Result<NewFile, WireError> {
-        if self.root.rights == Rights::DropBox && self.ctx.made.is_full(&self.node) {
-            return Err(WireError::Busy);
-        }
-
-        let share = access::open_for_new(&self.root)?;
-        let allowed = parent_may(&self.ctx, &self.node, self.root.rights);
-        let file = share
-            .create_file(&refs(&self.names), allowed.as_deref())
-            .map_err(|error| why(&error))?;
-
-        if self.space_is_low(&file, 0) {
-            return Err(WireError::NoSpace);
-        }
-
-        Ok(file)
-    }
-
-    /// Whether the disk of the file would have less free than it must keep once `pending` bytes more are written. A disk that
-    /// cannot say is taken as one that has room.
-    fn space_is_low(&self, file: &NewFile, pending: u64) -> bool {
-        space::as_seen(&self.ctx, file.free_space()).is_ok_and(|(free, total)| space::is_low(free, total, pending))
-    }
-
-    /// Writes the chunks until the one that ends the file. The file is removed by every way out but the last (it drops).
-    fn write(&self, mut file: NewFile, wanted: &mut mpsc::Receiver<Chunk>) -> Ended {
-        let mut hasher = blake3::Hasher::new();
-        let mut bytes = 0u64;
-
-        #[cfg(test)]
-        let hang = Arc::clone(&self.ctx.hooks.hang_write);
-
-        loop {
-            // The answer was given up, or the stream was.
-            let Some(chunk) = wanted.blocking_recv() else {
-                return Err(WireError::Other);
+    match Target::of(path, call.roots) {
+        Ok(target) if is_same_place(&parked, &target) => {
+            let start = Start {
+                root: parked.root.clone(),
+                names: parked.names.clone(),
+                begin: Begin::Parked(parked),
+                token: Some(token),
+                first: First::Resumed,
             };
 
-            match chunk {
-                Chunk::Data(data) => {
-                    // The frame is counted with what the other uploads are writing, until it is on the disk.
-                    let writing = self.ctx.reserved.hold(data.len() as u64);
-                    if self.space_is_low(&file, writing.pending()) {
-                        return Err(WireError::NoSpace);
-                    }
-
-                    #[cfg(test)]
-                    super::serve_read::hold(&hang, &self.stop);
-
-                    if self.stop.load(Ordering::Relaxed) {
-                        return Err(WireError::Other);
-                    }
-
-                    hasher.update(&data);
-                    bytes += data.len() as u64;
-                    file.write_all(&data).map_err(|error| why(&error))?;
-                }
-                Chunk::Finish(end) => {
-                    // What the device may do is looked at once more before the file is kept.
-                    if !is_still_writable(&self.ctx, &self.node, &self.root) {
-                        return Err(WireError::PermissionDenied);
-                    }
-
-                    if end.bytes != bytes || end.blake3 != hasher.finalize().to_hex().as_str() {
-                        return Err(WireError::Damaged);
-                    }
-
-                    // A file from another computer is known as one, and in a drop box it is not made one that runs: a device
-                    // makes its files as it likes, but a drop box keeps the execute bits and the write of the group and the
-                    // others off them.
-                    file.mark_downloaded();
-                    let mode = self.root.rights.file_mode(end.mode);
-
-                    return file.finish(mode, end.modified, end.sync).map_err(|error| why(&error));
-                }
-            }
+            Ok((start, held))
         }
+        refused => {
+            ctx.parking.end(&node, token);
+
+            let made = Arc::clone(&ctx.made);
+            let _ = guarded::files_in(ctx, held, move || parked.discard(&made)).await;
+
+            Err(refused.err().unwrap_or(WireError::InvalidInput))
+        }
+    }
+}
+
+/// Whether `target` is where the parked upload was made, with what it was granted.
+fn is_same_place(parked: &Parked, target: &Target) -> bool {
+    let (was, is) = (&parked.root, &target.root);
+
+    parked.names == target.names
+        && was.name == is.name
+        && was.path == is.path
+        && was.is_inbox == is.is_inbox
+        && was.rights == is.rights
+}
+
+/// What becomes of the file of an upload that may be taken up again, when its answer is over.
+struct Fate {
+    conn: Connection,
+    /// Set for the task to park the file; `None` for an upload that cannot be taken up again.
+    park: Option<Arc<AtomicBool>>,
+    settled: bool,
+}
+
+impl Fate {
+    fn new(conn: &Connection, park: Option<Arc<AtomicBool>>) -> Self {
+        Self {
+            conn: conn.clone(),
+            park,
+            settled: false,
+        }
+    }
+
+    /// The answer returned: the file is parked when the stream could not be used any more because the connection was
+    /// lost, or when the device reset the stream to say it takes the file up again on another (a device may park its own
+    /// upload by dropping its connection as well, so this gives it nothing more: the caps and the checks of a parked
+    /// upload are the same).
+    fn settle(&mut self, result: &Result<Written, Stop>) {
+        let park = match result {
+            Err(Stop::Parked) => true,
+            Err(Stop::Broken) => is_lost(&self.conn),
+            _ => false,
+        };
+
+        self.decide(park);
+    }
+
+    fn decide(&mut self, park: bool) {
+        if std::mem::replace(&mut self.settled, true) {
+            return;
+        }
+
+        if park && let Some(flag) = &self.park {
+            flag.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for Fate {
+    /// The answer was dropped, as the answers of a connection are when it ends.
+    fn drop(&mut self) {
+        let lost = is_lost(&self.conn);
+
+        self.decide(lost);
+    }
+}
+
+/// Whether the connection ended without anyone ending it: it timed out or was reset, or the device closed it for a
+/// reason of its own. A connection that this computer closed (the device was unpaired, or it was idle) and one that the
+/// device closed to say it is done (or was refused) are ended on purpose. A close that says done always says why
+/// (`bye`, `idle`); one with no reason is the close that a connection with no handle left is given by the stack, which
+/// may come before the reset of a stream that was meant to park the file, so it is not told apart from a loss.
+fn is_lost(conn: &Connection) -> bool {
+    match conn.close_reason() {
+        None | Some(ConnectionError::LocallyClosed) => false,
+        Some(ConnectionError::ApplicationClosed(ApplicationClose { error_code, reason })) => {
+            if error_code == CLOSE_DONE {
+                return reason.is_empty();
+            }
+
+            ![CLOSE_NOT_ALLOWED, CLOSE_REFUSED, CLOSE_BUSY].contains(&error_code)
+        }
+        Some(_) => true,
     }
 }

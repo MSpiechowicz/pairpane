@@ -16,10 +16,25 @@
 //!   `{"finish":{"bytes":n,"blake3":"…","mode":m,"modified":s,"sync":b}}` with the end of its half of the stream, and
 //!   `{"written":{"meta":{…},"metaSet":b,"synced":b}}` (see [`UploadMessage`]). Whatever ends the upload any other way
 //!   removes the file.
+//! - `upload`: a `create` that can be taken up again after the connection is lost. The answer is
+//!   `{"uploading":{"token":"<32 lowercase hexadecimal digits>"}}` in place of `created`, and then, on the half of the stream
+//!   that the device answers on, `{"have":n}` whenever a good part of the file is on the disk (and when all that was sent is):
+//!   `n` is how many bytes of the file, from its start and in order, the device has written, and the hash it checks at the end
+//!   covers exactly those. The asking side keeps what it has sent and is not told written, and sends no more than 8 MiB of it.
+//!   The rest is as for `create`. When the connection is lost (and not closed on purpose, or the stream reset, or an error said)
+//!   the device keeps the file for a minute, under the token and the asking device, and removes it when that device is unpaired,
+//!   what it may reach is changed or the Inbox is, and when the service ends.
+//! - `resume`: `{"op":"resume","path":…,"token":…}` on a new connection of the same device takes that file up again, for the
+//!   same path and the same grant, which are looked at before a byte is written: `{"resumed":{"have":n}}`, and then the frames
+//!   from byte `n` on, `have` messages, the `finish` message with the length and hash of the whole file, and `written`, as for
+//!   `upload`. `notFound` when the device has no file for it under the token (never made, whole, gone, or another device's),
+//!   `busy` when the token is in use on a connection (the device may not have seen the old one lost yet: try again). The file
+//!   is removed when the path is not the same or the device may not write there.
 //! - any of them may be an `{"error":kind}` instead, at any point, which ends the answer.
 //!
 //! A server that has these requests never answers `unsupported` to one: that is how an older Pairpane, which does not know
-//! them, answers, and the asking side takes it for that.
+//! them, answers, and the asking side takes it for that. A Pairpane that has `create` and not `upload` is told from one that
+//! has neither by what it answers `create`.
 
 use std::io;
 
@@ -27,6 +42,7 @@ use pairpane_core::vfs::{RemoteKind, RemoteMeta};
 use serde::{Deserialize, Serialize};
 
 use super::error::fail;
+use super::token::Token;
 
 /// What a request asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +87,13 @@ pub(super) enum Request {
     Create {
         path: String,
     },
+    Upload {
+        path: String,
+    },
+    Resume {
+        path: String,
+        token: Token,
+    },
 }
 
 impl Request {
@@ -87,7 +110,9 @@ impl Request {
             | Self::Remove { path }
             | Self::Rename { path, .. }
             | Self::SetFolderMeta { path, .. }
-            | Self::Create { path } => path,
+            | Self::Create { path }
+            | Self::Upload { path }
+            | Self::Resume { path, .. } => path,
         }
     }
 
@@ -119,6 +144,8 @@ impl Request {
                     | "rename"
                     | "setFolderMeta"
                     | "create"
+                    | "upload"
+                    | "resume"
             )
         );
         if value.get("op").is_some() && !known {
@@ -234,6 +261,16 @@ pub(super) enum Message {
     Done {},
     /// The file of an upload is made, and the bytes are taken.
     Created {},
+    /// The file of an upload that can be taken up again is made, and the bytes are taken: the token it is asked for by.
+    Uploading {
+        token: Token,
+    },
+    /// The device has written this many bytes of the file of an upload that can be taken up again.
+    Have(u64),
+    /// The file of an upload is taken up again, with this many bytes written.
+    Resumed {
+        have: u64,
+    },
     /// The file of an upload is whole and in its place: what it is, and what could be done to it.
     Written {
         meta: WireMeta,

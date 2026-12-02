@@ -4,18 +4,27 @@
 //! A change is made once (see [`Inner::once`](super::client::Inner)). A device that answers one `unsupported` is an older
 //! Pairpane that does not know it, which is told as [`needs_update_to_change`] and noted by the caller, so the next job is
 //! refused before it starts.
+//!
+//! An upload is asked as `upload`, which the device may take up again after a lost connection (see
+//! [`writer_resume`](super::writer_resume)). A device that has `create` and not `upload` answers `unsupported`; the file is
+//! then asked as `create` on the same connection, and the rest of the session asks for `create` at once.
 
 use std::io;
 
-use iroh::endpoint::{Connection, SendStream};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use iroh::endpoint::{Connection, RecvStream, SendStream};
 use pairpane_core::vfs::{RemotePath, RemoteWriter};
 
-use super::client::{Active, Limits, ask, next, open_request};
+use super::client::{Active, Got, Limits, ask, next, open_request};
 use super::client_fs::DeviceFs;
 use super::error::{needs_update_to_change, unexpected};
-use super::frame::{MAX_CONTROL, STREAM_ABORT};
+use super::frame::{MAX_CONTROL, STREAM_ABORT, STREAM_PARK};
 use super::proto::{Message, Request};
+use super::token::Token;
 use super::writer::DeviceWriter;
+use super::writer_pump::Resume;
 
 /// What a call is told when the device answered it `unsupported`: its Pairpane is older, and does not know it.
 fn of_old(error: io::Error) -> io::Error {
@@ -46,27 +55,86 @@ async fn change(conn: Connection, request: Request, limits: Limits) -> io::Resul
     }
 }
 
-/// Opens an upload: the halves of its stream, once the device says it made the file and takes the bytes. The stream is reset
-/// when it does not.
-async fn open_upload(
-    conn: Connection,
-    path: String,
+/// Sends `request` on a new stream and reads the first answer to it. The stream is reset when the answer is an error.
+pub(super) async fn begin(
+    conn: &Connection,
+    request: Request,
     limits: Limits,
-) -> io::Result<(SendStream, iroh::endpoint::RecvStream)> {
-    let (mut send, mut recv) = open_request(&conn, &Request::Create { path }, limits).await?;
-
-    let answer = match next(&mut recv, MAX_CONTROL, limits.header).await.map_err(of_old) {
-        Ok(super::client::Got::Message(Message::Created {})) => Ok(()),
-        Ok(_) => Err(unexpected()),
-        Err(error) => Err(error),
+) -> io::Result<(SendStream, RecvStream, Message)> {
+    // A request to take an upload up again that is given up leaves the file kept, as it was: the device has taken it
+    // out of its table by then, and puts it back when the stream is reset so.
+    let abort = if matches!(request, Request::Resume { .. }) {
+        STREAM_PARK
+    } else {
+        STREAM_ABORT
     };
-    if let Err(error) = answer {
-        let _ = send.reset(STREAM_ABORT);
+    let (mut send, mut recv) = open_request(conn, &request, limits).await?;
 
-        return Err(error);
+    match next(&mut recv, MAX_CONTROL, limits.header).await {
+        Ok(Got::Message(message)) => Ok((send, recv, message)),
+        Ok(Got::Data(_)) => {
+            let _ = send.reset(abort);
+
+            Err(unexpected())
+        }
+        Err(error) => {
+            let _ = send.reset(abort);
+
+            Err(error)
+        }
+    }
+}
+
+/// An upload that is open: the halves of its stream, and the token it can be taken up again by (an upload made with `create`
+/// has none).
+struct Opened {
+    send: SendStream,
+    recv: RecvStream,
+    conn: Connection,
+    token: Option<Token>,
+    /// The device did not take `upload`, and `create` was asked in its place.
+    fell_back: bool,
+}
+
+/// Opens an upload: asks for `upload` unless the device is known not to take it, and for `create` when it says `unsupported`.
+/// The stream is reset when the device does not make the file.
+async fn open_upload(conn: Connection, path: String, plain: bool, limits: Limits) -> io::Result<Opened> {
+    if !plain {
+        match begin(&conn, Request::Upload { path: path.clone() }, limits).await {
+            Ok((send, recv, Message::Uploading { token })) => {
+                return Ok(Opened {
+                    send,
+                    recv,
+                    conn,
+                    token: Some(token),
+                    fell_back: false,
+                });
+            }
+            Ok((mut send, ..)) => {
+                let _ = send.reset(STREAM_ABORT);
+
+                return Err(unexpected());
+            }
+            // A Pairpane that has `create` and nothing newer; one that has neither says so to `create` as well.
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+            Err(error) => return Err(error),
+        }
     }
 
-    Ok((send, recv))
+    match begin(&conn, Request::Create { path }, limits).await.map_err(of_old)? {
+        (send, recv, Message::Created {}) => Ok(Opened {
+            send,
+            recv,
+            conn,
+            token: None,
+            fell_back: !plain,
+        }),
+        (mut send, ..) => {
+            let _ = send.reset(STREAM_ABORT);
+
+            Err(unexpected())
+        }
+    }
 }
 
 impl DeviceFs {
@@ -116,13 +184,24 @@ impl DeviceFs {
         let path = path.as_str().to_owned();
         let active = Active::new(&self.0);
 
-        let streams = self.run_once(None, move |conn, limits| open_upload(conn, path, limits))?;
+        let (asked, plain) = (path.clone(), self.0.no_upload.load(Ordering::Acquire));
+        let opened = self.run_once(None, move |conn, limits| open_upload(conn, asked, plain, limits))?;
+
+        if opened.fell_back {
+            self.0.no_upload.store(true, Ordering::Release);
+        }
+        let resume = opened.token.map(|token| Resume {
+            inner: Arc::clone(&self.0),
+            path,
+            token,
+            conn: opened.conn,
+        });
 
         Ok(Box::new(DeviceWriter::start(
             &self.0.handle,
-            streams,
-            self.0.limits(),
-            active,
+            (opened.send, opened.recv),
+            resume,
+            (self.0.limits(), active),
         )))
     }
 }

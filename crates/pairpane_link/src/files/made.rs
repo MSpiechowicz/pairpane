@@ -16,9 +16,11 @@
 //! given other permissions through a second stream, as the upload that is given up looks for the file by its name.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::sync::Arc;
 use std::sync::Mutex;
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use iroh::EndpointId;
@@ -46,6 +48,9 @@ pub struct Made {
     /// The most items a device owns, when a test has lowered it; 0 for [`MAX_PER_DEVICE`].
     #[cfg(test)]
     cap: AtomicUsize,
+    /// The removal of a parked file waits while this is set (a disk that hangs).
+    #[cfg(test)]
+    pub(crate) hang_discard: Arc<AtomicBool>,
 }
 
 impl Made {
@@ -150,6 +155,12 @@ impl Made {
     /// Whether an upload of `node` is filling the item `id`.
     pub(super) fn is_uploading(&self, node: &EndpointId, id: &ItemId) -> bool {
         lock(&self.uploading).get(node).is_some_and(|ids| ids.contains(id))
+    }
+
+    /// How many items an upload of `node` is filling.
+    #[cfg(test)]
+    pub(crate) fn uploading_count(&self, node: &EndpointId) -> usize {
+        lock(&self.uploading).get(node).map_or(0, HashSet::len)
     }
 
     /// How many items `node` owns.

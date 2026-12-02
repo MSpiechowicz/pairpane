@@ -143,10 +143,11 @@ pub(super) fn root_folder(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).custom_flags(flags as i32).open(path)
 }
 
+/// Windows: with the access to read the file id too, for a caller that checks which folder it opened.
 #[cfg(windows)]
 pub(super) fn folder(path: &Path) -> io::Result<File> {
     OpenOptions::new()
-        .access_mode(WRITE_ATTRIBUTES)
+        .access_mode(READ_ATTRIBUTES | WRITE_ATTRIBUTES)
         .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
         .open(path)
 }

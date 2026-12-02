@@ -189,6 +189,16 @@ removes the originals only after the copy is verified.
 A device with an older Pairpane still lets you browse and copy from it, but changes and moves are refused with "update
 Pairpane on that device to change its files".
 
+Uploads to and downloads from a device resume after a dropped connection: if it is back within about 30 seconds, the
+transfer goes on from where it was and the file is still checked end to end; otherwise the copy fails as a lost
+connection. On the computer that receives an upload, the partial file is kept for up to 60 seconds meanwhile, under its
+final name (marked as downloaded from elsewhere on macOS and Windows; Linux has no such mark), and removed when that is over,
+when the sending device is unpaired or its sharing changed, when the Inbox is moved, and when Pairpane quits. After a crash
+or a power loss a partial file can remain, and it looks like a finished file. With a device whose Pairpane is older, a drop
+still fails the copy. A few cases cannot be taken up again and end as a lost connection: the receiving computer had already
+finished the file when the reply was lost (the file is there, but the copy reports a failure), the connection drops while
+the receiving computer is flushing the finished file, and what was sent again does not arrive in time.
+
 What a device can do on **this** computer is set per device: Devices screen, then **Sharing…**.
 
 - **Inbox only** (the default): the Inbox is a drop box. The device can add new files and folders at its top level

@@ -305,8 +305,13 @@ pub(super) async fn set_folder_meta(
         roots,
         path,
         out,
-        move |share, names, allowed, (_, _, rights)| {
-            share.set_folder_meta(names, rights.folder_mode(mode), modified, allowed)
+        move |share, names, allowed, (ctx, node, rights)| {
+            let (from, now) = share.set_folder_meta(names, rights.folder_mode(mode), modified, allowed)?;
+
+            // A time that is set can change what the folder is told by: what the device made stays its own.
+            ctx.made.renamed(node, &from, now);
+
+            Ok(())
         },
     )
     .await

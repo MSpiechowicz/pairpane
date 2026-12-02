@@ -17,6 +17,7 @@ mod discovery;
 pub(crate) mod hello;
 mod local_net;
 mod share;
+mod shutdown;
 mod target;
 
 use std::fs::File;
@@ -322,33 +323,6 @@ impl Link {
         self.open()?;
         Ok(self.ctx.events.subscribe())
     }
-
-    /// Stops the service: no new connections are accepted, the open ones are closed and the lock on the data folder is
-    /// let go. Every call after this returns [`Error::Closed`].
-    pub async fn shutdown(&self) {
-        if self.ctx.closed.swap(true, Ordering::AcqRel) {
-            return;
-        }
-
-        {
-            let mut slot = lock(&self.expiry);
-            self.ctx.host.cancel();
-            if let Some(old) = slot.take() {
-                old.abort();
-            }
-        }
-        for task in lock(&self.tasks).drain(..) {
-            task.abort();
-        }
-
-        self.ctx.endpoint.close().await;
-
-        // A change of the device list that is being written finishes first, and none starts after this (see
-        // `Ctx::writer`), so the lock on the folder is let go only when nothing of this service writes in it.
-        drop(self.ctx.devices());
-        drop(self.ctx.sharing());
-        lock(&self.folder_lock).take();
-    }
 }
 
 impl Drop for Link {
@@ -361,6 +335,8 @@ impl Drop for Link {
         // As in `shutdown`: no change of the device list starts after this, and one being written finishes before the
         // lock on the folder (a field, let go after this) is, so a second service on the folder never races a write.
         let was_closed = self.ctx.closed.swap(true, Ordering::AcqRel);
+        // Their files are removed on a thread of their own, which is not waited for.
+        let _gone = self.ctx.parking.take_all(&self.ctx.made);
         drop(self.ctx.devices());
         drop(self.ctx.sharing());
 
@@ -478,3 +454,31 @@ mod files_dropbox_made_tests;
 #[cfg(test)]
 #[path = "link_files_inbox_where_tests.rs"]
 mod files_inbox_where_tests;
+
+#[cfg(test)]
+#[path = "link_files_resume_up_tests.rs"]
+mod files_resume_up_tests;
+
+#[cfg(test)]
+#[path = "link_files_resume_up_limits_tests.rs"]
+mod files_resume_up_limits_tests;
+
+#[cfg(test)]
+#[path = "link_files_resume_stall_tests.rs"]
+mod files_resume_stall_tests;
+
+#[cfg(test)]
+#[path = "link_files_resume_park_tests.rs"]
+mod files_resume_park_tests;
+
+#[cfg(test)]
+#[path = "link_files_resume_fate_tests.rs"]
+mod files_resume_fate_tests;
+
+#[cfg(test)]
+#[path = "link_files_resume_down_tests.rs"]
+mod files_resume_down_tests;
+
+#[cfg(test)]
+#[path = "link_files_speed_tests.rs"]
+mod files_speed_tests;

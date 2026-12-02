@@ -58,7 +58,7 @@ struct Remembered {
     clock: u64,
 }
 
-/// Whose ownership in the Inbox a change of the sharing ends.
+/// Whose ownership in the Inbox, and whose uploads that wait to be taken up again, a change of the sharing ends.
 enum Forgets<'a> {
     /// What one device made: what it may reach changed, or it was unpaired.
     Device(&'a EndpointId),
@@ -90,7 +90,10 @@ pub struct Ctx {
     pub blocking_ops: crate::files::Slots,
     /// What each device made in the Inbox, which is the only thing it may change there. Forgotten for a device when what it
     /// may reach changes and when it is unpaired, and for all when the folder of the Inbox is changed (see [`Forgets`]).
-    pub made: crate::files::Made,
+    pub made: Arc<crate::files::Made>,
+    /// The uploads cut off by a lost connection that wait to be taken up again. Removed as the ownership above is (see
+    /// [`Forgets`]), and when the service ends.
+    pub parking: crate::files::Parking,
     /// The bytes the uploads are writing now, so that together they do not take the disk below the floor of free space.
     pub reserved: crate::files::Reserved,
     /// Says which device was unpaired, so the connections of it are closed at once.
@@ -162,7 +165,8 @@ impl Ctx {
             data_dir: config.data_dir.clone(),
             files_slots: crate::files::Slots::default(),
             blocking_ops: crate::files::Slots::with_limit(crate::files::MAX_BLOCKING_PER_DEVICE),
-            made: crate::files::Made::default(),
+            made: Arc::default(),
+            parking: crate::files::Parking::default(),
             reserved: crate::files::Reserved::default(),
             unpaired: broadcast::channel(16).0,
             runtime: Handle::current(),
@@ -227,13 +231,21 @@ impl Ctx {
     }
 
     /// Notes that what a device may reach has changed, or that one is unpaired. What `forgets` says of what the devices made
-    /// in the Inbox is forgotten: it is the grant the ownership was given under.
-    fn bump_sharing(&self, forgets: Forgets<'_>) {
+    /// in the Inbox is forgotten: it is the grant the ownership was given under. The parked uploads it ends are taken out of
+    /// the table here, under the locks of the caller; their files are removed when the result is dropped, on a thread of their
+    /// own, so that the locks never wait for a disk.
+    fn bump_sharing(&self, forgets: Forgets<'_>) -> crate::files::Gone {
         self.sharing_epoch.fetch_add(1, Ordering::AcqRel);
 
         match forgets {
-            Forgets::Device(node) => self.made.forget_device(node),
-            Forgets::Everyone => self.made.clear(),
+            Forgets::Device(node) => {
+                self.made.forget_device(node);
+                self.parking.take_device(&self.made, node)
+            }
+            Forgets::Everyone => {
+                self.made.clear();
+                self.parking.take_all(&self.made)
+            }
         }
     }
 
@@ -265,7 +277,7 @@ impl Ctx {
         }
 
         let done = change(&mut sharing)?;
-        self.bump_sharing(Forgets::Device(node_id));
+        let _gone = self.bump_sharing(Forgets::Device(node_id));
 
         Ok(done)
     }
@@ -285,7 +297,7 @@ impl Ctx {
         let mut sharing = self.sharing_writer()?;
 
         sharing.set_inbox(path)?;
-        self.bump_sharing(Forgets::Everyone);
+        let _gone = self.bump_sharing(Forgets::Everyone);
 
         Ok(())
     }
@@ -329,7 +341,7 @@ impl Ctx {
             .writer()
             .and_then(|mut devices| devices.add_with_addrs(node_id, name, now_ms(), &all));
         // The other devices keep what they made: a pairing changes nothing they may reach.
-        self.bump_sharing(Forgets::Device(&node_id));
+        let _gone = self.bump_sharing(Forgets::Device(&node_id));
         let device = added?;
         table.addrs.remove(&node_id);
 
@@ -358,7 +370,7 @@ impl Ctx {
         let removed = self.writer().and_then(|mut devices| devices.remove(node_id));
         // Reads under way look again at what the device may reach, whatever came of the removal (what was shared with it is
         // forgotten by now); its connections go only when it is no longer paired: a removal that failed leaves it paired.
-        self.bump_sharing(Forgets::Device(node_id));
+        let _gone = self.bump_sharing(Forgets::Device(node_id));
         if removed.is_ok() {
             let _ = self.unpaired.send(*node_id);
         }

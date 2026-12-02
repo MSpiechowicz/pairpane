@@ -9,7 +9,7 @@ use std::io;
 use iroh::endpoint::{ReadError, ReadExactError, RecvStream, SendStream, VarInt, WriteError};
 use serde::Serialize;
 
-use super::error::{fail, lost};
+use super::error::{fail, lost, stream_parked};
 
 /// The type byte of a JSON frame.
 pub(super) const JSON: u8 = b'J';
@@ -30,6 +30,12 @@ pub(super) const MAX_DATA: usize = 256 * 1024;
 
 /// What a stream is reset or stopped with when the other side is to stop: the code carries nothing.
 pub(super) const STREAM_ABORT: VarInt = VarInt::from_u32(1);
+
+/// What the sending half of an upload that can be taken up again is reset with when this computer gives up that stream
+/// because nothing went through it within the stall limit, and goes on with the file on another stream: the device
+/// parks the file (as it does when the connection is lost) instead of removing it, as it does for any other reset.
+/// The connection is not touched, for the other calls that are on it.
+pub(super) const STREAM_PARK: VarInt = VarInt::from_u32(2);
 
 /// One frame that was read.
 pub(super) enum Frame {
@@ -108,6 +114,7 @@ fn from_read_exact(error: &ReadExactError) -> io::Error {
 pub(super) fn from_read(error: &ReadError) -> io::Error {
     match error {
         ReadError::ConnectionLost(_) => lost(),
+        ReadError::Reset(code) if *code == STREAM_PARK => stream_parked(),
         ReadError::Reset(_) => fail(io::ErrorKind::ConnectionReset, "the device stopped answering"),
         ReadError::ClosedStream | ReadError::ZeroRttRejected => lost(),
     }

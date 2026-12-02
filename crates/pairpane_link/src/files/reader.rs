@@ -5,10 +5,15 @@
 //! device. A read that is cancelled has taken nothing from the buffer. What the caller has read is hashed here, and the
 //! read that would return the end of the file checks it against the BLAKE3 the device sent after the last byte: a file
 //! that arrived changed is `InvalidData` and never a clean end.
+//!
+//! A read that loses its connection half way (the connection is lost, the stream is reset, or nothing arrives within
+//! the stall limit) goes on from where it was: see [`resume`]. A cancel that ends the wait for the device leaves the
+//! read as it was, lost, and the next read goes on from the same place.
 
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iroh::endpoint::RecvStream;
 use pairpane_core::vfs::{RemoteMeta, RemoteReader};
@@ -18,10 +23,12 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::bridge::TICK;
-use super::client::{Active, next};
+use super::client::{Active, Inner, next};
 use super::error::{cancelled, damaged, lost, unexpected};
 use super::frame::{MAX_CONTROL, STREAM_ABORT};
 use super::proto::{Message, Trailer};
+
+mod resume;
 
 /// The frames the task may be ahead of the caller.
 const BUFFERED_FRAMES: usize = 4;
@@ -36,14 +43,27 @@ enum Item {
 /// The reader of one file.
 pub(super) struct DeviceReader {
     handle: Handle,
+    inner: Arc<Inner>,
+    path: String,
     items: mpsc::Receiver<Item>,
     pump: JoinHandle<()>,
     /// The frame being read from, and how much of it is read.
     current: Vec<u8>,
     at: usize,
+    /// The hash of what was read of the current answer, which is what the device hashes in its trailer.
     hasher: blake3::Hasher,
+    /// How many bytes of the file the caller has read, and where in the file the current answer starts.
     bytes: u64,
+    from: u64,
+    /// What the file was when it was opened, which a read that goes on after a lost connection must find again.
+    opened: RemoteMeta,
+    /// What the file is as far as is known: what it was when opened, then what the device says it is at the end.
     meta: RemoteMeta,
+    /// Since when the connection is lost, while no byte has come after it (see [`resume`]).
+    lost_since: Option<Instant>,
+    /// Why the answer was lost, while the read has not gone on from it: a cancel that ended the wait for the device
+    /// leaves the read as it was, and the next `read` goes on from the same place.
+    lost: Option<io::Error>,
     ended: bool,
     /// What the read failed with, kept so every later read says the same.
     failure: Option<(io::ErrorKind, String)>,
@@ -51,20 +71,26 @@ pub(super) struct DeviceReader {
 }
 
 impl DeviceReader {
-    /// Starts taking the answer of an opened read from `recv`; `meta` is what the file was when it was opened.
-    pub(super) fn start(handle: &Handle, recv: RecvStream, meta: RemoteMeta, stall: Duration, active: Active) -> Self {
-        let (send, items) = mpsc::channel(BUFFERED_FRAMES);
-        let pump = handle.spawn(pump(recv, send, stall));
+    /// Starts taking the answer of an opened read of `path` from `recv`; `meta` is what the file was when it was opened.
+    pub(super) fn start(inner: &Arc<Inner>, path: String, recv: RecvStream, meta: RemoteMeta, active: Active) -> Self {
+        let handle = inner.handle.clone();
+        let (pump, items) = spawn_pump(&handle, recv, inner.limits().stall);
 
         Self {
-            handle: handle.clone(),
+            handle,
+            inner: Arc::clone(inner),
+            path,
             items,
             pump,
             current: Vec::new(),
             at: 0,
             hasher: blake3::Hasher::new(),
             bytes: 0,
+            from: 0,
+            opened: meta,
             meta,
+            lost_since: None,
+            lost: None,
             ended: false,
             failure: None,
             _active: active,
@@ -87,10 +113,10 @@ impl DeviceReader {
         }
     }
 
-    /// The end of the file, once the hash of what was read is that of what the device sent.
+    /// The end of the file, once the hash of what was read of the answer is that of what the device sent.
     fn finish(&mut self, trailer: &Trailer) -> io::Result<()> {
         let hash = std::mem::take(&mut self.hasher).finalize().to_hex();
-        if trailer.bytes != self.bytes || trailer.blake3 != hash.as_str() {
+        if trailer.bytes != self.bytes - self.from || trailer.blake3 != hash.as_str() {
             return Err(damaged());
         }
 
@@ -104,6 +130,28 @@ impl DeviceReader {
         self.failure = Some((error.kind(), error.to_string()));
 
         error
+    }
+
+    /// What to do with an answer that failed: go on from where it was when the connection was lost, and else fail. A cancel
+    /// is not a failure of the read. A read that has given no byte yet is not gone on with: a device that gives an answer up
+    /// before its first byte (a disk that hangs) is not a connection that dropped, and the caller opens the file again.
+    fn recover(&mut self, error: io::Error, cancel: &AtomicBool) -> io::Result<()> {
+        if self.bytes == 0 || !resume::is_lost(&error) {
+            return Err(self.fail(error));
+        }
+
+        let cause = io::Error::new(error.kind(), error.to_string());
+
+        match self.resume(cancel, error) {
+            Ok(()) => Ok(()),
+            // The read is not over: it is still the one that lost its connection, and goes on when it is asked to.
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                self.lost = Some(cause);
+
+                Err(error)
+            }
+            Err(error) => Err(self.fail(error)),
+        }
     }
 }
 
@@ -129,16 +177,23 @@ impl RemoteReader for DeviceReader {
             if self.ended {
                 return Ok(0);
             }
+            if let Some(cause) = self.lost.take() {
+                self.recover(cause, cancel)?;
+                continue;
+            }
 
             match self.next_item(cancel)? {
-                Item::Data(frame) => (self.current, self.at) = (frame, 0),
+                Item::Data(frame) => {
+                    self.lost_since = None;
+                    (self.current, self.at) = (frame, 0);
+                }
                 Item::Done(trailer) => {
                     return match self.finish(&trailer) {
                         Ok(()) => Ok(0),
                         Err(error) => Err(self.fail(error)),
                     };
                 }
-                Item::Failed(error) => return Err(self.fail(error)),
+                Item::Failed(error) => self.recover(error, cancel)?,
             }
         }
     }
@@ -153,6 +208,13 @@ impl Drop for DeviceReader {
         // The task drops the stream, which tells the other device to stop sending.
         self.pump.abort();
     }
+}
+
+/// Starts the task that takes the frames of an answer from `recv`, and the channel it passes them on in.
+fn spawn_pump(handle: &Handle, recv: RecvStream, stall: Duration) -> (JoinHandle<()>, mpsc::Receiver<Item>) {
+    let (send, items) = mpsc::channel(BUFFERED_FRAMES);
+
+    (handle.spawn(pump(recv, send, stall)), items)
 }
 
 /// Takes the frames of the answer and passes them on, ending with the trailer or with what went wrong. It stops when the

@@ -16,6 +16,30 @@ pub(super) fn lost() -> io::Error {
     )
 }
 
+/// What a read of a stream that was reset with [`STREAM_PARK`](super::frame::STREAM_PARK) carries, so it is told from any other
+/// reset.
+#[derive(Debug)]
+struct StreamParked;
+
+impl std::fmt::Display for StreamParked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the device stopped answering")
+    }
+}
+
+impl std::error::Error for StreamParked {}
+
+/// The other side reset the stream to say that it goes on with the file on another stream, and wants it kept: the kind
+/// is that of any other reset.
+pub(super) fn stream_parked() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionReset, StreamParked)
+}
+
+/// Whether `error` is [`stream_parked`].
+pub(super) fn is_stream_parked(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<StreamParked>())
+}
+
 /// A step took longer than its limit.
 pub(super) fn timed_out() -> io::Error {
     fail(io::ErrorKind::TimedOut, "the device did not answer in time")
@@ -109,5 +133,14 @@ pub(super) fn busy() -> io::Error {
     fail(
         io::ErrorKind::ResourceBusy,
         "the device has too many connections from this computer open",
+    )
+}
+
+/// An upload that was cut off by a lost connection could not be taken up again: the device no longer has the file, or what it
+/// has is not what was sent. The kind is that of a lost connection, which is what the caller of the upload sees.
+pub(super) fn not_resumed() -> io::Error {
+    fail(
+        io::ErrorKind::ConnectionAborted,
+        "the connection to the device was lost and the upload could not be taken up again",
     )
 }

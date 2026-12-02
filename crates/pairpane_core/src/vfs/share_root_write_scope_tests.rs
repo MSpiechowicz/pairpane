@@ -214,3 +214,63 @@ fn a_new_folder_whose_id_cannot_be_read_is_not_left_behind() {
         .make_dir(&["orphan"], 0o755, None)
         .expect("the name is free again");
 }
+
+/// Giving an item an earlier modification time can change what the system tells it by (macOS moves its birth time
+/// back), so the id given back is read once the time is set: it is what the item is when it is looked at afresh.
+#[test]
+fn the_id_given_after_an_earlier_time_is_set_is_the_one_the_item_has_when_looked_at_afresh() {
+    let root = tempfile::tempdir().expect("a folder");
+    let share = share(&root);
+    let always = |_: &ItemId| true;
+
+    let made = share.make_dir(&["folder"], 0o755, None).expect("a folder");
+    let (before, after) = share
+        .set_folder_meta(&["folder"], 0o700, Some(1_500_000_000), &always)
+        .expect("meta");
+    let (afresh, _) = share.rename(&["folder"], "renamed", &always).expect("renamed");
+
+    assert_eq!(before, made);
+    assert_eq!(after, afresh);
+
+    let mut file = share.create_file(&["file"], None).expect("a file");
+    file.write_all(b"bytes").expect("written");
+    let written = file.finish(0o600, Some(1_500_000_000), false).expect("finished");
+    let removed = share.remove_file(&["file"], &always).expect("removed");
+
+    assert_eq!(written.id, removed);
+}
+
+/// A folder swapped in at the name after the caller was asked about the one that was there is refused with nothing set
+/// on it, and the ownership of what the caller records is not handed on to it.
+#[test]
+fn a_folder_swapped_in_after_the_caller_was_asked_is_refused_and_left_as_it_is() {
+    use crate::ops::below_write::BEFORE_OPEN_FOLDER;
+
+    let root = tempfile::tempdir().expect("a folder");
+    let share = share(&root);
+    let always = |_: &ItemId| true;
+
+    share.make_dir(&["d"], 0o755, None).expect("a folder");
+
+    let path = root.path().to_path_buf();
+    BEFORE_OPEN_FOLDER.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            fs::rename(path.join("d"), path.join("gone")).expect("moved away");
+            fs::create_dir(path.join("d")).expect("another one");
+            fs::set_permissions(path.join("d"), fs::Permissions::from_mode(0o755)).expect("mode");
+        }));
+    });
+
+    let error = share
+        .set_folder_meta(&["d"], 0o700, Some(1_000_000_000), &always)
+        .expect_err("swapped");
+
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert!(!is_refused(&error));
+    for name in ["d", "gone"] {
+        let meta = fs::metadata(root.path().join(name)).expect("metadata");
+
+        assert_eq!(meta.permissions().mode() & 0o777, 0o755);
+        assert_ne!(meta.mtime(), 1_000_000_000);
+    }
+}

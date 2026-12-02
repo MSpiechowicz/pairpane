@@ -2,7 +2,7 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use iroh::endpoint::{BindOpts, presets};
+use iroh::endpoint::{BindOpts, QuicTransportConfig, VarInt, presets};
 use iroh::{Endpoint, SecretKey};
 
 use super::discovery::{self, Discovery};
@@ -31,10 +31,44 @@ pub async fn bind(config: &LinkConfig, key: SecretKey, name: &str) -> Result<End
     Err(last_error)
 }
 
+/// How many bytes the other device may send on one stream before this one has read some of them. A file is one stream,
+/// so this is what is in flight on a transfer: it holds the speed to the window over the round trip, 800 MB/s at 10 ms.
+const STREAM_WINDOW: u32 = 8 * 1024 * 1024;
+
+/// How many bytes the other device may send on all the streams of a connection together: three streams at full speed.
+/// Two readers that stop reading each hold a stream window, and what is left is for the requests beside them (a listing
+/// is answered on the same connection). The default of iroh puts no limit here, so a connection could be made to hold a
+/// window for each of its streams.
+const CONNECTION_WINDOW: u32 = 3 * STREAM_WINDOW;
+
+/// How many requests the other device may have open on a connection at once: four times what is answered at once (see
+/// `MAX_IN_FLIGHT` of the files protocol), the rest wait in the transport of the one that opens them. The pairing and
+/// the hello speak on one stream each.
+const MAX_STREAMS: u32 = 32;
+
+/// The settings of QUIC that differ from the ones of iroh, which are made for a link of 100 Mbit/s and 100 ms (a window
+/// of 1.25 MB for a stream, and so 250 MB/s at 5 ms and 62 MB/s at 20 ms, whatever the network can carry). The windows
+/// are what a connection may hold in memory, so they bound it: at most [`CONNECTION_WINDOW`] received and not yet read,
+/// and as much sent and not yet heard of, which is 48 MiB for a connection (the buffers of a transfer and the bytes
+/// that an upload keeps for a connection that is lost come on top, 8 MiB each at the most). The service has at most
+/// [`MAX_CONNECTIONS`](super::MAX_CONNECTIONS) of them. None of the protocols uses a stream that only the other device
+/// sends on, or a datagram, so the other device may open none and send none.
+fn transport() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
+        .send_window(u64::from(CONNECTION_WINDOW))
+        .max_concurrent_bidi_streams(VarInt::from_u32(MAX_STREAMS))
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .datagram_receive_buffer_size(None)
+        .build()
+}
+
 async fn bind_on(config: &LinkConfig, key: SecretKey, name: &str, port: u16) -> Result<Endpoint> {
     let failed = |error: &dyn std::fmt::Display| Error::Bind(error.to_string());
 
     let mut builder = Endpoint::builder(presets::Minimal)
+        .transport_config(transport())
         .secret_key(key)
         .alpns(vec![PAIR_ALPN.to_vec(), LINK_ALPN.to_vec(), FILES_ALPN.to_vec()])
         .clear_ip_transports();

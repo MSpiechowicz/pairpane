@@ -47,6 +47,17 @@ pub(super) async fn run<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, WireError> {
     let held = take(ctx, node)?;
+
+    run_in(ctx, held, work).await
+}
+
+/// [`run`] in a place that is already held: it is given back when `work` returns, and `work` always runs, whatever it
+/// holds (a request that must not leave it undone, such as the removal of a file, is given its place first).
+pub(super) async fn run_in<T: Send + 'static>(
+    ctx: &Arc<Ctx>,
+    held: SlotGuard,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, WireError> {
     let call = spawn(held, work);
 
     match timeout(wait(ctx), call).await {
@@ -76,10 +87,21 @@ pub(super) async fn files<T: Send + 'static>(
     node: &EndpointId,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, WireError> {
+    let held = take(ctx, node)?;
+
+    files_in(ctx, held, work).await
+}
+
+/// [`files`] in a place that is already held (see [`run_in`]).
+pub(super) async fn files_in<T: Send + 'static>(
+    ctx: &Arc<Ctx>,
+    held: SlotGuard,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, WireError> {
     #[cfg(test)]
     let hang = Arc::clone(&ctx.hooks.hang_files);
 
-    run(ctx, node, move || {
+    run_in(ctx, held, move || {
         #[cfg(test)]
         hold(&hang);
 

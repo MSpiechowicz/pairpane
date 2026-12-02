@@ -271,6 +271,8 @@ async fn an_upload_that_sends_nothing_for_too_long_is_given_up_and_removed() {
     let rig = Rig::new().await;
     rig.share_writable();
     rig.owner.link.ctx.hooks.upload_stall_ms.store(300, Ordering::Relaxed);
+    // An upload that can be taken up again is parked by this (see the resume tests): the device has only `create`.
+    rig.owner.link.ctx.hooks.no_resume.store(true, Ordering::Relaxed);
     let site = rig.fs();
 
     let mut writer = with(&site, |site| {

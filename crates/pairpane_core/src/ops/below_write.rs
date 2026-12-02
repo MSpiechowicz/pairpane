@@ -337,14 +337,20 @@ pub(crate) fn rename(
 }
 
 /// Gives the folder `name` of `parent` the permissions `mode` (nine bits) and, when asked, the modification time
-/// `modified_s`, when `may` allows it. A link is refused, never followed.
+/// `modified_s`, when `may` allows it. A link is refused, never followed. Gives the id of the folder before and after:
+/// setting a time can change what an item is told by (macOS moves the birth time back when it is given an earlier
+/// time), so it is read again from the open handle once the time is set. What is opened is checked to be the folder
+/// that `may` was asked about, by its whole id, before anything is set: the open is a look by name, which a folder
+/// swapped in after `may` answered must not pass (the device and the inode alone, all that Unix compares, are given
+/// again by a system that numbers anew; Windows opens by its path), and the caller hands the ownership of the id
+/// given back on.
 pub(crate) fn set_folder_meta(
     parent: &Folder,
     name: &str,
     hidden: &Hidden,
     (mode, modified_s): (u32, Option<u32>),
     may: &dyn Fn(&ItemId) -> bool,
-) -> io::Result<()> {
+) -> io::Result<(ItemId, ItemId)> {
     let seen = see(parent, name, hidden)?;
 
     match seen.kind {
@@ -355,9 +361,44 @@ pub(crate) fn set_folder_meta(
 
     allow(may, &seen.id)?;
 
+    #[cfg(test)]
+    BEFORE_OPEN_FOLDER.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+
     let folder = open_folder(parent, name, &seen)?;
 
-    set_meta(&folder, mode, modified_s, true)
+    // An id that cannot be read is no proof either.
+    if id_of_open(&folder).ok().as_ref() != Some(&seen.id) {
+        return Err(refusal(io::ErrorKind::Other, "it changed while it was being checked"));
+    }
+
+    set_meta(&folder, mode, modified_s, true)?;
+
+    // One that cannot be read keeps the old id: its owner then cannot change it any more, which fails closed.
+    let now = id_of_open(&folder).unwrap_or_else(|_| seen.id.clone());
+
+    Ok((seen.id, now))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Run once by [`set_folder_meta`] between the look and the open of the folder, on this thread: a test swaps the
+    /// folder there.
+    pub(crate) static BEFORE_OPEN_FOLDER: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The id of what the open handle `file` holds, as it is now.
+pub(crate) fn id_of_open(file: &File) -> io::Result<ItemId> {
+    #[cfg(unix)]
+    let id = ItemId::of_fd(file);
+    #[cfg(windows)]
+    let id = ItemId::of_file(file);
+
+    id
 }
 
 /// Opens the folder `name` of `parent` as it was seen, to give it times and permissions.

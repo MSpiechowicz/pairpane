@@ -44,9 +44,14 @@ async fn look(conn: Connection, request: Request, limits: Limits) -> io::Result<
     }
 }
 
-/// Opens a read of the file: the stream to take the bytes from, and what the file was when it was opened.
-async fn open(conn: Connection, path: String, limits: Limits) -> io::Result<(RecvStream, WireMeta)> {
-    let mut recv = ask(&conn, &Request::Read { path, offset: 0 }, limits).await?;
+/// Opens a read of the file from `offset`: the stream to take the bytes from, and what the file was when it was opened.
+pub(super) async fn open(
+    conn: Connection,
+    path: String,
+    offset: u64,
+    limits: Limits,
+) -> io::Result<(RecvStream, WireMeta)> {
+    let mut recv = ask(&conn, &Request::Read { path, offset }, limits).await?;
 
     match next(&mut recv, MAX_CONTROL, limits.header).await? {
         Got::Message(Message::Opened { meta }) => Ok((recv, meta)),
@@ -165,16 +170,10 @@ impl RemoteFs for DeviceFs {
         let path = path.as_str().to_owned();
         let active = Active::new(&self.0);
 
-        let (recv, meta) = self.run(None, move |conn, limits| open(conn, path.clone(), limits))?;
-        let stall = self.0.limits().stall;
+        let at = path.clone();
+        let (recv, meta) = self.run(None, move |conn, limits| open(conn, at.clone(), 0, limits))?;
 
-        Ok(Box::new(DeviceReader::start(
-            &self.0.handle,
-            recv,
-            meta.into(),
-            stall,
-            active,
-        )))
+        Ok(Box::new(DeviceReader::start(&self.0, path, recv, meta.into(), active)))
     }
 
     fn remove_file(&self, path: &RemotePath) -> io::Result<()> {

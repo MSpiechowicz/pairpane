@@ -5,7 +5,8 @@
 //! taken only when there is room for it), a request must arrive within [`REQUEST_TIMEOUT`], and an answer that the other
 //! side does not take for [`WRITE_STALL`] is dropped with its stream reset. A connection that has had no request for
 //! [`IDLE`] is closed. Whether the device is paired, and what it may reach, are looked at again for each request, and for
-//! a read or an upload again whenever that has changed. Nothing here logs a node id, a path or a name.
+//! a read or an upload again whenever that has changed. An upload that can be taken up again is parked when its connection is
+//! lost (see [`parked`](super::parked)). Nothing here logs a node id, a path or a name.
 
 use std::io;
 use std::sync::Arc;
@@ -55,6 +56,10 @@ pub(super) enum Stop {
     Unpaired,
     /// The stream cannot be written to any more (it is gone, or stalled); it is reset.
     Broken,
+    /// The device reset the stream to say it goes on on another one and wants its upload kept (see
+    /// [`STREAM_PARK`](super::frame::STREAM_PARK)): the stream is dropped, and an upload that can be taken up again is
+    /// parked.
+    Parked,
 }
 
 impl From<WireError> for Stop {
@@ -187,7 +192,7 @@ async fn answer(ctx: Arc<Ctx>, conn: Connection, mut out: Out, mut recv: RecvStr
     }
 
     let done = match request {
-        Ok(request) => run(&ctx, &conn.remote_id(), request, (&mut out, &mut recv)).await,
+        Ok(request) => run(&ctx, &conn, request, (&mut out, &mut recv)).await,
         Err(kind) => Err(Stop::Wire(kind)),
     };
 
@@ -217,10 +222,12 @@ fn drop_stream(out: &mut Out, recv: &mut RecvStream) {
 
 async fn run(
     ctx: &Arc<Ctx>,
-    node: &EndpointId,
+    conn: &Connection,
     request: Request,
     (out, recv): (&mut Out, &mut RecvStream),
 ) -> Result<(), Stop> {
+    let node = &conn.remote_id();
+
     // What the device made in a drop box is kept while it asks.
     ctx.made.touch(node);
 
@@ -239,6 +246,13 @@ async fn run(
         return super::hostile::answer(&flood, out).await;
     }
 
+    let call = serve_upload::Call {
+        ctx,
+        conn,
+        roots: &roots,
+        epoch,
+    };
+
     match request {
         Request::ReadDir { path } => read_dir(ctx, node, &roots, &path, out).await,
         Request::Stat { path } => look(ctx, node, &roots, &path, true, out).await,
@@ -252,7 +266,9 @@ async fn run(
         Request::SetFolderMeta { path, mode, modified } => {
             serve_write::set_folder_meta(ctx, node, &roots, (&path, mode, modified), out).await
         }
-        Request::Create { path } => serve_upload::create(ctx, node, &roots, epoch, &path, (recv, out)).await,
+        Request::Create { path } => serve_upload::create(&call, &path, (recv, out)).await,
+        Request::Upload { path } => serve_upload::upload(&call, &path, (recv, out)).await,
+        Request::Resume { path, token } => serve_upload::resume(&call, (&path, token), (recv, out)).await,
     }
 }
 
