@@ -342,7 +342,10 @@ async fn full_access_shows_home_and_the_disk_in_place_of_the_named_folders() {
         let site = Arc::clone(&fs);
         let root = on_thread(move || site.stat(&path("/Computer"))).await.unwrap().unwrap();
         assert_eq!(root.kind, RemoteKind::Dir);
-        let tmp = rig.area.path().strip_prefix("/").unwrap().to_str().unwrap().to_owned();
+        // Below "Computer" no link is followed, so the way there is the real one (macOS keeps the temporary folders
+        // below `/var`, a link to `/private/var`).
+        let real = rig.area.path().canonicalize().unwrap();
+        let tmp = real.strip_prefix("/").unwrap().to_str().unwrap().to_owned();
         let deep = list(&fs, &format!("/Computer/{tmp}/home")).await.unwrap();
         assert_eq!(sorted_names(deep), ["diary.txt"]);
     }
