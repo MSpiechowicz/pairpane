@@ -141,8 +141,35 @@ async fn a_drop_box_leaves_the_execute_bits_off_what_it_takes_and_a_full_folder_
 
     assert_eq!(mode_of(&rig.inbox.join("run.sh")), 0o644);
     assert_eq!(mode_of(&rig.inbox.join("private.txt")), 0o600);
-    assert_eq!(mode_of(&rig.inbox.join("all.txt")), 0o666);
+    // Nor can the group or the others write to what a drop box takes.
+    assert_eq!(mode_of(&rig.inbox.join("all.txt")), 0o644);
     assert_eq!(mode_of(&rig.shared.join("run.sh")), 0o755);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drop_box_keeps_the_write_of_the_group_and_the_others_off_the_folders_it_makes_and_a_full_folder_does_not() {
+    use super::files_write_tests::mode_of;
+
+    let rig = Rig::new().await;
+    rig.share_writable();
+    let site = rig.fs();
+
+    with(&site, |site| {
+        site.make_dir(&path("/Inbox/open"), 0o777).unwrap();
+        site.make_dir(&path("/Inbox/later"), 0o700).unwrap();
+        site.set_folder_meta(&path("/Inbox/later"), 0o777, None).unwrap();
+        site.make_dir(&path("/Inbox/private"), 0o700).unwrap();
+        site.make_dir(&path("/Photos/later"), 0o700).unwrap();
+        site.set_folder_meta(&path("/Photos/later"), 0o777, None).unwrap();
+    })
+    .await;
+
+    // The mode of a new folder is also cut by the umask of this process, which only takes more away.
+    assert_eq!(mode_of(&rig.inbox.join("open")) & 0o022, 0);
+    assert_eq!(mode_of(&rig.inbox.join("later")), 0o755);
+    assert_eq!(mode_of(&rig.inbox.join("private")), 0o700);
+    assert_eq!(mode_of(&rig.shared.join("later")), 0o777);
 }
 
 /// A file that came from another computer is marked as one (nothing on Linux, where no system keeps such a marker).

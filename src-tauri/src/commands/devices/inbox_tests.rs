@@ -181,3 +181,53 @@ fn reset_goes_back_to_the_default() {
     assert_eq!(block_on(inbox(&restarted)).expect("a setting"), reset);
     assert_eq!(block_on(reset_inbox(&setup.service)).expect("reset"), reset);
 }
+
+#[test]
+fn a_folder_with_files_in_it_becomes_the_inbox_only_when_the_user_says_so() {
+    let setup = Setup::new();
+    let before = setup.setting();
+    let full = setup.folder("Documents");
+    std::fs::write(full.join("secret.txt"), b"x").expect("file");
+
+    // Declined: nothing changed, and the link was not even started for it.
+    let declined = Answers::picking_inbox_asked(full.clone(), false);
+    let error = block_on(choose_inbox(&setup.service, declined.clone())).expect_err("declined");
+
+    assert_eq!(error.code(), IpcErrorCode::Forbidden);
+    assert_eq!(said(&error), "The Inbox was not changed.");
+    assert_eq!(declined.inbox_questions.load(Ordering::SeqCst), 1);
+    assert_eq!(setup.setting(), before);
+    assert!(setup.service.running().is_none());
+
+    // Allowed: it is the Inbox, and what is in it stays where it is.
+    let allowed = Answers::picking_inbox_asked(full.clone(), true);
+    let chosen_now = block_on(choose_inbox(&setup.service, allowed.clone())).expect("chosen");
+
+    assert_eq!(chosen_now, Some(chosen(&full)));
+    assert_eq!(allowed.inbox_questions.load(Ordering::SeqCst), 1);
+    assert_eq!(setup.setting(), chosen(&full));
+    assert!(full.join("secret.txt").is_file());
+}
+
+#[test]
+fn a_folder_with_nothing_in_it_becomes_the_inbox_without_a_question_and_a_declined_one_keeps_the_old_inbox() {
+    let setup = Setup::new();
+    let empty = setup.folder("Received");
+    let asked = Answers::picking_inbox_asked(empty.clone(), false);
+
+    // The answer would be no, but an empty folder is not asked about.
+    assert_eq!(
+        block_on(choose_inbox(&setup.service, asked.clone())).expect("chosen"),
+        Some(chosen(&empty))
+    );
+    assert_eq!(asked.inbox_questions.load(Ordering::SeqCst), 0);
+
+    // A folder with a folder in it is one with files in it, and a no leaves the Inbox where it was.
+    let other = setup.folder("Other");
+    std::fs::create_dir(other.join("inner")).expect("folder");
+    let declined = Answers::picking_inbox_asked(other, false);
+
+    assert!(block_on(choose_inbox(&setup.service, declined.clone())).is_err());
+    assert_eq!(declined.inbox_questions.load(Ordering::SeqCst), 1);
+    assert_eq!(setup.setting(), chosen(&empty));
+}

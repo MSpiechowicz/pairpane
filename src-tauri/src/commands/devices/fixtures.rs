@@ -128,8 +128,12 @@ pub(in crate::commands) struct Answers {
     pub(in crate::commands) inbox: Option<PathBuf>,
     pub(in crate::commands) full: bool,
     pub(in crate::commands) writing: bool,
+    /// Whether a folder that has files in it may be the Inbox.
+    pub(in crate::commands) inbox_allowed: bool,
     pub(in crate::commands) pickers: AtomicUsize,
     pub(in crate::commands) inbox_pickers: AtomicUsize,
+    /// How many questions were asked about a folder with files in it as the Inbox.
+    pub(in crate::commands) inbox_questions: AtomicUsize,
     pub(in crate::commands) questions: AtomicUsize,
     pub(in crate::commands) writing_questions: AtomicUsize,
     /// How many of the questions about writing warned that the folder holds the app's data folder.
@@ -156,14 +160,25 @@ impl Answers {
         Self::picking(None, inbox, false, false)
     }
 
+    /// Answers of a picker of the Inbox that picks `inbox`, and of the question about a folder with files in it, which
+    /// `allowed` says yes or no to.
+    pub(in crate::commands) fn picking_inbox_asked(inbox: PathBuf, allowed: bool) -> Arc<Self> {
+        Arc::new(Self {
+            inbox_allowed: allowed,
+            ..Arc::into_inner(Self::picking_inbox(Some(inbox))).expect("one owner")
+        })
+    }
+
     fn picking(folder: Option<PathBuf>, inbox: Option<PathBuf>, full: bool, writing: bool) -> Arc<Self> {
         Arc::new(Self {
             folder,
             inbox,
             full,
             writing,
+            inbox_allowed: true,
             pickers: AtomicUsize::new(0),
             inbox_pickers: AtomicUsize::new(0),
+            inbox_questions: AtomicUsize::new(0),
             questions: AtomicUsize::new(0),
             writing_questions: AtomicUsize::new(0),
             data_warnings: AtomicUsize::new(0),
@@ -194,6 +209,12 @@ impl Prompts for Answers {
         self.inbox_pickers.fetch_add(1, Ordering::SeqCst);
 
         self.inbox.clone()
+    }
+
+    fn allow_inbox(&self, _folder: &str) -> bool {
+        self.inbox_questions.fetch_add(1, Ordering::SeqCst);
+
+        self.inbox_allowed
     }
 
     fn allow_full_access(&self, name: &str) -> bool {

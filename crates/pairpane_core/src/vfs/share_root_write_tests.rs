@@ -47,14 +47,14 @@ fn a_new_file_is_made_private_and_never_through_a_link_at_its_name() {
     symlink("outside", root.path().join("to-file")).expect("link");
     symlink("nowhere", root.path().join("dangling")).expect("link");
 
-    let made = share.create_file(&["new.txt"], &allow).expect("a new file");
+    let made = share.create_file(&["new.txt"], None).expect("a new file");
 
     let on_disk = fs::metadata(root.path().join("new.txt")).expect("the file is there");
     assert_eq!(on_disk.permissions().mode() & 0o777, 0o600);
     assert_eq!(on_disk.len(), 0);
 
     for taken in ["old.txt", "to-file", "dangling", "new.txt"] {
-        let error = share.create_file(&[taken], &allow).error("taken");
+        let error = share.create_file(&[taken], None).error("taken");
 
         assert_eq!(error.kind(), ErrorKind::AlreadyExists, "{taken}");
         assert_fixed(&error, &root);
@@ -84,8 +84,8 @@ fn a_folder_on_the_way_that_is_a_link_or_hidden_refuses_every_write() {
     };
 
     for (way, kind) in [("link", ErrorKind::InvalidInput), ("data", ErrorKind::NotFound)] {
-        assert_eq!(kind_of(share.create_file(&[way, "x"], &allow)), kind, "{way}");
-        assert_eq!(kind_of(share.make_dir(&[way, "x"], 0o755, &allow)), kind, "{way}");
+        assert_eq!(kind_of(share.create_file(&[way, "x"], None)), kind, "{way}");
+        assert_eq!(kind_of(share.make_dir(&[way, "x"], 0o755, None)), kind, "{way}");
         assert_eq!(kind_of(share.remove_file(&[way, "f"], &allow)), kind, "{way}");
         assert_eq!(kind_of(share.remove_dir(&[way, "sub"], &allow)), kind, "{way}");
         assert_eq!(kind_of(share.remove_dir(&[way, "inside"], &allow)), kind, "{way}");
@@ -124,13 +124,13 @@ fn an_unfinished_file_is_removed_but_not_one_swapped_in_at_its_name() {
     let root = tempfile::tempdir().expect("a folder");
     let share = share(&root);
 
-    let mut made = share.create_file(&["half"], &allow).expect("a new file");
+    let mut made = share.create_file(&["half"], None).expect("a new file");
     made.write_all(b"some of it").expect("write");
     drop(made);
 
     assert!(!root.path().join("half").exists());
 
-    let mut made = share.create_file(&["swapped"], &allow).expect("a new file");
+    let mut made = share.create_file(&["swapped"], None).expect("a new file");
     made.write_all(b"mine").expect("write");
     fs::remove_file(root.path().join("swapped")).expect("someone removes it");
     fs::write(root.path().join("swapped"), b"someone else's").expect("and puts their own");
@@ -145,7 +145,7 @@ fn finish_keeps_nine_bits_sets_the_time_and_keeps_the_file() {
     fs::create_dir(root.path().join("in")).expect("folder");
     let share = share(&root);
 
-    let mut made = share.create_file(&["in", "f"], &allow).expect("a new file");
+    let mut made = share.create_file(&["in", "f"], None).expect("a new file");
     made.write_all(b"hello ").expect("write");
     made.write_all(b"world").expect("write");
     let written = made.finish(0o4755, Some(1_000_000_000), true).expect("finish");
@@ -162,7 +162,7 @@ fn finish_keeps_nine_bits_sets_the_time_and_keeps_the_file() {
     assert_eq!(mode_of(&path), 0o755);
     assert_eq!(fs::metadata(&path).expect("metadata").mtime(), 1_000_000_000);
 
-    let without = share.create_file(&["in", "g"], &allow).expect("a new file");
+    let without = share.create_file(&["in", "g"], None).expect("a new file");
     let written = without.finish(0o640, None, false).expect("finish");
 
     assert_eq!(written.meta.mode, Some(0o640));
@@ -194,7 +194,7 @@ fn a_file_is_not_removed_as_a_folder_and_a_full_folder_is_not_empty() {
     assert!(root.path().join("full/inner").is_dir());
     assert!(root.path().join("file").is_file());
 
-    let id = share.make_dir(&["scratch"], 0o755, &allow).expect("a folder");
+    let id = share.make_dir(&["scratch"], 0o755, None).expect("a folder");
     assert_eq!(share.remove_dir(&["scratch"], &allow).expect("removed"), id);
     assert!(!root.path().join("scratch").exists());
     share.remove_dir(&["empty"], &allow).expect("removed");
@@ -282,7 +282,7 @@ fn a_refused_may_changes_nothing() {
     assert_eq!(mode_of(&root.path().join("d")), before);
 
     // `may` is asked about the very item, by what it is.
-    let mine = share.make_dir(&["mine"], 0o755, &allow).expect("made");
+    let mine = share.make_dir(&["mine"], 0o755, None).expect("made");
     let only_mine = |id: &ItemId| *id == mine;
 
     assert!(is_refused(&share.remove_dir(&["d"], &only_mine).error("not mine")));
@@ -366,22 +366,22 @@ fn a_new_folder_has_its_mode_and_an_id_and_replaces_nothing() {
     symlink("elsewhere", root.path().join("link")).expect("link");
     let share = share(&root);
 
-    let id = share.make_dir(&["closed"], 0o500, &allow).expect("a folder");
+    let id = share.make_dir(&["closed"], 0o500, None).expect("a folder");
 
     assert_eq!(mode_of(&root.path().join("closed")) & 0o777, 0o500 & !umask());
     assert_eq!(share.remove_dir(&["closed"], &allow).expect("removed"), id);
     assert!(!root.path().join("closed").exists());
-    share.make_dir(&["closed"], 0o500, &allow).expect("a folder again");
+    share.make_dir(&["closed"], 0o500, None).expect("a folder again");
     for taken in ["file", "link", "closed"] {
         assert_eq!(
-            kind_of(share.make_dir(&[taken], 0o755, &allow)),
+            kind_of(share.make_dir(&[taken], 0o755, None)),
             ErrorKind::AlreadyExists,
             "{taken}"
         );
     }
-    assert_eq!(kind_of(share.make_dir(&[], 0o755, &allow)), ErrorKind::InvalidInput);
+    assert_eq!(kind_of(share.make_dir(&[], 0o755, None)), ErrorKind::InvalidInput);
     assert_eq!(
-        kind_of(share.make_dir(&["missing", "x"], 0o755, &allow)),
+        kind_of(share.make_dir(&["missing", "x"], 0o755, None)),
         ErrorKind::NotFound
     );
     assert!(!root.path().join("elsewhere").exists());
@@ -395,7 +395,7 @@ fn the_inbox_is_made_one_level_private_and_a_link_or_file_there_is_refused() {
 
     let made = ShareRoot::open_or_make_no_follow(&inbox, &hidden).expect("made");
     assert_eq!(mode_of(&inbox), 0o700 & !umask());
-    made.create_file(&["a"], &allow).expect("writable");
+    made.create_file(&["a"], None).expect("writable");
 
     // Opening it again takes it as it is.
     fs::write(inbox.join("kept"), b"kept").expect("file");
@@ -456,7 +456,7 @@ fn the_space_of_the_disk_is_told_for_the_root_and_for_a_file() {
     let (free, total) = share.free_space().expect("space");
     assert!(total > 0 && free <= total);
 
-    let made = share.create_file(&["f"], &allow).expect("a new file");
+    let made = share.create_file(&["f"], None).expect("a new file");
     let (free, total) = made.free_space().expect("space");
     assert!(total > 0 && free <= total);
 }

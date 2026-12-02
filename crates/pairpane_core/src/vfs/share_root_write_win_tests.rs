@@ -22,7 +22,7 @@ fn error_of<T>(result: io::Result<T>) -> io::Error {
 fn with_a_file_made() -> (tempfile::TempDir, ShareRoot, ItemId) {
     let root = tempfile::tempdir().expect("a folder");
     let share = share(&root);
-    let made = share.create_file(&["mine.txt"], &allow).expect("a new file");
+    let made = share.create_file(&["mine.txt"], None).expect("a new file");
     let id = made.id().clone();
     made.finish(0o600, None, false).expect("kept");
 

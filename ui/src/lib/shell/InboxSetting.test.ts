@@ -25,7 +25,7 @@ describe('InboxSetting', () => {
   it('says what the folder is for and shows where it is', async () => {
     await open(standard);
 
-    expect(screen.getByText('Files that paired devices send to this computer land here.')).toBeInTheDocument();
+    expect(screen.getByText('Files that paired devices send to this computer land here. Every paired device can see what is in this folder.')).toBeInTheDocument();
     expect(folder()).toHaveTextContent('/home/me/Downloads/Pairpane');
   });
 

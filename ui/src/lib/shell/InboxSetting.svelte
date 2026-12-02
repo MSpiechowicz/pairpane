@@ -47,7 +47,7 @@
   });
 </script>
 
-<p class="note">Files that paired devices send to this computer land here.</p>
+<p class="note">Files that paired devices send to this computer land here. Every paired device can see what is in this folder.</p>
 <div class="inbox">
   <span>Inbox</span>
   <span class="dialog-path" aria-label="Inbox folder" title={inbox?.path ? displayName(inbox.path) : undefined}>

@@ -9,7 +9,8 @@
 //!
 //! An item is removed, renamed or given other permissions only when the caller's `may` allows that very item (it is
 //! asked by [`ItemId`], right before the system call, on the folder the item is in). A new file or folder is made in a
-//! folder below the root only when the caller's `parent_may` allows that folder (the root itself is not asked about). A
+//! folder below the root only when the caller's `parent_may`, if it gives one, allows that folder (the root itself is not
+//! asked about). A
 //! `may` that says no is an error with the kind `PermissionDenied` that [`is_refused`] tells from the system's own
 //! `PermissionDenied`.
 //!
@@ -162,8 +163,9 @@ impl ShareRoot {
 
     /// Makes the new file `names` lead to, readable by its owner only and empty. The folders on the way must be there.
     /// Anything at the name, a link too, is `AlreadyExists`. `names` is not empty. When the file is not at the top of the
-    /// root, `parent_may` is asked about the folder it is made in, right before it is made.
-    pub fn create_file(&self, names: &[&str], parent_may: &dyn Fn(&ItemId) -> bool) -> io::Result<NewFile> {
+    /// root and `parent_may` is given, it is asked about the folder the file is made in, right before it is made; none
+    /// means any folder will do, and the folder's id is not even read.
+    pub fn create_file(&self, names: &[&str], parent_may: Option<&dyn Fn(&ItemId) -> bool>) -> io::Result<NewFile> {
         let (parent, name) = self.parent_and_name(names)?;
         self.allow_parent(&parent, names, parent_may)?;
 
@@ -180,15 +182,29 @@ impl ShareRoot {
 
     /// Makes the folder `names` lead to, with the permissions `mode` (the low nine bits are used), and gives its id. Anything
     /// at the name is `AlreadyExists`. `names` is not empty. `parent_may` is asked as for [`ShareRoot::create_file`].
-    pub fn make_dir(&self, names: &[&str], mode: u32, parent_may: &dyn Fn(&ItemId) -> bool) -> io::Result<ItemId> {
+    pub fn make_dir(
+        &self,
+        names: &[&str],
+        mode: u32,
+        parent_may: Option<&dyn Fn(&ItemId) -> bool>,
+    ) -> io::Result<ItemId> {
         let (parent, name) = self.parent_and_name(names)?;
         self.allow_parent(&parent, names, parent_may)?;
 
         below_write::make_dir(&parent, name, mode).map_err(kept)
     }
 
-    /// Asks `parent_may` about `parent`, the folder the entry `names` lead to is made in, unless that is the root itself.
-    fn allow_parent(&self, parent: &Folder, names: &[&str], parent_may: &dyn Fn(&ItemId) -> bool) -> io::Result<()> {
+    /// Asks `parent_may` about `parent`, the folder the entry `names` lead to is made in, unless that is the root itself or
+    /// there is no `parent_may` (nothing is read of the folder then).
+    fn allow_parent(
+        &self,
+        parent: &Folder,
+        names: &[&str],
+        parent_may: Option<&dyn Fn(&ItemId) -> bool>,
+    ) -> io::Result<()> {
+        let Some(parent_may) = parent_may else {
+            return Ok(());
+        };
         if names.len() < 2 {
             return Ok(());
         }

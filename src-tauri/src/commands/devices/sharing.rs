@@ -31,6 +31,10 @@ pub(super) trait Prompts: Send + Sync {
     /// computer.
     fn pick_inbox(&self) -> Option<PathBuf>;
 
+    /// Whether the user lets `folder`, which already has files in it, be the Inbox, which every paired device can look into and
+    /// add files to.
+    fn allow_inbox(&self, folder: &str) -> bool;
+
     /// Whether the user lets the device `name` reach every file of this computer, and change and delete them.
     fn allow_full_access(&self, name: &str) -> bool;
 
@@ -73,6 +77,10 @@ impl Prompts for Native {
         self.pick("Choose the Inbox folder")
     }
 
+    fn allow_inbox(&self, folder: &str) -> bool {
+        ask_user(&self.0, inbox_question(folder))
+    }
+
     fn allow_full_access(&self, name: &str) -> bool {
         ask_user(&self.0, full_access_question(name))
     }
@@ -91,6 +99,13 @@ impl Prompts for Native {
 pub(super) fn full_access_question(name: &str) -> String {
     format!(
         "Let {name} see your home folder and the whole disk, and change and delete files there? That is as powerful as letting it run programs as you. Only do this for a device you fully trust."
+    )
+}
+
+/// The question about using a folder that is not empty as the Inbox.
+pub(super) fn inbox_question(folder: &str) -> String {
+    format!(
+        "{folder} already has files in it. Every paired device can see what is in the Inbox and add files to it. Use it as the Inbox?"
     )
 }
 

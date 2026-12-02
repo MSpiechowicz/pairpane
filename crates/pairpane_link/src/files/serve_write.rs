@@ -76,11 +76,29 @@ pub(super) fn may<'a>(
     }
 }
 
+/// What [`parent_may`] says: whether a folder may have new things made in it.
+pub(super) type ParentMay<'a> = Box<dyn Fn(&ItemId) -> bool + 'a>;
+
 /// What a device may make new files and folders in, below the top of a root: in a drop box, a folder the device made (a
 /// folder that was there before, or that another device made, is not one: the Inbox may be a folder that holds more than
-/// what is received).
-pub(super) fn parent_may<'a>(ctx: &'a Ctx, node: &'a EndpointId, rights: Rights) -> impl Fn(&ItemId) -> bool + 'a {
-    move |id| is_allowed(ctx, node, rights, id)
+/// what is received). `None` for a root where any folder will do, so that the folder is not even looked at.
+pub(super) fn parent_may<'a>(ctx: &'a Ctx, node: &'a EndpointId, rights: Rights) -> Option<ParentMay<'a>> {
+    if rights != Rights::DropBox {
+        return None;
+    }
+
+    Some(Box::new(move |id| is_allowed(ctx, node, rights, id)))
+}
+
+/// Whether the device still has what a request that is on its way to the disk was granted: the same folder under the same
+/// name, with the same rights, and the device still paired. Told from memory alone, right before the call that changes the
+/// disk, so a change that waited (a busy disk, an answer given up) after the device lost the right does not land.
+fn still_granted(ctx: &Ctx, node: &EndpointId, root: &Root) -> Result<(), WireError> {
+    if access::rights_now(ctx, node, root) == Some(root.rights) {
+        Ok(())
+    } else {
+        Err(WireError::PermissionDenied)
+    }
 }
 
 /// Whether the device may change, or make something in, the item `id` of a root with `rights`: anything in a root that is
@@ -163,14 +181,17 @@ pub(super) async fn mkdir(
             return Err(WireError::Busy);
         }
 
+        // Looked at before the Inbox may be made, so a withdrawn grant does not leave one at the old place.
+        still_granted(&work_ctx, &work_node, &root)?;
         let share = access::open_for_new(&root)?;
         if space::folder_is_low(&work_ctx, &share, &refs(&names)) {
             return Err(WireError::NoSpace);
         }
 
         let allowed = parent_may(&work_ctx, &work_node, root.rights);
+        still_granted(&work_ctx, &work_node, &root)?;
         let id = share
-            .make_dir(&refs(&names), mode, &allowed)
+            .make_dir(&refs(&names), root.rights.folder_mode(mode), allowed.as_deref())
             .map_err(|error| why(&error))?;
         if drop_box {
             work_ctx.made.add(&work_node, id);
@@ -184,7 +205,8 @@ pub(super) async fn mkdir(
 }
 
 /// Makes the change `work` to what `path` names, as far as the root allows, and answers `done`. `work` is given the root,
-/// the names below it, what the device may change there, and what is to be told of the items that are made, removed or renamed.
+/// the names below it, what the device may change there, and what is to be told of the items that are made, removed or
+/// renamed, with what the device may do in the root. What the device may do is looked at again right before `work`.
 async fn change<F>(
     ctx: &Arc<Ctx>,
     node: &EndpointId,
@@ -194,7 +216,9 @@ async fn change<F>(
     work: F,
 ) -> Result<(), Stop>
 where
-    F: FnOnce(&ShareRoot, &[&str], &dyn Fn(&ItemId) -> bool, (&Ctx, &EndpointId)) -> io::Result<()> + Send + 'static,
+    F: FnOnce(&ShareRoot, &[&str], &dyn Fn(&ItemId) -> bool, (&Ctx, &EndpointId, Rights)) -> io::Result<()>
+        + Send
+        + 'static,
 {
     let Target { root, names } = Target::of(path, roots)?;
     let (work_ctx, work_node) = (Arc::clone(ctx), *node);
@@ -203,8 +227,9 @@ where
         let share = open_existing(&root)?;
         let uploading = Cell::new(false);
         let allowed = may(&work_ctx, &work_node, root.rights, &uploading);
+        still_granted(&work_ctx, &work_node, &root)?;
 
-        work(&share, &refs(&names), &allowed, (&work_ctx, &work_node))
+        work(&share, &refs(&names), &allowed, (&work_ctx, &work_node, root.rights))
             .map_err(|error| why_not_changed(&error, &uploading))
     })
     .await??;
@@ -226,7 +251,7 @@ pub(super) async fn remove(
         roots,
         path,
         out,
-        move |share, names, allowed, (ctx, node)| {
+        move |share, names, allowed, (ctx, node, _)| {
             let id = if folder {
                 share.remove_dir(names, allowed)
             } else {
@@ -256,7 +281,7 @@ pub(super) async fn rename(
         roots,
         path,
         out,
-        move |share, names, allowed, (ctx, node)| {
+        move |share, names, allowed, (ctx, node, _)| {
             let (from, now) = share.rename(names, &to, allowed)?;
             ctx.made.renamed(node, &from, now);
 
@@ -274,8 +299,15 @@ pub(super) async fn set_folder_meta(
     (path, mode, modified): (&str, u32, Option<u32>),
     out: &mut Out,
 ) -> Result<(), Stop> {
-    change(ctx, node, roots, path, out, move |share, names, allowed, _| {
-        share.set_folder_meta(names, mode, modified, allowed)
-    })
+    change(
+        ctx,
+        node,
+        roots,
+        path,
+        out,
+        move |share, names, allowed, (_, _, rights)| {
+            share.set_folder_meta(names, rights.folder_mode(mode), modified, allowed)
+        },
+    )
     .await
 }

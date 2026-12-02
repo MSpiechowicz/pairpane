@@ -344,7 +344,7 @@ impl Task {
         let share = access::open_for_new(&self.root)?;
         let allowed = parent_may(&self.ctx, &self.node, self.root.rights);
         let file = share
-            .create_file(&refs(&self.names), &allowed)
+            .create_file(&refs(&self.names), allowed.as_deref())
             .map_err(|error| why(&error))?;
 
         if self.space_is_low(&file, 0) {
@@ -404,13 +404,10 @@ impl Task {
                     }
 
                     // A file from another computer is known as one, and in a drop box it is not made one that runs: a device
-                    // makes its files as it likes, but a drop box keeps the execute bits off them.
+                    // makes its files as it likes, but a drop box keeps the execute bits and the write of the group and the
+                    // others off them.
                     file.mark_downloaded();
-                    let mode = if self.root.rights == Rights::DropBox {
-                        end.mode & 0o666
-                    } else {
-                        end.mode
-                    };
+                    let mode = self.root.rights.file_mode(end.mode);
 
                     return file.finish(mode, end.modified, end.sync).map_err(|error| why(&error));
                 }

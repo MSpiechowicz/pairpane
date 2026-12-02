@@ -10,10 +10,6 @@ use pretty_assertions::assert_eq;
 use crate::vfs::share_root::{ItemId, ShareRoot, is_refused};
 use crate::vfs::share_root_tests::share;
 
-fn allow(_: &ItemId) -> bool {
-    true
-}
-
 fn is_refusal<T>(result: io::Result<T>) -> bool {
     result.is_err_and(|error| is_refused(&error))
 }
@@ -23,21 +19,25 @@ fn a_new_file_or_folder_is_made_below_the_top_only_in_a_folder_the_caller_allows
     let root = tempfile::tempdir().expect("a folder");
     fs::create_dir_all(root.path().join("foreign/deeper")).expect("folders");
     let share = share(&root);
-    let mine = share.make_dir(&["mine"], 0o755, &allow).expect("made at the top");
+    let mine = share.make_dir(&["mine"], 0o755, None).expect("made at the top");
     let only_mine = |id: &ItemId| *id == mine;
     let never = |_: &ItemId| -> bool { panic!("the root itself is not asked about") };
 
     // The top of the root is not asked about.
-    share.make_dir(&["top"], 0o755, &never).expect("a folder at the top");
-    share.create_file(&["top.txt"], &never).expect("a file at the top");
+    share
+        .make_dir(&["top"], 0o755, Some(&never))
+        .expect("a folder at the top");
+    share
+        .create_file(&["top.txt"], Some(&never))
+        .expect("a file at the top");
 
     // A folder that is not the caller's: nothing is made, and the refusal is the caller's.
-    assert!(is_refusal(share.make_dir(&["foreign", "x"], 0o755, &only_mine)));
-    assert!(is_refusal(share.create_file(&["foreign", "x.txt"], &only_mine)));
+    assert!(is_refusal(share.make_dir(&["foreign", "x"], 0o755, Some(&only_mine))));
+    assert!(is_refusal(share.create_file(&["foreign", "x.txt"], Some(&only_mine))));
     assert!(is_refusal(share.make_dir(
         &["foreign", "deeper", "x"],
         0o755,
-        &only_mine
+        Some(&only_mine)
     )));
     assert!(!root.path().join("foreign/x").exists());
     assert!(!root.path().join("foreign/x.txt").exists());
@@ -45,16 +45,18 @@ fn a_new_file_or_folder_is_made_below_the_top_only_in_a_folder_the_caller_allows
 
     // The caller's own folder takes new things, and so does what is made in it.
     share
-        .make_dir(&["mine", "inner"], 0o755, &only_mine)
+        .make_dir(&["mine", "inner"], 0o755, Some(&only_mine))
         .expect("in my folder");
-    let file = share.create_file(&["mine", "f.txt"], &only_mine).expect("in my folder");
+    let file = share
+        .create_file(&["mine", "f.txt"], Some(&only_mine))
+        .expect("in my folder");
     file.finish(0o600, None, false).expect("kept");
     assert!(root.path().join("mine/inner").is_dir());
     assert!(root.path().join("mine/f.txt").is_file());
 
     // What the system refuses is not told as the caller's refusal.
     let missing = share
-        .make_dir(&["nowhere", "x"], 0o755, &only_mine)
+        .make_dir(&["nowhere", "x"], 0o755, Some(&only_mine))
         .expect_err("no folder");
     assert_eq!(missing.kind(), ErrorKind::NotFound);
     assert!(!is_refused(&missing));
@@ -67,12 +69,12 @@ fn an_item_has_one_id_however_it_is_read() {
     let root = tempfile::tempdir().expect("a folder");
     let share = share(&root);
 
-    let file = share.create_file(&["f"], &allow).expect("a new file");
+    let file = share.create_file(&["f"], None).expect("a new file");
     let file_id = file.id().clone();
     file.finish(0o600, None, false).expect("kept");
-    let folder_id = share.make_dir(&["d"], 0o755, &allow).expect("a folder");
+    let folder_id = share.make_dir(&["d"], 0o755, None).expect("a folder");
     let closed_id = share
-        .make_dir(&["closed"], 0o000, &allow)
+        .make_dir(&["closed"], 0o000, None)
         .expect("a folder nobody may enter");
 
     assert_eq!(
@@ -87,7 +89,7 @@ fn an_item_has_one_id_however_it_is_read() {
     );
     // The folder as it is walked to is the one that was made, so it takes what its maker allows.
     share
-        .create_file(&["d", "x"], &|id| *id == folder_id)
+        .create_file(&["d", "x"], Some(&|id| *id == folder_id))
         .expect("walked to as the same folder")
         .finish(0o600, None, false)
         .expect("kept");
@@ -106,7 +108,7 @@ fn an_item_has_one_id_however_it_is_read() {
 fn a_new_file_in_the_place_of_a_deleted_one_is_not_the_one_that_was_made() {
     let root = tempfile::tempdir().expect("a folder");
     let share = share(&root);
-    let first = share.create_file(&["a"], &allow).expect("a new file");
+    let first = share.create_file(&["a"], None).expect("a new file");
     let first_id = first.id().clone();
     first.finish(0o600, None, false).expect("kept");
     let first_inode = fs::metadata(root.path().join("a")).expect("file").ino();
@@ -118,7 +120,7 @@ fn a_new_file_in_the_place_of_a_deleted_one_is_not_the_one_that_was_made() {
     for round in 0..50 {
         std::thread::sleep(std::time::Duration::from_millis(15));
         let name = format!("b{round}");
-        let file = share.create_file(&[name.as_str()], &allow).expect("a new file");
+        let file = share.create_file(&[name.as_str()], None).expect("a new file");
         let id = file.id().clone();
         file.finish(0o600, None, false).expect("kept");
         if fs::metadata(root.path().join(&name)).expect("file").ino() == first_inode {
@@ -139,7 +141,7 @@ fn a_new_file_in_the_place_of_a_deleted_one_is_not_the_one_that_was_made() {
 fn a_file_is_marked_as_downloaded_and_is_kept_with_its_content() {
     let root = tempfile::tempdir().expect("a folder");
     let share = share(&root);
-    let mut file = share.create_file(&["got.bin"], &allow).expect("a new file");
+    let mut file = share.create_file(&["got.bin"], None).expect("a new file");
 
     file.write_all(b"bytes").expect("written");
     file.mark_downloaded();
@@ -193,4 +195,22 @@ fn the_space_of_a_new_folder_is_that_of_the_folder_it_is_made_in() {
             .kind(),
         ErrorKind::NotFound
     );
+}
+
+/// A folder whose id could not be read right after it was made is not left behind: the caller is told it failed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_folder_whose_id_cannot_be_read_is_not_left_behind() {
+    use crate::ops::below_write::FAIL_NEW_FOLDER_ID;
+
+    let root = tempfile::tempdir().expect("a folder");
+    let share = share(&root);
+
+    FAIL_NEW_FOLDER_ID.with(|fail| fail.set(true));
+    share.make_dir(&["orphan"], 0o755, None).expect_err("told to fail");
+
+    assert!(!root.path().join("orphan").exists());
+    share
+        .make_dir(&["orphan"], 0o755, None)
+        .expect("the name is free again");
 }

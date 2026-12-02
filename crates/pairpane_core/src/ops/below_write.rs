@@ -205,16 +205,32 @@ pub(crate) fn make_dir(parent: &Folder, name: &str, mode: u32) -> io::Result<Ite
     )
     .map_err(io::Error::from)?;
 
-    new_folder_id(parent, name)
+    // A folder that cannot be told by its id is not left behind: the caller was told it failed and knows nothing of it.
+    new_folder_id(parent, name).inspect_err(|_| {
+        let _ = unlinkat(parent, name, AtFlags::REMOVEDIR);
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    /// Makes the next [`new_folder_id`] of this thread fail, as a test says (a disk that cannot be read right after it was
+    /// written to).
+    pub(crate) static FAIL_NEW_FOLDER_ID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The id of the folder just made as `name` of `parent`. Linux: the folder is opened by its name without following a link
-/// and told by its handle (`O_PATH`, which a folder without access for its owner, as `mode` may ask for, allows), so what is
-/// told is the folder that is there, never one swapped in at the name. Elsewhere it is looked at by its name, so a folder
-/// swapped in at the name in that instant would give its id: the residual of those systems.
+/// (`O_PATH`, which a folder without access for its owner, as `mode` may ask for, allows) and told by that handle. The open
+/// is still a look by name after `mkdirat`, so it does not prove that the folder is the one that was made: a racer of the same
+/// user on this computer who swaps another folder in at the name in that instant gets its id told. Elsewhere it is looked at
+/// by its name too, the same residual.
 #[cfg(target_os = "linux")]
 fn new_folder_id(parent: &Folder, name: &str) -> io::Result<ItemId> {
     use rustix::fs::{Mode, OFlags, openat};
+
+    #[cfg(test)]
+    if FAIL_NEW_FOLDER_ID.with(|fail| fail.replace(false)) {
+        return Err(refusal(io::ErrorKind::Other, "told to fail by a test"));
+    }
 
     let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let opened = openat(parent, name, flags, Mode::empty()).map_err(io::Error::from)?;

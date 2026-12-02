@@ -46,6 +46,20 @@ pub(super) enum Rights {
     Full,
 }
 
+impl Rights {
+    /// The permissions a device may give a folder it makes or changes here: in a drop box, nothing that lets the group or the
+    /// others write in it (a folder that is shared by what the Inbox is, not by what the sender asks).
+    pub(super) fn folder_mode(self, mode: u32) -> u32 {
+        if self == Self::DropBox { mode & 0o755 } else { mode }
+    }
+
+    /// The permissions a device may give a file it sends here: in a drop box, no execute bit (a file from another computer is
+    /// not made one that runs) and nothing that lets the group or the others write to it.
+    pub(super) fn file_mode(self, mode: u32) -> u32 {
+        if self == Self::DropBox { mode & 0o644 } else { mode }
+    }
+}
+
 /// One folder a device is shown at the top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Root {

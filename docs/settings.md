@@ -193,9 +193,10 @@ What a device can do on **this** computer is set per device: Devices screen, the
 
 - **Inbox only** (the default): the Inbox is a drop box. The device can add new files and folders at its top level
   and inside folders it made there itself (not inside folders that were already there or that another device made).
-  Files it sends there lose their "executable" permission. It can rename,
+  Files it sends there lose their "executable" permission, and on macOS and Linux nothing it makes there can be written by
+  other users of this computer (on Windows, items take the Inbox folder's own permissions). It can rename,
   delete or replace only what it put there itself, and only until it has been idle for an hour, its own sharing was
-  changed, the Inbox was moved, or it was unpaired; after that the items stay but the device can no longer change
+  changed, the Inbox was moved, it was unpaired, or Pairpane was restarted; after that the items stay but the device can no longer change
   them. A device can own up to 1,000,000 new items at a time; past that it is told it is busy. Browsing never
   creates the Inbox; while it is missing the device sees it empty.
 - **Selected folders**: folders added with the system folder picker, each **Read only** or **Read & write**. In a
@@ -221,14 +222,18 @@ right to write while it is sending a file, the transfer stops, usually within ab
 Unpairing a device removes its sharing and closes its connections. Links (symlinks, junctions) inside shared folders are never followed, and Pairpane's own link data
 folder (the device key, the paired devices and the sharing settings) is never visible to a device, even with Full access.
 Those hidden folders (the link data folder, and `/proc`, `/sys`, `/dev` and, under "Computer", `/run`) also can't be
-written: a device can't create, delete, rename or change anything in them or on the way to them.
+written: a device can't create, delete, rename or change anything in them. With Full access, or a read & write folder
+that holds them, a device can still rename a folder that holds them, which is part of why that much access is like
+letting it run programs as you.
 
 ### The Inbox location
 
-The Inbox is `~/Downloads/Pairpane` by default. Pairpane creates it, as a private folder, only when a device first sends a
+The Inbox is a `Pairpane` folder in your Downloads folder by default. Pairpane creates it, as a private folder, only when a device first sends a
 file or makes a folder there, never by browsing. To use another folder, open Settings, then Devices, then Inbox, and choose **Change…**;
 **Reset to default** goes back. Your home folder, a folder that holds it, and the top of a disk cannot be the Inbox
-("That folder cannot be the Inbox."). The new location applies to the next request. If a link or a file is at the Inbox path,
+("That folder cannot be the Inbox."). Every paired device can see what is in the Inbox, so when the folder you
+choose already has files in it, Pairpane asks first; if you decline, the Inbox is not changed. Do not choose a folder
+whose files run on their own, such as a startup or autostart folder. The new location applies to the next request. If a link or a file is at the Inbox path,
 it is not followed and the device's writes there fail.
 
 ### Free space
@@ -240,7 +245,8 @@ removed.
 
 ### Limits
 
-- If a device loses its ownership in the middle of a job (idle for an hour, its sharing changed, the Inbox moved), a partial
+- If a device loses its ownership in the middle of a job (idle for an hour, its sharing changed, the Inbox moved,
+  Pairpane restarted), a partial
   `.pairpane-…part` file can remain in the Inbox.
 - A device with write access can still fill the disk down to the free-space limit above.
 - On Windows the walk to a folder is based on paths, not on open folders, so a folder swapped for a link at the same
@@ -250,7 +256,11 @@ removed.
   that keeps no creation time, a file that takes the place of a removed one can be taken for it.
 - The count of free inodes is not checked; a device can still make many small files until the disk is full of them.
 - The name of a hidden item can show up as "already exists" when a device tries to create something with that name.
-- Moving files out of a device's Inbox copies them, but the originals cannot be removed.
+- Moving files out of a device's Inbox copies them, but the originals that this computer did not put there itself
+  cannot be removed.
+- A rename, delete or new folder that is already under way on a disk that hangs can still land after the device's access
+  was taken away; every change is looked at again right before it starts.
+- Choosing a folder that cannot be the Inbox (such as your home folder) may first ask whether to use it, and then refuse.
 - A transfer that is cut off by a dropped connection starts again from the beginning; resuming is not there yet.
 
 ### Settings file and access
