@@ -1,3 +1,10 @@
+# [0.48.0](https://github.com/MSpiechowicz/pairpane/compare/v0.47.0...v0.48.0) (2026-12-03)
+
+
+### Features
+
+* **link:** keep the clipboard in step with a paired device (#29 part 2) (#108) ([2c80cc8](https://github.com/MSpiechowicz/pairpane/commit/2c80cc81eea1351b37563d301145328ed14f8a08)), closes [#29](https://github.com/MSpiechowicz/pairpane/issues/29)
+
 # [0.47.0](https://github.com/MSpiechowicz/pairpane/compare/v0.46.0...v0.47.0) (2026-12-03)
 
 
