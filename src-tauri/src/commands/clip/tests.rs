@@ -8,27 +8,27 @@ use std::time::Duration;
 
 use pairpane_core::model::{ClipKind, ClipSent, IpcErrorCode};
 use pairpane_core::view::thumb::Picture;
-use pairpane_link::{ClipContent, ClipRefusal, ClipSink, Error, Wanted};
+use pairpane_link::{ClipContent, ClipOrigin, ClipRefusal, ClipSink, Error, Wanted};
 use tauri::async_runtime::block_on;
 
-use super::{send, send_failure};
-use crate::clipboard::backend::{Backend, Failure};
+use super::{manual_failure, send, send_by_marks, send_failure};
+use crate::clipboard::backend::{Backend, Concealment, Failure};
 use crate::clipboard::fake::{Fake, Told, Written};
 use crate::clipboard::sink::AppSink;
 use crate::clipboard::thread::ClipboardThread;
 use crate::commands::devices::fixtures::{PEER_NAME, Rig};
 use crate::error::{CommandError, CommandResult};
 
-/// The sink of the device that is sent to: what it is given, by whom.
+/// The sink of the device that is sent to: what it is given, by whom, and how it was sent.
 #[derive(Default)]
-struct Recorder(Mutex<Vec<(String, ClipContent)>>);
+struct Recorder(Mutex<Vec<(String, ClipContent, ClipOrigin)>>);
 
 impl ClipSink for Recorder {
-    fn put(&self, from_name: &str, clip: ClipContent, _wanted: &Wanted) -> Result<(), ClipRefusal> {
+    fn put(&self, from_name: &str, clip: ClipContent, origin: ClipOrigin, _wanted: &Wanted) -> Result<(), ClipRefusal> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((from_name.to_owned(), clip));
+            .push((from_name.to_owned(), clip, origin));
 
         Ok(())
     }
@@ -36,7 +36,22 @@ impl ClipSink for Recorder {
 
 impl Recorder {
     fn taken(&self) -> Vec<(String, ClipContent)> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(name, clip, _)| (name.clone(), clip.clone()))
+            .collect()
+    }
+
+    /// How each clipboard was sent.
+    fn origins(&self) -> Vec<ClipOrigin> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(_, _, origin)| *origin)
+            .collect()
     }
 }
 
@@ -76,6 +91,94 @@ fn a_text_is_sent_and_the_device_is_given_it_with_the_name_of_this_computer() {
         recorder.taken(),
         [("Desk".to_owned(), ClipContent::Text("hello".to_owned()))]
     );
+}
+
+#[test]
+fn a_clipboard_is_sent_as_a_secret_when_it_is_marked_or_not_known_not_to_be() {
+    for (concealment, concealed) in [
+        (Concealment::Plain, false),
+        (Concealment::Concealed, true),
+        (Concealment::Unknown, true),
+    ] {
+        let (rig, recorder) = receiving();
+        let clipboard = Fake::holding_text("hunter2");
+        clipboard.state().concealment = concealment;
+
+        sent(&rig, &clipboard).expect("sent");
+
+        assert_eq!(recorder.origins(), [ClipOrigin::Sent { concealed }], "{concealment:?}");
+    }
+}
+
+/// How a device that cannot take a secret (a Pairpane from before it) is sent a clipboard: which kinds of send were made.
+fn sent_to_an_old_device(marks: Concealment, then: Result<(), Error>) -> (Vec<&'static str>, Result<(), Error>) {
+    let calls = Mutex::new(Vec::new());
+    let note = |call: &'static str| calls.lock().unwrap_or_else(PoisonError::into_inner).push(call);
+
+    let result = block_on(send_by_marks(
+        marks,
+        || async {
+            note("secret");
+
+            Err(Error::NeedsUpdate)
+        },
+        || async {
+            note("ordinary");
+
+            then
+        },
+    ));
+    let calls = calls.into_inner().unwrap_or_else(PoisonError::into_inner);
+
+    (calls, result)
+}
+
+#[test]
+fn a_secret_for_a_device_that_cannot_take_one_is_not_sent_as_an_ordinary_clipboard() {
+    let (calls, result) = sent_to_an_old_device(Concealment::Concealed, Ok(()));
+
+    assert_eq!(calls, ["secret"]);
+    assert!(matches!(result, Err(Error::NeedsUpdate)), "{result:?}");
+    assert_eq!(
+        said(&manual_failure(&Error::NeedsUpdate, Concealment::Concealed, PEER_NAME)),
+        "Update Pairpane on Laptop to send it a password."
+    );
+}
+
+#[test]
+fn marks_that_were_not_known_do_not_make_the_user_update_a_device_that_cannot_take_a_secret() {
+    let (calls, result) = sent_to_an_old_device(Concealment::Unknown, Ok(()));
+
+    assert_eq!(
+        calls,
+        ["secret", "ordinary"],
+        "tried as a secret, then once as an ordinary one"
+    );
+    assert!(result.is_ok(), "{result:?}");
+
+    // Another failure of the first try is not retried, and a failure of the retry is told as it is.
+    let (calls, result) = sent_to_an_old_device(Concealment::Unknown, Err(Error::ClipNotAccepted));
+    assert_eq!(calls, ["secret", "ordinary"]);
+    assert_eq!(
+        said(&manual_failure(
+            &result.expect_err("refused"),
+            Concealment::Unknown,
+            PEER_NAME
+        )),
+        "Laptop doesn't accept clipboard from this computer."
+    );
+    assert_eq!(
+        said(&manual_failure(&Error::NeedsUpdate, Concealment::Unknown, PEER_NAME)),
+        "Update Pairpane on Laptop to send it the clipboard."
+    );
+}
+
+#[test]
+fn an_ordinary_clipboard_is_sent_as_one_and_only_once() {
+    let (calls, result) = sent_to_an_old_device(Concealment::Plain, Ok(()));
+
+    assert_eq!(calls, ["ordinary"]);
+    assert!(result.is_ok());
 }
 
 #[test]
@@ -199,7 +302,7 @@ fn a_clipboard_that_is_busy_with_other_work_is_told_to_be_tried_again() {
         .into_iter()
         .map(|text| {
             let thread = Arc::clone(&thread);
-            let writer = std::thread::spawn(move || thread.run(move |clipboard| clipboard.set_text(text)));
+            let writer = std::thread::spawn(move || thread.run(move |clipboard| clipboard.set_text(text, false)));
             std::thread::sleep(Duration::from_millis(100));
 
             writer

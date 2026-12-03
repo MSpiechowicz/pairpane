@@ -26,6 +26,8 @@
   /** Whether a folder that is added may be changed by the device too. */
   let writable = $state(false);
   let choices = $state<HTMLElement>();
+  let acceptBox = $state<HTMLInputElement>();
+  let syncBox = $state<HTMLInputElement>();
 
   onMount(() => {
     void sharing.load();
@@ -33,10 +35,25 @@
     return () => sharing.close();
   });
 
-  /** A refused change leaves the box as it was. */
+  /** Each setting can change the other (and a refusal changes neither): both boxes show what the app says. */
+  function showClip() {
+    if (acceptBox) {
+      acceptBox.checked = sharing.clipAccept ?? false;
+    }
+
+    if (syncBox) {
+      syncBox.checked = sharing.clipSync ?? false;
+    }
+  }
+
   async function accept(box: HTMLInputElement) {
     await sharing.setClipAccept(box.checked);
-    box.checked = sharing.clipAccept ?? false;
+    showClip();
+  }
+
+  async function keepInStep(box: HTMLInputElement) {
+    await sharing.setClipSync(box.checked);
+    showClip();
   }
 
   /** A refused choice leaves the state as it was: the buttons say so too. */
@@ -112,11 +129,30 @@
         </fieldset>
       {/if}
 
-      <fieldset class="group">
+      <fieldset class="group choices">
         <legend>Clipboard</legend>
         <label class="check">
-          <input type="checkbox" checked={sharing.clipAccept} disabled={sharing.busy} onchange={(event) => accept(event.currentTarget)} />Accept clipboard from {displayName(device.name)}
+          <input
+            type="checkbox"
+            bind:this={acceptBox}
+            checked={sharing.clipAccept}
+            disabled={sharing.busy}
+            onchange={(event) => accept(event.currentTarget)}
+          />Accept clipboard from {displayName(device.name)}
         </label>
+        <div class="choice">
+          <label class="check">
+            <input
+              type="checkbox"
+              bind:this={syncBox}
+              checked={sharing.clipSync}
+              disabled={sharing.busy || !sharing.clipAccept}
+              aria-describedby="note-clip-sync"
+              onchange={(event) => keepInStep(event.currentTarget)}
+            />Keep clipboard in step with {displayName(device.name)}
+          </label>
+          <span class="note" id="note-clip-sync">Both computers must turn this on. Items marked as passwords are never sent. Larger items are asked about first.</span>
+        </div>
       </fieldset>
 
       <p class="note">Links inside shared folders are never followed. With Read &amp; write, the device can add, change and delete files there.</p>

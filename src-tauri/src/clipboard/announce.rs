@@ -1,10 +1,16 @@
-//! Telling the user that a clipboard came in. Its content is never part of it, so a clipboard that holds a secret is not
-//! shown on a screen that anybody can see: only who sent it and what kind of thing it is.
+//! Telling the user that a clipboard came in, and asking about one that is too large to be sent by itself. Its content is
+//! never part of either, so a clipboard that holds a secret is not shown on a screen that anybody can see: only who sent it
+//! (or who it would go to) and what kind of thing it is.
 //!
 //! With the window in front (visible and focused) the page is told over the channel it registered with `clip_subscribe`,
 //! and shows a toast. Otherwise, or when no page is listening, the system shows a notification: through
 //! `tauri-plugin-notification`, driven from here only (the webview is granted no permission of that plugin). A
-//! notification that cannot be shown is logged and ignored: the clipboard was received either way.
+//! notification that cannot be shown is logged and ignored: the clipboard was received either way. A clipboard that came
+//! in by itself (kept in step with a device) is told of to nobody: the sink does not call `received` for it.
+//!
+//! A question about a large clipboard is a card that stays in the page until it is answered or ends (the page is told over
+//! the same channel, always, and the window may be hidden with its page alive), and when the window is not in front the
+//! system also shows a notification, that says where to answer.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -19,6 +25,13 @@ use crate::window::MAIN_WINDOW;
 pub trait Announce: Send + Sync {
     /// `device` (its name) sent a clipboard of `content`, and it is now the clipboard of this computer.
     fn received(&self, device: &str, content: ClipKind);
+
+    /// The clipboard of this computer, `content` of `bytes`, is too large to be sent to `devices` (their names) without
+    /// asking, and the user is asked; `id` names the question.
+    fn asked(&self, id: u64, content: ClipKind, bytes: u64, devices: &[String]);
+
+    /// The question `id` is moot (the clipboard changed, or it was answered).
+    fn ask_gone(&self, id: u64);
 }
 
 /// The page's channel for clipboards that came in (the latest one it registered, as `menu_subscribe` keeps its own).
@@ -76,6 +89,31 @@ impl Announce for Announcer {
 
         self.surface
             .notify(&format!("Clipboard received from {device}"), kind_word(content));
+    }
+
+    fn asked(&self, id: u64, content: ClipKind, bytes: u64, devices: &[String]) {
+        let event = ClipEvent::Asking {
+            id,
+            content,
+            bytes,
+            devices: devices.to_vec(),
+        };
+        let shown = self.events.try_send(event);
+
+        // Where the user is looking at the app, the card is how they are asked; elsewhere (or with no page to show it) the
+        // notification is.
+        if shown && self.surface.in_front() {
+            return;
+        }
+
+        self.surface.notify(
+            "Large clipboard not sent",
+            &format!("Open Pairpane to send it to {}.", devices.join(", ")),
+        );
+    }
+
+    fn ask_gone(&self, id: u64) {
+        self.events.try_send(ClipEvent::AskGone { id });
     }
 }
 

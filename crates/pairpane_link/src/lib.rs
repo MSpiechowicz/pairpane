@@ -23,9 +23,19 @@
 //!    `files` module, ALPN [`FILES_ALPN`]).
 //! 5. [`Link::send_clip`] sends the clipboard (a [`ClipContent`]: text, formatted text or a picture) to a paired device,
 //!    which hands what it receives to the [`ClipSink`] the app gave [`Link::set_clip_sink`] (with a [`Wanted`] the sink
-//!    asks right before it writes, so nothing lands after the sender was told it failed or the device was unpaired); [`Link::clip_accept`] and
-//!    [`Link::set_clip_accept`] are which devices it takes it from, kept in [`ClipStore`] (the protocol is described in
-//!    the `clip` module, ALPN [`CLIP_ALPN`]). This crate never touches the system clipboard.
+//!    asks right before it writes, so nothing lands after the sender was told it failed or the device was unpaired, and a
+//!    [`ClipOrigin`] that says whether the user sent it, and whether as a secret ([`Link::send_clip_concealed`]), or it
+//!    came by itself); [`Link::clip_accept`] and [`Link::set_clip_accept`] are which devices it takes it from, kept in
+//!    [`ClipStore`] (the protocol is described in the `clip` module, ALPN [`CLIP_ALPN`]). This crate never touches the
+//!    system clipboard.
+//!
+//!    The clipboard can also be kept in step with a device without a command, when the user turns that on for the device
+//!    here and for this computer there ([`Link::clip_sync`] and [`Link::set_clip_sync`]; turning it on takes the
+//!    clipboard of the device too and turning that off turns it off). The app watches its clipboard for the devices of
+//!    [`Link::clip_sync_targets`] and sends each change with [`Link::send_clip_auto`], which looks again right before it
+//!    dials that the choice still stands ([`Error::ClipSyncOff`]); a device takes such a clipboard only when it keeps in
+//!    step with this one too. What was sent or kept in step is never sent on: the sink tells them from what the user
+//!    copied, which is for the app to keep apart.
 //! 6. [`Link::shutdown`].
 
 mod clip;
@@ -40,7 +50,9 @@ pub mod pairing;
 pub mod sharing;
 mod wire;
 
-pub use clip::{CLIP_ALPN, CLIP_FILE_NAME, ClipContent, ClipRefusal, ClipSetting, ClipSink, ClipStore, Wanted};
+pub use clip::{
+    CLIP_ALPN, CLIP_FILE_NAME, ClipContent, ClipOrigin, ClipRefusal, ClipSetting, ClipSink, ClipStore, Wanted,
+};
 pub use code::PairingCode;
 pub use devices::{Device, DeviceStore, MAX_NAME_CHARS, reset_devices};
 pub use error::{Error, Result};

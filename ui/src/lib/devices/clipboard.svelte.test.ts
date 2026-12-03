@@ -98,4 +98,65 @@ describe('ClipboardSend', () => {
 
     await expect(clipboard.subscribe()).resolves.toBeUndefined();
   });
+
+  describe('large clipboards that are kept in step', () => {
+    /** A subscribed store; `hear` is what the app sends on the channel. */
+    async function asked(answers: Parameters<typeof devicesBackend>[1] = {}) {
+      const w = world([laptop], answers);
+      await w.clipboard.subscribe();
+      const hear = (w.backend.calls('clip_subscribe')[0] as unknown as { onEvent: (event: ClipEvent) => void }).onEvent;
+
+      return { ...w, hear };
+    }
+
+    const asking = (id: number, devices = ['Laptop']): ClipEvent => ({ kind: 'asking', id, content: 'image', bytes: 12 * 1024 * 1024, devices });
+
+    it('keeps a question until it ends, one for each id, and says nothing yet', async () => {
+      const { clipboard, hear, say } = await asked();
+
+      hear(asking(1));
+      hear(asking(2, ['Laptop', 'Phone']));
+      hear(asking(1));
+
+      expect(clipboard.asking.map((ask) => ask.id)).toEqual([2, 1]);
+      expect(say).not.toHaveBeenCalled();
+
+      hear({ kind: 'askGone', id: 2 });
+      hear({ kind: 'askGone', id: 9 });
+
+      expect(clipboard.asking.map((ask) => ask.id)).toEqual([1]);
+    });
+
+    it('sends the large clipboard on a yes, says to whom and ends the question', async () => {
+      const { backend, clipboard, hear, say } = await asked({ clip_sync_large: () => ({ content: 'image' }) });
+      hear(asking(7, ['Laptop', 'Phone']));
+
+      await clipboard.answer(7, true);
+
+      expect(backend.calls('clip_sync_large')).toEqual([{ id: 7, send: true }]);
+      expect(say).toHaveBeenCalledExactlyOnceWith('Clipboard sent to Laptop and Phone.', false);
+      expect(clipboard.asking).toEqual([]);
+    });
+
+    it('sends nothing on a no, says nothing and ends the question', async () => {
+      const { backend, clipboard, hear, say } = await asked({ clip_sync_large: () => null });
+      hear(asking(7));
+
+      await clipboard.answer(7, false);
+
+      expect(backend.calls('clip_sync_large')).toEqual([{ id: 7, send: false }]);
+      expect(say).not.toHaveBeenCalled();
+      expect(clipboard.asking).toEqual([]);
+    });
+
+    it('shows why the sending failed and ends the question', async () => {
+      const { clipboard, hear, say } = await asked({ clip_sync_large: () => Promise.reject({ code: 'forbidden', message: 'The clipboard has changed.' }) });
+      hear(asking(7));
+
+      await clipboard.answer(7, true);
+
+      expect(say).toHaveBeenCalledExactlyOnceWith('The clipboard has changed.', true);
+      expect(clipboard.asking).toEqual([]);
+    });
+  });
 });

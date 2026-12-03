@@ -194,4 +194,57 @@ describe('the Sharing button of a device', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The clipboard setting could not be saved.');
     await waitFor(() => expect(box).not.toBeChecked());
   });
+
+  it('offers to keep the clipboards in step, off by default, with what it means', async () => {
+    await open();
+    const box = screen.getByRole('checkbox', { name: 'Keep clipboard in step with Laptop' });
+
+    expect(box).not.toBeChecked();
+    expect(box).toBeEnabled();
+    expect(box).toHaveAccessibleDescription(
+      'Both computers must turn this on. Items marked as passwords are never sent. Larger items are asked about first.',
+    );
+  });
+
+  it('saves keeping in step and shows it', async () => {
+    const { backend } = await open();
+    const box = screen.getByRole('checkbox', { name: 'Keep clipboard in step with Laptop' });
+
+    await fireEvent.click(box);
+
+    await waitFor(() => expect(backend.calls('devices_clip_sync_set')).toEqual([{ nodeId: ONE, sync: true }]));
+    await waitFor(() => expect(box).toBeChecked());
+    expect(screen.getByRole('checkbox', { name: 'Accept clipboard from Laptop' })).toBeChecked();
+  });
+
+  it('cannot keep in step while the clipboard is not accepted, and turning acceptance off ends it', async () => {
+    await open();
+    const accept = screen.getByRole('checkbox', { name: 'Accept clipboard from Laptop' });
+    const sync = screen.getByRole('checkbox', { name: 'Keep clipboard in step with Laptop' });
+    await fireEvent.click(sync);
+    await waitFor(() => expect(sync).toBeChecked());
+    await waitFor(() => expect(accept).toBeEnabled());
+
+    await fireEvent.click(accept);
+
+    await waitFor(() => expect(accept).not.toBeChecked());
+    expect(sync).not.toBeChecked();
+    expect(sync).toBeDisabled();
+  });
+
+  it('shows keeping in step as it was, with the reason, when it is refused', async () => {
+    await open(sharingOf(ONE), { devices_clip_sync_set: () => Promise.reject({ code: 'io', message: 'The clipboard setting could not be saved.' }) });
+    const box = screen.getByRole('checkbox', { name: 'Keep clipboard in step with Laptop' });
+
+    await fireEvent.click(box);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The clipboard setting could not be saved.');
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
+
+  it('starts with keeping in step on when the app says it is on', async () => {
+    await open(sharingOf(ONE), { devices_clip_sync: () => true });
+
+    expect(screen.getByRole('checkbox', { name: 'Keep clipboard in step with Laptop' })).toBeChecked();
+  });
 });

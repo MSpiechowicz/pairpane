@@ -6123,8 +6123,11 @@ name = "pairpane_app"
 version = "0.46.0"
 dependencies = [
  "arboard",
+ "clipboard-win",
  "getrandom 0.4.3",
  "image",
+ "objc2-app-kit",
+ "objc2-foundation",
  "pairpane_core",
  "pairpane_link",
  "pairpane_remote",
@@ -6146,6 +6149,8 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "wl-clipboard-rs",
+ "x11rb",
 ]
 
 [[package]]

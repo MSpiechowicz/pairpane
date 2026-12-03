@@ -2,7 +2,8 @@
 import type { ClipKind } from "./ClipKind";
 
 /**
- * What `clip_subscribe` delivers: a clipboard that a paired device sent and that this computer has put on its own.
+ * What `clip_subscribe` delivers: a clipboard that a paired device sent and that this computer has put on its own, and
+ * the questions the clipboard being kept in step asks the user (a large item is not sent before they say so).
  */
 export type ClipEvent = { "kind": "received", 
 /**
@@ -12,4 +13,24 @@ device: string,
 /**
  * What it holds.
  */
-content: ClipKind, };
+content: ClipKind, } | { "kind": "asking", 
+/**
+ * Names this question, so the answer and its end are matched to it.
+ */
+id: number, 
+/**
+ * What the clipboard holds.
+ */
+content: ClipKind, 
+/**
+ * How large it is, in bytes.
+ */
+bytes: number, 
+/**
+ * The names of the devices it would go to.
+ */
+devices: Array<string>, } | { "kind": "askGone", 
+/**
+ * The question that ended.
+ */
+id: number, };

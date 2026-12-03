@@ -80,6 +80,10 @@ pub fn command_error(error: &Error) -> CommandError {
             IpcErrorCode::Forbidden,
             "The other device does not accept clipboard from this computer.",
         ),
+        Error::ClipSyncOff => (
+            IpcErrorCode::Forbidden,
+            "The clipboard is not kept in step with that device on this computer.",
+        ),
         Error::ClipTooLarge => (IpcErrorCode::InvalidInput, "The clipboard is too large to send."),
         Error::ClipRejected => (IpcErrorCode::Io, "The other device could not use that clipboard."),
         Error::NeedsUpdate => (
@@ -119,7 +123,11 @@ pub fn error_kind(error: &Error) -> &'static str {
         Error::InvalidShare | Error::TooManyShares | Error::UnknownShare => "share",
         Error::SharingLocked => "sharing locked",
         Error::ClipLocked => "clipboard locked",
-        Error::ClipNotAccepted | Error::ClipTooLarge | Error::ClipRejected | Error::NeedsUpdate => "clipboard",
+        Error::ClipNotAccepted
+        | Error::ClipSyncOff
+        | Error::ClipTooLarge
+        | Error::ClipRejected
+        | Error::NeedsUpdate => "clipboard",
         Error::NotPairedThere | Error::Busy => "other device",
         Error::UnknownDevice => "unknown device",
         Error::Closed | Error::NoRuntime => "not running",

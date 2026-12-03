@@ -8,7 +8,7 @@ use std::time::Duration;
 use iroh::EndpointId;
 use tokio::sync::Semaphore;
 
-use super::{ClipSink, ClipStore};
+use super::{ClipOrigin, ClipSink, ClipStore};
 use crate::error::Result;
 use crate::files::Slots;
 use crate::link::ctx::{Ctx, lock};
@@ -49,7 +49,7 @@ pub(crate) struct Hooks {
 
 /// The clipboard side of the service.
 pub(crate) struct ClipState {
-    /// Who is accepted. Taken before the device list when both are held.
+    /// Who is accepted and who is kept in step. Taken before the device list when both are held.
     pub(crate) store: Mutex<ClipStore>,
     /// The clipboards each device is sending now.
     pub(crate) slots: Slots,
@@ -81,16 +81,36 @@ impl ClipState {
         lock(&self.sink).clone()
     }
 
-    /// The name of the device when it is paired and its clipboard is accepted, else `None`. Takes the locks of the
-    /// settings and of the device list, which a write waits on, so a task of the runtime calls it on a thread meant for
-    /// blocking work.
-    pub(super) fn allows(&self, ctx: &Ctx, node: &EndpointId) -> Option<String> {
+    /// The name of the device when it is paired and may send this computer a clipboard in the way `origin` says, else
+    /// `None`: a device that is accepted may send one on request, and an automatic one only when the clipboard is kept
+    /// in step with it too. Takes the locks of the settings and of the device list, which a write waits on, so a task of
+    /// the runtime calls it on a thread meant for blocking work.
+    pub(super) fn allows(&self, ctx: &Ctx, node: &EndpointId, origin: ClipOrigin) -> Option<String> {
         let store = lock(&self.store);
-        if !store.accepts(node) {
+        let taken = match origin {
+            ClipOrigin::Synced => store.syncs(node),
+            ClipOrigin::Sent { .. } => store.accepts(node),
+        };
+        if !taken {
             return None;
         }
 
         ctx.devices().get(node).map(|device| device.name.clone())
+    }
+
+    /// Whether the clipboard is kept in step with the device, which is paired. Same locks as [`Self::allows`], so the same
+    /// care.
+    pub(super) fn syncs(&self, ctx: &Ctx, node: &EndpointId) -> bool {
+        let store = lock(&self.store);
+
+        store.syncs(node) && ctx.is_paired(node)
+    }
+
+    /// The paired devices the clipboard is kept in step with. Same locks as [`Self::allows`], so the same care.
+    pub(crate) fn sync_targets(&self, ctx: &Ctx) -> Vec<EndpointId> {
+        let store = lock(&self.store);
+
+        store.synced().into_iter().filter(|node| ctx.is_paired(node)).collect()
     }
 
     /// How long the next frame of the content is waited for.

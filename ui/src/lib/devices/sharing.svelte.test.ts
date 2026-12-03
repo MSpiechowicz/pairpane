@@ -118,16 +118,18 @@ describe('Sharing', () => {
     expect(sharing.current?.access).toBe('inbox');
   });
 
-  it('reads whether the device may send its clipboard here', async () => {
-    const { backend, sharing } = world(sharingOf(ONE), { devices_clip_accept: () => false });
+  it('reads whether the device may send its clipboard here, and whether the clipboards are kept in step', async () => {
+    const { backend, sharing } = world(sharingOf(ONE), { devices_clip_accept: () => false, devices_clip_sync: () => false });
 
     await sharing.load();
 
     expect(backend.calls('devices_clip_accept')).toEqual([{ nodeId: ONE }]);
+    expect(backend.calls('devices_clip_sync')).toEqual([{ nodeId: ONE }]);
     expect(sharing.clipAccept).toBe(false);
+    expect(sharing.clipSync).toBe(false);
   });
 
-  it('sends whether the clipboard is accepted and keeps it once the app has taken it', async () => {
+  it('sends whether the clipboard is accepted and shows what the app says once it has taken it', async () => {
     const { backend, sharing } = world();
     await sharing.load();
     expect(sharing.clipAccept).toBe(true);
@@ -150,5 +152,42 @@ describe('Sharing', () => {
     expect(sharing.clipAccept).toBe(true);
     expect(sharing.failure).toBe('The clipboard setting could not be saved.');
     expect(sharing.busy).toBe(false);
+  });
+
+  it('sends whether the clipboards are kept in step, and reads both settings again because starting also accepts', async () => {
+    const { backend, sharing } = world();
+    await sharing.load();
+    await sharing.setClipAccept(false);
+    expect([sharing.clipAccept, sharing.clipSync]).toEqual([false, false]);
+
+    await sharing.setClipSync(true);
+
+    expect(backend.calls('devices_clip_sync_set')).toEqual([{ nodeId: ONE, sync: true }]);
+    expect([sharing.clipAccept, sharing.clipSync]).toEqual([true, true]);
+  });
+
+  it('turns the keeping in step off with the acceptance', async () => {
+    const { sharing } = world();
+    await sharing.load();
+    await sharing.setClipSync(true);
+    expect([sharing.clipAccept, sharing.clipSync]).toEqual([true, true]);
+
+    await sharing.setClipAccept(false);
+
+    expect([sharing.clipAccept, sharing.clipSync]).toEqual([false, false]);
+  });
+
+  it('keeps the clipboards as they were and says why when keeping them in step is refused', async () => {
+    const { backend, sharing } = world(sharingOf(ONE), {
+      devices_clip_sync_set: () => Promise.reject({ code: 'io', message: 'The clipboard setting could not be saved.' }),
+    });
+    await sharing.load();
+
+    await sharing.setClipSync(true);
+
+    expect(sharing.clipSync).toBe(false);
+    expect(sharing.failure).toBe('The clipboard setting could not be saved.');
+    expect(sharing.busy).toBe(false);
+    expect(backend.calls('devices_clip_sync')).toHaveLength(1);
   });
 });

@@ -7,8 +7,17 @@
 //! receiver says with a [`Finish`] whether it made the content its clipboard. Anything else, at any step, ends the
 //! stream and nothing is applied.
 //!
+//! The two flags are in the same version of the protocol: an offer without them is byte for byte what the first version
+//! sent. A receiver of that version does not know them, and refuses an offer that has one as unsupported (see
+//! [`is_newer`]), which the sender reports as a need to update; so a clipboard that is kept in step, or that is marked
+//! as a secret, is never taken by a computer that would not know how to treat it. A receiver takes an automatic offer
+//! only from a device that is accepted and kept in step (see [`ClipStore`](super::ClipStore)), and an offer that is both
+//! automatic and concealed is not one any sender makes.
+//!
 //! ```text
 //! sender   {"v":1,"parts":[{"kind":"html","size":120},{"kind":"text","size":40}]}
+//!          (and `"auto":true` when the clipboard is kept in step without a command, or `"concealed":true` when the
+//!          user sends a content that is marked as a secret; neither is written when false)
 //! receiver {"ok":true}  or  {"refused":"notAccepted"|"tooLarge"|"unsupported"|"unavailable"}
 //! sender   D D D ... FIN
 //! receiver {"done":true}  or  {"failed":"badContent"|"clipboard"|"notAccepted"}
@@ -16,7 +25,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ClipContent, MAX_PNG_BYTES, MAX_TEXT_BYTES};
+use super::{ClipContent, ClipOrigin, MAX_PNG_BYTES, MAX_TEXT_BYTES};
 
 /// The version of the offer.
 pub(super) const VERSION: u32 = 1;
@@ -64,6 +73,18 @@ pub(super) struct Part {
 pub(super) struct Offer {
     pub(super) v: u32,
     pub(super) parts: Vec<Part>,
+    /// The clipboard is kept in step with this device without a command, which a receiver takes only from a device it is
+    /// kept in step with. Not written when false, so a manual offer is what the first version sent.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(super) auto: bool,
+    /// The content is marked as one that is not to be kept in a clipboard history (a password): the receiver keeps it
+    /// out of it. Not written when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(super) concealed: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Why an offer is not taken.
@@ -105,12 +126,16 @@ pub(super) enum Finish {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Plan {
     parts: Vec<(Kind, usize)>,
+    /// How the content came, which decides who may send it and how the sink treats it.
+    pub(super) origin: ClipOrigin,
 }
 
 impl Offer {
-    pub(super) fn new(parts: &[(Kind, &[u8])]) -> Self {
+    pub(super) fn new(parts: &[(Kind, &[u8])], origin: ClipOrigin) -> Self {
         Self {
             v: VERSION,
+            auto: origin == ClipOrigin::Synced,
+            concealed: origin.is_concealed(),
             parts: parts
                 .iter()
                 .map(|(kind, bytes)| Part {
@@ -122,9 +147,9 @@ impl Offer {
     }
 
     /// Whether this version takes the offer: it is the version and one of the four shapes (a text, formatted text,
-    /// formatted text with its plain text, a picture) with every part of at least one byte
-    /// ([`Refusal::Unsupported`]), and no part is above its cap ([`Refusal::TooLarge`]). The sizes are only claims
-    /// here: nothing is allocated for them.
+    /// formatted text with its plain text, a picture) with every part of at least one byte, and not an automatic offer
+    /// of a concealed content ([`Refusal::Unsupported`]), and no part is above its cap ([`Refusal::TooLarge`]). The sizes
+    /// are only claims here: nothing is allocated for them.
     pub(super) fn plan(&self) -> Result<Plan, Refusal> {
         let kinds: Vec<Kind> = self.parts.iter().map(|part| part.kind).collect();
         let known = matches!(
@@ -134,6 +159,13 @@ impl Offer {
         if self.v != VERSION || !known || self.parts.iter().any(|part| part.size == 0) {
             return Err(Refusal::Unsupported);
         }
+        // What is kept in step is never a secret: the sender does not read one for it, so a sender that says it is both
+        // is not one to trust with the clipboard.
+        let origin = match (self.auto, self.concealed) {
+            (true, true) => return Err(Refusal::Unsupported),
+            (true, false) => ClipOrigin::Synced,
+            (false, concealed) => ClipOrigin::Sent { concealed },
+        };
 
         let mut parts = Vec::with_capacity(self.parts.len());
         for part in &self.parts {
@@ -143,7 +175,7 @@ impl Offer {
             }
         }
 
-        Ok(Plan { parts })
+        Ok(Plan { parts, origin })
     }
 }
 
@@ -329,6 +361,77 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.assemble(b"\x1b\x00\x07".to_vec()), None);
+    }
+
+    #[test]
+    fn a_manual_offer_has_no_auto_field_on_the_wire() {
+        let parts: [(Kind, &[u8]); 2] = [(Kind::Html, b"<b>"), (Kind::Text, b"hi")];
+
+        let manual = serde_json::to_value(Offer::new(&parts, ClipOrigin::Sent { concealed: false })).unwrap();
+
+        assert_eq!(
+            manual,
+            json!({"v": 1, "parts": [{"kind": "html", "size": 3}, {"kind": "text", "size": 2}]})
+        );
+        assert_eq!(
+            serde_json::to_string(&Offer::new(&parts, ClipOrigin::Sent { concealed: false })).unwrap(),
+            r#"{"v":1,"parts":[{"kind":"html","size":3},{"kind":"text","size":2}]}"#
+        );
+    }
+
+    #[test]
+    fn an_auto_offer_round_trips() {
+        let parts: [(Kind, &[u8]); 1] = [(Kind::Text, b"hello")];
+
+        for (origin, wire) in [
+            (
+                ClipOrigin::Synced,
+                json!({"v": 1, "parts": [{"kind": "text", "size": 5}], "auto": true}),
+            ),
+            (
+                ClipOrigin::Sent { concealed: true },
+                json!({"v": 1, "parts": [{"kind": "text", "size": 5}], "concealed": true}),
+            ),
+        ] {
+            let sent = Offer::new(&parts, origin);
+
+            assert_eq!(serde_json::to_value(&sent).unwrap(), wire);
+            let received = offer(wire).unwrap();
+            assert_eq!(received, sent);
+            assert_eq!(received.plan().unwrap().origin, origin);
+        }
+    }
+
+    #[test]
+    fn an_offer_that_is_both_automatic_and_concealed_is_unsupported() {
+        let wire = json!({"v": 1, "parts": [{"kind": "text", "size": 5}], "auto": true, "concealed": true});
+
+        assert_eq!(offer(wire).unwrap().plan(), Err(Refusal::Unsupported));
+    }
+
+    #[test]
+    fn an_auto_offer_is_unsupported_by_a_part_one_receiver() {
+        /// The offer of the first version: it has the two fields and no others.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct PartOne {
+            v: u32,
+            parts: Vec<Part>,
+        }
+        let parts: [(Kind, &[u8]); 1] = [(Kind::Text, b"hello")];
+
+        for origin in [ClipOrigin::Synced, ClipOrigin::Sent { concealed: true }] {
+            let bytes = serde_json::to_vec(&Offer::new(&parts, origin)).unwrap();
+
+            let error = serde_json::from_slice::<PartOne>(&bytes)
+                .err()
+                .expect("it must not parse");
+
+            assert!(is_newer(&bytes, &error), "{origin:?}: {error}");
+        }
+        let manual = serde_json::to_vec(&Offer::new(&parts, ClipOrigin::Sent { concealed: false })).unwrap();
+        assert!(serde_json::from_slice::<PartOne>(&manual).is_ok());
     }
 
     #[test]

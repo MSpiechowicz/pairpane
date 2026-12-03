@@ -1,3 +1,4 @@
+import type { ClipEvent } from '$lib/ipc/bindings/ClipEvent';
 import type { ClipKind } from '$lib/ipc/bindings/ClipKind';
 import type { PairedDevice } from '$lib/ipc/bindings/PairedDevice';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
@@ -8,14 +9,29 @@ type Say = (text: string, error: boolean) => void;
 /** What the card calls each kind of clipboard. */
 const KIND_TEXT: Record<ClipKind, string> = { text: 'text', richText: 'rich text', image: 'picture' };
 
+/** A large clipboard that is kept in step, and that waits for the user to say whether it goes: only what the card shows. */
+export type Ask = Extract<ClipEvent, { kind: 'asking' }>;
+
+/** Device names as a sentence: `Laptop`, `Laptop and Phone`, `Laptop, Phone and Tablet`. */
+export function joinNames(names: readonly string[]): string {
+  if (names.length < 2) {
+    return names.join('');
+  }
+
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 /**
  * Sending the clipboard to a paired device, and hearing that a device sent one here. The app reads the clipboard and does
  * the sending (the page never sees its content); this picks the device and says how it went. A shortcut that finds more
- * than one device leaves the choice to `choose` (the palette, with only the devices in it).
+ * than one device leaves the choice to `choose` (the palette, with only the devices in it). A clipboard that is kept in step and is
+ * too large to go on its own is asked about (`asking`, one question for each): the answer is sent here, never the content.
  */
 export class ClipboardSend {
   /** The devices the palette offers: what the last listing found. */
   devices = $state.raw<PairedDevice[]>([]);
+  /** The questions that wait for an answer, the oldest first. */
+  asking = $state.raw<Ask[]>([]);
 
   readonly #ipc: Transport;
   readonly #say: Say;
@@ -62,14 +78,41 @@ export class ClipboardSend {
     }
   }
 
-  /** Starts hearing of the clipboards that arrive; without the desktop runtime there are none. */
+  /** The user's answer to a question: sends the large clipboard or leaves it. The question ends either way. */
+  async answer(id: number, send: boolean): Promise<void> {
+    const ask = this.asking.find((one) => one.id === id);
+    this.#forget(id);
+
+    try {
+      const sent = await this.#ipc.invoke('clip_sync_large', { id, send });
+      if (send && sent !== null && ask) {
+        this.#say(`Clipboard sent to ${joinNames(ask.devices)}.`, false);
+      }
+    } catch (error) {
+      this.#say(IpcFailure.from(error).message, true);
+    }
+  }
+
+  /** Starts hearing of the clipboards that arrive and of the questions; without the desktop runtime there are none. */
   async subscribe(): Promise<void> {
     try {
-      await this.#ipc.invoke('clip_subscribe', {
-        onEvent: (event) => this.#say(`Clipboard received from ${event.device} (${KIND_TEXT[event.content]})`, false),
-      });
+      await this.#ipc.invoke('clip_subscribe', { onEvent: (event) => this.#hear(event) });
     } catch {
       // Without the desktop runtime nothing arrives.
     }
+  }
+
+  #hear(event: ClipEvent) {
+    if (event.kind === 'received') {
+      this.#say(`Clipboard received from ${event.device} (${KIND_TEXT[event.content]})`, false);
+    } else if (event.kind === 'asking') {
+      this.asking = [...this.asking.filter((one) => one.id !== event.id), event];
+    } else {
+      this.#forget(event.id);
+    }
+  }
+
+  #forget(id: number) {
+    this.asking = this.asking.filter((one) => one.id !== id);
   }
 }

@@ -135,3 +135,60 @@ fn the_latest_channel_is_the_one_that_is_told() {
         (0, 1)
     );
 }
+
+#[test]
+fn a_question_about_a_large_clipboard_is_a_card_and_a_window_in_front_gets_no_notification() {
+    let screen = Arc::new(Screen::default());
+    screen.front.store(true, Ordering::SeqCst);
+    let (announcer, events) = announcer(&screen);
+    let told = listening(&events);
+
+    announcer.asked(7, ClipKind::Image, 12_000_000, &["Laptop".to_owned()]);
+
+    assert_eq!(
+        *told.lock().expect("not poisoned"),
+        [serde_json::json!({
+            "kind": "asking", "id": 7, "content": "image", "bytes": 12_000_000, "devices": ["Laptop"]
+        })]
+    );
+    assert_eq!(screen.notifications(), []);
+}
+
+#[test]
+fn a_question_when_the_window_is_not_in_front_is_a_card_and_a_notification_without_the_content() {
+    let screen = Arc::new(Screen::default());
+    let (announcer, events) = announcer(&screen);
+    let told = listening(&events);
+
+    announcer.asked(
+        7,
+        ClipKind::Text,
+        2_000_000,
+        &["Laptop".to_owned(), "Tablet".to_owned()],
+    );
+
+    // The page may be alive in a window that is hidden: it gets the card either way.
+    assert_eq!(told.lock().expect("not poisoned").len(), 1);
+    assert_eq!(
+        screen.notifications(),
+        [(
+            "Large clipboard not sent".to_owned(),
+            "Open Pairpane to send it to Laptop, Tablet.".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn a_question_that_ended_is_told_to_the_page_only() {
+    let screen = Arc::new(Screen::default());
+    let (announcer, events) = announcer(&screen);
+    let told = listening(&events);
+
+    announcer.ask_gone(7);
+
+    assert_eq!(
+        *told.lock().expect("not poisoned"),
+        [serde_json::json!({ "kind": "askGone", "id": 7 })]
+    );
+    assert_eq!(screen.notifications(), []);
+}
