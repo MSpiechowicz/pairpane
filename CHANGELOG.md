@@ -1,3 +1,12 @@
+# [0.47.0](https://github.com/MSpiechowicz/pairpane/compare/v0.46.0...v0.47.0) (2026-12-03)
+
+
+### Features
+
+* **link:** copy, move and change files on a paired device, with an Inbox drop box (#28 part 2) (#106) ([d98fd2e](https://github.com/MSpiechowicz/pairpane/commit/d98fd2e2e56cdca1e70fde249aa99b492bcb6ca2))
+* **link:** resume device transfers after a network drop, faster on a LAN (#28 part 3) ([4dc4661](https://github.com/MSpiechowicz/pairpane/commit/4dc4661e224dbe58645122696fbfc25851caf468)), closes [#28](https://github.com/MSpiechowicz/pairpane/issues/28)
+* **link:** send the clipboard to a paired device (#29 part 1) (#107) ([f1b4ffb](https://github.com/MSpiechowicz/pairpane/commit/f1b4ffb2da3a1b120f5765f04a4cfe772ce15f51)), closes [#29](https://github.com/MSpiechowicz/pairpane/issues/29)
+
 # [0.46.0](https://github.com/MSpiechowicz/pairpane/compare/v0.45.0...v0.46.0) (2026-12-02)
 
 
