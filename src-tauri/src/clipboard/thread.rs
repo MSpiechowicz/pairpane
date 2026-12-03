@@ -361,7 +361,11 @@ fn serve(
         match next {
             Ok(Message::Job(job)) => {
                 queued.fetch_sub(1, Ordering::AcqRel);
-                job(slot);
+                // A job that panics loses its reply (its caller is told it failed), not the thread: a job sent while a
+                // dying thread still held the queue would be lost with it. The clipboard it held is opened again.
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(slot))).is_err() {
+                    slot.backend = None;
+                }
             }
             // Nothing to do but go round: a watch that was installed is taken up at the top. The flag goes down before that,
             // so a watch that is installed from now on sends a nudge of its own.
