@@ -307,7 +307,8 @@ computer.". A device with an older Pairpane is reported as needing an update.
 - On Linux the clipboard belongs to the program that copied: what a device sent stays on the clipboard while Pairpane
   runs (it keeps running in the tray while a device is paired), unless a clipboard manager keeps it after Pairpane
   quits.
-- Reading a picture from this computer's own clipboard, to send it, decodes it in Pairpane itself.
+- A picture on this computer's own clipboard is read and encoded as PNG in Pairpane itself, to send it (the system's
+  picture format is decoded there too: PNG on Linux, TIFF on macOS, BMP or PNG on Windows).
 - A clipboard write that has already started when the sending device gives up can still land; the sender is then told it
   failed.
 - Clipboard content travels over the link protocol `pairpane/clip/1`.
