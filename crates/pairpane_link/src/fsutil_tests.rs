@@ -6,7 +6,7 @@ use std::path::Path;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
 
-use super::copy_aside;
+use super::{MAX_COPIES, copy_aside};
 
 const NAME: &str = "records.json";
 
@@ -103,4 +103,40 @@ fn a_copy_is_private_to_the_user() {
 
     let mode = fs::metadata(&copies(dir.path())[0]).unwrap().permissions().mode();
     assert_eq!(mode & 0o077, 0, "{mode:o}");
+}
+
+#[test]
+fn an_earlier_copy_of_the_same_bytes_is_found_among_nearly_as_many_copies_as_are_kept() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join(NAME), b"damaged").unwrap();
+    copy_aside(dir.path(), NAME, 1024).unwrap();
+    for n in 0..(MAX_COPIES - 2) {
+        fs::write(
+            dir.path().join(format!("{NAME}.bad-0-{n}")),
+            format!("other damage {n}"),
+        )
+        .unwrap();
+    }
+
+    copy_aside(dir.path(), NAME, 1024).unwrap();
+
+    assert_eq!(copies(dir.path()).len(), MAX_COPIES - 1);
+}
+
+#[test]
+fn no_more_copies_are_made_once_as_many_as_are_kept_are_there() {
+    let dir = TempDir::new().unwrap();
+    for n in 0..MAX_COPIES {
+        fs::write(
+            dir.path().join(format!("{NAME}.bad-0-{n}")),
+            format!("other damage {n}"),
+        )
+        .unwrap();
+    }
+    fs::write(dir.path().join(NAME), b"damaged yet another way").unwrap();
+
+    copy_aside(dir.path(), NAME, 1024).unwrap();
+
+    assert_eq!(copies(dir.path()).len(), MAX_COPIES);
+    assert_eq!(fs::read(dir.path().join(NAME)).unwrap(), b"damaged yet another way");
 }

@@ -6,8 +6,8 @@
 //! the clipboard of the device is taken, and `sync`, which is reserved for a clipboard that is kept in step without a
 //! command and that nothing reads yet.
 //!
-//! A file that cannot be read is copied aside (never deleted; the same bytes only once, and a file that is larger than
-//! the limit only as far as it, see `fsutil::copy_aside`), and a file that says the opposite of what the user chose
+//! A file that cannot be read is copied aside (never deleted; the same bytes only once, a file that is larger than the
+//! limit only as far as it, and none past `fsutil::MAX_COPIES` kept copies, which is logged; see `fsutil::copy_aside`), and a file that says the opposite of what the user chose
 //! must not be guessed: from then on no device is accepted until the user turns it on. That is kept in the fresh file
 //! that is written over the damaged one, as `default_accept: false`, so a device with no entry stays turned away across
 //! a restart too, and a device paired later starts off. When that file cannot be written the damaged one stays, and is

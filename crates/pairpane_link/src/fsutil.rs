@@ -56,8 +56,9 @@ pub fn move_aside(dir: &Path, name: &str) -> io::Result<()> {
 /// The file is not followed when it is a link (it is refused, so nothing a link points at is copied into the folder),
 /// and at most `cap` bytes of it are copied (the first ones, for a file that is larger: it is damaged by its size). The
 /// copy is a file of its own that is created fresh, mode 0600 on Unix. When an earlier copy holds the same bytes none
-/// is made, so a start that meets the same damaged file again does not add one each time. A file that is not there is
-/// nothing to copy.
+/// is made, so a start that meets the same damaged file again does not add one each time; once [`MAX_COPIES`] copies
+/// are kept no more are made at all, so a folder whose file keeps being damaged in new ways does not fill up. A file
+/// that is not there is nothing to copy.
 pub fn copy_aside(dir: &Path, name: &str, cap: u64) -> io::Result<()> {
     let Some(file) = open_plain(&dir.join(name))? else {
         return Ok(());
@@ -65,7 +66,16 @@ pub fn copy_aside(dir: &Path, name: &str, cap: u64) -> io::Result<()> {
     let mut bytes = Vec::new();
     file.take(cap).read_to_end(&mut bytes)?;
 
-    if has_copy(dir, name, &bytes, cap) {
+    let kept = copies_of(dir, name);
+    if kept.iter().any(|copy| holds(copy, &bytes, cap)) {
+        return Ok(());
+    }
+    if kept.len() >= MAX_COPIES {
+        tracing::warn!(
+            file = name,
+            "a damaged file was not copied aside: {MAX_COPIES} copies of it are kept already"
+        );
+
         return Ok(());
     }
 
@@ -77,33 +87,38 @@ pub fn copy_aside(dir: &Path, name: &str, cap: u64) -> io::Result<()> {
     copy.write_all(&bytes).and_then(|()| copy.sync_all())
 }
 
-/// Whether a copy made aside of the file `name` (`{name}.bad-*`) holds exactly `bytes`.
-fn has_copy(dir: &Path, name: &str, bytes: &[u8], cap: u64) -> bool {
+/// The copies made aside of the file `name` (`{name}.bad-*`) in `dir`, every one of them (a folder that cannot be read
+/// has none that can be compared).
+fn copies_of(dir: &Path, name: &str) -> Vec<std::path::PathBuf> {
     let prefix = format!("{name}.bad-");
     let Ok(entries) = fs::read_dir(dir) else {
-        return false;
+        return Vec::new();
     };
 
     entries
         .flatten()
         .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-        .take(MAX_COPIES_LOOKED_AT)
-        .any(|entry| {
-            let Ok(Some(file)) = open_plain(&entry.path()) else {
-                return false;
-            };
-            if file.metadata().map_or(true, |meta| meta.len() != bytes.len() as u64) {
-                return false;
-            }
-
-            let mut held = Vec::with_capacity(bytes.len());
-
-            file.take(cap).read_to_end(&mut held).is_ok() && held == bytes
-        })
+        .map(|entry| entry.path())
+        .collect()
 }
 
-/// How many earlier copies are compared with a new one.
-const MAX_COPIES_LOOKED_AT: usize = 64;
+/// Whether the copy at `path` holds exactly `bytes`. Its size is looked at first, so a copy of another size is not read;
+/// a link or anything else that is not a regular file holds nothing.
+fn holds(path: &Path, bytes: &[u8], cap: u64) -> bool {
+    let Ok(Some(file)) = open_plain(path) else {
+        return false;
+    };
+    if file.metadata().map_or(true, |meta| meta.len() != bytes.len() as u64) {
+        return false;
+    }
+
+    let mut held = Vec::with_capacity(bytes.len());
+
+    file.take(cap).read_to_end(&mut held).is_ok() && held == bytes
+}
+
+/// How many copies of one file are kept at most; past that a damaged file is not copied again.
+pub(crate) const MAX_COPIES: usize = 64;
 
 /// Opens the regular file `path` for reading, `None` when it is not there. A link at `path` is not followed (it is an
 /// error, on Unix refused by the system at the open, so one swapped in after a look is not followed either), and so is
@@ -126,7 +141,34 @@ fn open_plain(path: &Path) -> io::Result<Option<File>> {
     regular(file).map(Some)
 }
 
-#[cfg(not(unix))]
+/// On Windows the file is opened as it is (`FILE_FLAG_OPEN_REPARSE_POINT`), so a link or a junction, also one swapped in
+/// after a look, is never followed, and any reparse point found on the open handle is refused.
+#[cfg(windows)]
+fn open_plain(path: &Path) -> io::Result<Option<File>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    /// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not what it leads to.
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
+    const ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(OPEN_REPARSE_POINT)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if file.metadata()?.file_attributes() & ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(not_regular());
+    }
+
+    regular(file).map(Some)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn open_plain(path: &Path) -> io::Result<Option<File>> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => return Err(not_regular()),
