@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Main window. Grants only the app's own IPC commands. No core:* permission is granted: the UI calls nothing but invoke() of app commands, and Channel delivery (__TAURI_CHANNEL__ fetch) is not ACL-gated. No plugin permission is granted: opener/window-state/log/updater/dialog are driven from Rust only (the dialog asks before an external editor program is started, so the page must not be able to answer it), so their JS APIs stay unreachable from the webview.",
+  "description": "Main window. Grants only the app's own IPC commands. No core:* permission is granted: the UI calls nothing but invoke() of app commands, and Channel delivery (__TAURI_CHANNEL__ fetch) is not ACL-gated. No plugin permission is granted: opener/window-state/log/updater/dialog/notification are driven from Rust only (the dialog asks before an external editor program is started, so the page must not be able to answer it; the notification tells that a clipboard was received, so the page must not be able to show one), so their JS APIs stay unreachable from the webview.",
   "windows": ["main"],
   "permissions": [
     "allow-app-info",
@@ -10,6 +10,8 @@
     "allow-update-install",
     "allow-app-relaunch",
     "allow-menu-subscribe",
+    "allow-clip-subscribe",
+    "allow-clip-send",
     "allow-pane-open",
     "allow-archive-open",
     "allow-archive-password",
@@ -100,6 +102,8 @@
     "allow-devices-sharing",
     "allow-devices-sharing-change",
     "allow-devices-share-add",
+    "allow-devices-clip-accept",
+    "allow-devices-clip-accept-set",
     "allow-devices-inbox",
     "allow-devices-inbox-choose",
     "allow-devices-inbox-reset"

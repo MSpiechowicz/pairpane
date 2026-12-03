@@ -1,11 +1,12 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ONE, paired } from '../../../tests/devices';
 import { Palette as PaletteModel } from './model.svelte';
 import Palette from './Palette.svelte';
 
 function open() {
-  const palette = new PaletteModel({ folders: () => ['/srv/data'], names: () => ['notes.txt'], sites: () => [] });
+  const palette = new PaletteModel({ folders: () => ['/srv/data'], names: () => ['notes.txt'], sites: () => [], devices: () => [] });
   palette.show();
   const onTake = vi.fn();
   render(Palette, { palette, onTake });
@@ -59,5 +60,19 @@ describe('Palette', () => {
     await fireEvent.input(field, { target: { value: 'qzxw' } });
 
     expect(screen.getByText('Nothing matches.')).toBeInTheDocument();
+  });
+
+  it('lists a paired device as “Send clipboard to <name>” tagged Device, and takes it', async () => {
+    const laptop = paired(ONE, 'Laptop');
+    const palette = new PaletteModel({ folders: () => [], names: () => [], sites: () => [], devices: () => [laptop] });
+    palette.show('device');
+    const onTake = vi.fn();
+    render(Palette, { palette, onTake });
+
+    const row = screen.getByRole('option', { name: 'Send clipboard to Laptop Device' });
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    await fireEvent.click(row);
+
+    expect(onTake).toHaveBeenCalledWith({ kind: 'device', device: laptop, label: 'Send clipboard to Laptop' });
   });
 });

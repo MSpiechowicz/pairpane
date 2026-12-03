@@ -18,7 +18,7 @@ mod client;
 mod client_fs;
 mod client_write;
 mod error;
-mod frame;
+pub(crate) mod frame;
 mod guarded;
 #[cfg(test)]
 mod hostile;
@@ -53,7 +53,8 @@ pub(crate) use made::Made;
 #[cfg(test)]
 pub(crate) use parked::NO_THREAD;
 pub(crate) use parked::{Gone, Parking};
-pub(crate) use serve::serve_files;
+pub(crate) use serve::{serve_files, until_unpaired};
+pub(crate) use slots::SlotGuard;
 pub use slots::Slots;
 pub(crate) use space::Reserved;
 #[cfg(test)]

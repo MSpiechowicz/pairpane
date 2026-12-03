@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clip-subscribe"
+description = "Enables the clip_subscribe command without any pre-configured scope."
+commands.allow = ["clip_subscribe"]
+
+[[permission]]
+identifier = "deny-clip-subscribe"
+description = "Denies the clip_subscribe command without any pre-configured scope."
+commands.deny = ["clip_subscribe"]

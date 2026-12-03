@@ -23,6 +23,10 @@
 //! - The work is in two steps so that a caller can bound them apart: [`read`] reads the file (which can hang on a mount
 //!   that does not answer) and [`make`] runs the helper on the bytes.
 //!
+//! - A PNG that a paired device sent for the clipboard is decoded at its full size by the same helper, started with
+//!   [`FULL_ARG`] in place of the side ([`decode_png_full`], `full.rs`), under the same confinement and with caps of its
+//!   own (a side of 16384 pixels, 256 MiB of RGBA).
+//!
 //! The format is chosen from the first bytes of the file, never from its extension ([`Format::detect`]), and a file that
 //! is none of these is `Unsupported` at once, without a helper being started. A file over `MAX_IMAGE_BYTES` is `too big`
 //! and is not read.
@@ -38,6 +42,7 @@ mod child;
 #[cfg(any(windows, test))]
 mod environment;
 mod format;
+mod full;
 mod identity;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
@@ -49,6 +54,7 @@ use std::time::{Duration, SystemTime};
 
 pub use child::child_main;
 pub use format::{Format, MAX_SIZE, MIN_SIZE, bucket, clamp_size, fit};
+pub use full::{FULL_ARG, MAX_FULL_BYTES, MAX_FULL_SIDE, Picture, decode_png_full};
 pub use identity::Identity;
 
 use super::file::ViewFile;
@@ -234,6 +240,8 @@ mod child_tests;
 mod fixtures;
 #[cfg(test)]
 mod format_tests;
+#[cfg(test)]
+mod full_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod macos_tests;
 #[cfg(test)]

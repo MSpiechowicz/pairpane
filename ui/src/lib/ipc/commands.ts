@@ -2,6 +2,8 @@ import type { Answer } from './bindings/Answer';
 import type { AppInfo } from './bindings/AppInfo';
 import type { ArchiveListing } from './bindings/ArchiveListing';
 import type { ByteDifference } from './bindings/ByteDifference';
+import type { ClipEvent } from './bindings/ClipEvent';
+import type { ClipSent } from './bindings/ClipSent';
 import type { CompareEvent } from './bindings/CompareEvent';
 import type { CompareId } from './bindings/CompareId';
 import type { CompareOptions } from './bindings/CompareOptions';
@@ -199,6 +201,10 @@ export const commands = {
   devices_sharing: cmd<{ nodeId: string }, DeviceSharing>(),
   devices_sharing_change: cmd<{ nodeId: string; change: SharingChange }, DeviceSharing>(),
   devices_share_add: cmd<{ nodeId: string; writable: boolean }, DeviceSharing | null>(),
+  devices_clip_accept: cmd<{ nodeId: string }, boolean>(),
+  devices_clip_accept_set: cmd<{ nodeId: string; accept: boolean }, null>(),
+  clip_send: cmd<{ nodeId: string }, ClipSent>(),
+  clip_subscribe: cmd<{ onEvent: EventSink<ClipEvent> }, null>(),
   devices_inbox: cmd<undefined, InboxSetting>(),
   devices_inbox_choose: cmd<undefined, InboxSetting | null>(),
   devices_inbox_reset: cmd<undefined, InboxSetting>(),

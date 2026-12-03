@@ -53,6 +53,13 @@ fn errors_are_sorted_into_the_codes_the_page_acts_on() {
         (Error::TooManyShares, IpcErrorCode::InvalidInput),
         (Error::UnknownShare, IpcErrorCode::NotFound),
         (Error::SharingLocked, IpcErrorCode::Unsupported),
+        (Error::ClipLocked, IpcErrorCode::Unsupported),
+        (Error::ClipNotAccepted, IpcErrorCode::Forbidden),
+        (Error::ClipTooLarge, IpcErrorCode::InvalidInput),
+        (Error::ClipRejected, IpcErrorCode::Io),
+        (Error::NeedsUpdate, IpcErrorCode::Unsupported),
+        (Error::NotPairedThere, IpcErrorCode::Forbidden),
+        (Error::Busy, IpcErrorCode::Busy),
         (Error::PairingTimedOut, IpcErrorCode::Timeout),
         (Error::InsecureKeyFile, IpcErrorCode::Io),
         (Error::CorruptDevices, IpcErrorCode::Io),
@@ -64,6 +71,14 @@ fn errors_are_sorted_into_the_codes_the_page_acts_on() {
     for (error, code) in table {
         assert_eq!(command_error(&error).code(), code, "{error:?}");
     }
+}
+
+#[test]
+fn a_clipboard_file_of_a_newer_pairpane_is_said_to_be_one_that_cannot_be_changed_yet() {
+    let shown = serde_json::to_string(&command_error(&Error::ClipLocked)).expect("serializable");
+
+    assert!(shown.contains("newer Pairpane"), "{shown}");
+    assert!(shown.contains("cannot be changed"), "{shown}");
 }
 
 #[test]

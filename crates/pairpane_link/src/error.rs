@@ -48,6 +48,9 @@ pub enum Error {
     /// The sharing file was written by a newer Pairpane: nothing is shared beyond the Inbox, and nothing is changed, so
     /// that file is not overwritten.
     SharingLocked,
+    /// The clipboard file was written by a newer Pairpane: no device is accepted a clipboard from, and nothing is
+    /// changed, so that file is not overwritten.
+    ClipLocked,
     /// There is no paired device with that id.
     UnknownDevice,
     /// The network endpoint could not be started; the text is the reason.
@@ -58,6 +61,20 @@ pub enum Error {
     PairingRejected,
     /// The other device did not answer a pairing step in time.
     PairingTimedOut,
+    /// The other device does not accept a clipboard from this one (the user turned it off there).
+    ClipNotAccepted,
+    /// The clipboard is larger than the other device takes, or than this device sends (16 MiB of text or formatted
+    /// text, 64 MiB of picture).
+    ClipTooLarge,
+    /// The clipboard could not be sent or used: it holds nothing, or the other device could not make it its own (it has
+    /// nowhere to put it now, or the content is not valid).
+    ClipRejected,
+    /// The other device runs a Pairpane that does not receive a clipboard.
+    NeedsUpdate,
+    /// The other device does not have this one paired (it was unpaired there).
+    NotPairedThere,
+    /// The other device is already receiving a clipboard, from this device or from others.
+    Busy,
     /// The other device sent bytes that are not part of the protocol.
     Protocol(&'static str),
     /// The system's random generator failed.
@@ -94,11 +111,20 @@ impl fmt::Display for Error {
             Self::TooManyShares => out.write_str("too many shared folders for this device"),
             Self::UnknownShare => out.write_str("there is no such shared folder"),
             Self::SharingLocked => out.write_str("sharing was set up by a newer Pairpane and cannot be changed here"),
+            Self::ClipLocked => {
+                out.write_str("the clipboard was set up by a newer Pairpane and cannot be changed here")
+            }
             Self::UnknownDevice => out.write_str("there is no such paired device"),
             Self::Bind(reason) => write!(out, "the link could not start: {reason}"),
             Self::Unreachable(reason) => write!(out, "the device could not be reached: {reason}"),
             Self::PairingRejected => out.write_str("the code is wrong, used, expired or cancelled"),
             Self::PairingTimedOut => out.write_str("the other device did not answer in time"),
+            Self::ClipNotAccepted => out.write_str("the other device does not accept a clipboard from this one"),
+            Self::ClipTooLarge => out.write_str("the clipboard is too large to send"),
+            Self::ClipRejected => out.write_str("the clipboard could not be sent or used"),
+            Self::NeedsUpdate => out.write_str("the other device runs a Pairpane that cannot receive a clipboard"),
+            Self::NotPairedThere => out.write_str("the other device does not have this one paired"),
+            Self::Busy => out.write_str("the other device is busy receiving"),
             Self::Protocol(what) => write!(out, "the other device broke the protocol: {what}"),
             Self::Random => out.write_str("the system's random generator failed"),
             Self::Closed => out.write_str("the link is shut down"),

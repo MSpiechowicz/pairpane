@@ -36,6 +36,7 @@ export const ACTIONS = [
   'quickView',
   'terminal',
   'palette',
+  'sendClipboard',
 ] as const;
 
 /** An action of the keymap. */
@@ -60,7 +61,9 @@ export interface Binding extends Chord {
  * Alt + a key, and a function key or Delete on its own or with Shift. F3 views the file, F4 edits it, F5 copies, F6
  * moves, Shift+F6 renames, F2 renames in place, Shift+F2 compares two files, F7 makes a folder, Shift+F4 a file, F8 and
  * Delete move to the Trash, Shift+F8 and Shift+Delete delete for good, Ctrl+B lists every file below the folder, Ctrl+F1
- * shows the pane in brief, Ctrl+F2 in detail and Ctrl+Shift+F1 in thumbnails. An action may have more than one key; the first is the one shown.
+ * shows the pane in brief, Ctrl+F2 in detail and Ctrl+Shift+F1 in thumbnails, Ctrl+Shift+Y sends the clipboard to a paired
+ * device (not Ctrl+Shift+V, which people press by habit to paste plain text, and not a Ctrl+Alt chord, which is AltGr on
+ * Windows and Polish layouts and is never a shortcut). An action may have more than one key; the first is the one shown.
  * These are the defaults: the user may set others (see `keymap`).
  */
 export const BINDINGS: readonly Binding[] = [
@@ -71,6 +74,7 @@ export const BINDINGS: readonly Binding[] = [
   { action: 'previousTab', key: 'Tab', ctrl: true, shift: true },
   { action: 'hotlist', key: 'd', ctrl: true },
   { action: 'transfers', key: 'j', ctrl: true },
+  { action: 'sendClipboard', key: 'y', ctrl: true, shift: true },
   { action: 'multiRename', key: 'm', ctrl: true },
   { action: 'quickView', key: 'q', ctrl: true },
   { action: 'flatView', key: 'b', ctrl: true },

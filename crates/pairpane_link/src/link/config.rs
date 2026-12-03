@@ -33,6 +33,9 @@ pub struct LinkConfig {
     pub default_inbox: Option<PathBuf>,
     /// The home folder that a device with full access is shown as `Home`; the default is the user's home folder.
     pub home_dir: Option<PathBuf>,
+    /// The service does not speak the clipboard protocol, as a Pairpane from before it does not. For tests.
+    #[cfg(test)]
+    pub without_clip: bool,
 }
 
 impl LinkConfig {
@@ -47,7 +50,18 @@ impl LinkConfig {
             pairing_ttl: CODE_TTL,
             default_inbox: None,
             home_dir: std::env::home_dir(),
+            #[cfg(test)]
+            without_clip: false,
         }
+    }
+
+    /// Whether the endpoint takes connections of the clipboard protocol.
+    pub(super) fn serves_clip(&self) -> bool {
+        #[cfg(test)]
+        return !self.without_clip;
+
+        #[cfg(not(test))]
+        true
     }
 }
 

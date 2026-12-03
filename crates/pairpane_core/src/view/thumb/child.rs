@@ -1,7 +1,9 @@
 //! The thumbnail helper's own end: the child process that decodes an untrusted picture.
 //!
 //! The child is the app's own executable started with [`CHILD_ARG`](super::CHILD_ARG) and the side of the thumbnail
-//! (`--pairpane-thumbnail 128`); the shell hands it to [`child_main`] before anything else starts. It confines itself
+//! (`--pairpane-thumbnail 128`), or with [`FULL_ARG`](super::FULL_ARG) in its place to decode one PNG at its full size
+//! (`full.rs`, which is all that differs; the confinement and the framing are the same); the shell hands it to
+//! [`child_main`] before anything else starts. It confines itself
 //! before it reads a byte (there is no codec to load first):
 //!
 //! - Linux (`heic/sandbox.rs`): it closes the descriptors it inherited, limits itself, gives up the file system and the
@@ -34,7 +36,7 @@ use crate::view::heic::process::serve;
 use crate::view::heic::{check_size, too_big, undecodable};
 
 use super::format::{Format, clamp_size, fit, frame};
-use super::not_a_picture;
+use super::{FULL_ARG, full, not_a_picture};
 
 /// The most bytes the decoded picture may have before it is shrunk: 64 megapixels of RGBA, or half that with 16 bits a
 /// channel. What the decoder allocates beside it is bound by [`limits`] and by the address space of the process.
@@ -48,12 +50,8 @@ const MAX_ALLOC: u64 = 512 * 1024 * 1024;
 /// then serves one file from the standard input to the standard output. Returns the exit code of the process (0 when an
 /// answer was written, which a failed decoding is too).
 pub fn child_main() -> i32 {
-    // The side comes from the app that started this process; a missing or garbled one is no answer to give.
-    let size = std::env::args_os()
-        .nth(2)
-        .and_then(|arg| arg.to_str()?.parse::<u32>().ok())
-        .map(clamp_size);
-    let Some(size) = size else {
+    // The task comes from the app that started this process; a missing or garbled one is no answer to give.
+    let Some(task) = Task::from_args() else {
         return 1;
     };
 
@@ -74,7 +72,32 @@ pub fn child_main() -> i32 {
         return 1;
     }
 
-    run_child(input, output, size)
+    match task {
+        Task::Thumbnail(size) => run_child(input, output, size),
+        Task::Full => full::run_child(input, output),
+    }
+}
+
+/// What the child is asked to do, by its second argument.
+enum Task {
+    /// A thumbnail that fits a square of this side.
+    Thumbnail(u32),
+    /// One PNG at its full size (`full.rs`).
+    Full,
+}
+
+impl Task {
+    /// The task of this process: [`FULL_ARG`], or the side of a thumbnail, which is brought into range.
+    fn from_args() -> Option<Self> {
+        let arg = std::env::args_os().nth(2)?;
+        let arg = arg.to_str()?;
+
+        if arg == FULL_ARG {
+            return Some(Self::Full);
+        }
+
+        arg.parse::<u32>().ok().map(clamp_size).map(Self::Thumbnail)
+    }
 }
 
 /// The three steps of `heic/sandbox.rs`, in order, before the first byte is read.
@@ -96,9 +119,14 @@ pub(super) fn run_child(input: impl Read, output: impl Write, size: u32) -> i32 
 
 /// The limits the decoders run under: the sides (every decoder honours these) and the allocation ([`MAX_ALLOC`]).
 fn limits() -> Limits {
+    limits_within(MAX_IMAGE_SIDE)
+}
+
+/// [`limits`] with no side over `side`.
+pub(super) fn limits_within(side: u32) -> Limits {
     let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_SIDE);
-    limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
     limits.max_alloc = Some(MAX_ALLOC);
 
     limits
@@ -143,7 +171,7 @@ pub(super) fn thumbnail(bytes: &[u8], size: u32) -> io::Result<Vec<u8>> {
 /// What a failure of the decoders is: a limit that was hit is `too big`, anything else a picture that cannot be decoded.
 /// The BMP decoder refuses a size it cannot address with an error of its own, not a limit, and says so in its text:
 /// that is a picture that is too big, too.
-fn decoding(error: ImageError) -> io::Error {
+pub(super) fn decoding(error: ImageError) -> io::Error {
     match &error {
         ImageError::Limits(_) => too_big(),
         ImageError::Decoding(_) if error.to_string().contains("too large") => too_big(),

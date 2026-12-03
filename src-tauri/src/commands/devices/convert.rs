@@ -64,18 +64,43 @@ pub fn command_error(error: &Error) -> CommandError {
             IpcErrorCode::Unsupported,
             "The sharing settings were saved by a newer Pairpane: until you use that version again, they cannot be changed and no device can be paired.",
         ),
+        Error::ClipLocked => (
+            IpcErrorCode::Unsupported,
+            "The clipboard settings were saved by a newer Pairpane: until you use that version again, they cannot be changed.",
+        ),
         Error::Bind(_) => (
             IpcErrorCode::Io,
             "The device link could not start listening on the network.",
         ),
         Error::Unreachable(_) => (IpcErrorCode::Io, "The other device could not be reached."),
         Error::PairingTimedOut => (IpcErrorCode::Timeout, "The other device did not answer in time."),
+        // The texts that name the device are made where the device's name is known (`commands/clip.rs`); these are the ones
+        // for a caller that has none.
+        Error::ClipNotAccepted => (
+            IpcErrorCode::Forbidden,
+            "The other device does not accept clipboard from this computer.",
+        ),
+        Error::ClipTooLarge => (IpcErrorCode::InvalidInput, "The clipboard is too large to send."),
+        Error::ClipRejected => (IpcErrorCode::Io, "The other device could not use that clipboard."),
+        Error::NeedsUpdate => (
+            IpcErrorCode::Unsupported,
+            "Update Pairpane on the other device to send it the clipboard.",
+        ),
+        Error::NotPairedThere => (
+            IpcErrorCode::Forbidden,
+            "The other device does not have this computer paired.",
+        ),
+        Error::Busy => (
+            IpcErrorCode::Busy,
+            "The other device is still receiving a clipboard. Try again.",
+        ),
         Error::Protocol(_) => (IpcErrorCode::Protocol, "The other device did not follow the protocol."),
         Error::Random => (IpcErrorCode::Internal, "The system's random generator failed."),
         _ => (IpcErrorCode::Internal, "The device link is not running."),
     };
 
-    CommandError::new(code, message)
+    // Every text above is fixed, so even a `Forbidden` one (a device that does not take the clipboard) is shown as it is.
+    CommandError::fixed(code, message)
 }
 
 /// A fixed word for the kind of an error, for the log: the error's own text can hold system details.
@@ -93,6 +118,9 @@ pub fn error_kind(error: &Error) -> &'static str {
         Error::Unreachable(_) => "unreachable",
         Error::InvalidShare | Error::TooManyShares | Error::UnknownShare => "share",
         Error::SharingLocked => "sharing locked",
+        Error::ClipLocked => "clipboard locked",
+        Error::ClipNotAccepted | Error::ClipTooLarge | Error::ClipRejected | Error::NeedsUpdate => "clipboard",
+        Error::NotPairedThere | Error::Busy => "other device",
         Error::UnknownDevice => "unknown device",
         Error::Closed | Error::NoRuntime => "not running",
         _ => "other",

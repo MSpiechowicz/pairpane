@@ -20,6 +20,7 @@ function context() {
     flatView: vi.fn(),
     terminal: vi.fn(),
     palette: vi.fn(),
+    sendClipboard: vi.fn(),
   };
   return { tabs, actions };
 }
@@ -61,14 +62,16 @@ describe('runAction', () => {
     runAction('copy', actions);
     runAction('deletePermanently', actions);
     runAction('palette', actions);
+    runAction('sendClipboard', actions);
     runAction('quickView', actions);
     runAction('flatView', actions);
 
     expect(actions.files).toHaveBeenNthCalledWith(1, 'copy');
     expect(actions.files).toHaveBeenNthCalledWith(2, 'deletePermanently');
     expect(actions.palette).toHaveBeenCalledOnce();
+    expect(actions.sendClipboard).toHaveBeenCalledOnce();
     expect(actions.quickView).toHaveBeenCalledOnce();
     expect(actions.flatView).toHaveBeenCalledOnce();
-    expect(actions.files).toHaveBeenCalledTimes(2); // the flat view is not a file action
+    expect(actions.files).toHaveBeenCalledTimes(2); // the clipboard and the flat view are not a file action
   });
 });

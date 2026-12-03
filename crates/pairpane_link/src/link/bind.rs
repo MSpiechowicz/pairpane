@@ -7,6 +7,7 @@ use iroh::{Endpoint, SecretKey};
 
 use super::discovery::{self, Discovery};
 use super::{LINK_ALPN, LinkConfig};
+use crate::clip::CLIP_ALPN;
 use crate::error::{Error, Result};
 use crate::files::FILES_ALPN;
 use crate::pairing::PAIR_ALPN;
@@ -67,10 +68,15 @@ fn transport() -> QuicTransportConfig {
 async fn bind_on(config: &LinkConfig, key: SecretKey, name: &str, port: u16) -> Result<Endpoint> {
     let failed = |error: &dyn std::fmt::Display| Error::Bind(error.to_string());
 
+    let mut alpns = vec![PAIR_ALPN.to_vec(), LINK_ALPN.to_vec(), FILES_ALPN.to_vec()];
+    if config.serves_clip() {
+        alpns.push(CLIP_ALPN.to_vec());
+    }
+
     let mut builder = Endpoint::builder(presets::Minimal)
         .transport_config(transport())
         .secret_key(key)
-        .alpns(vec![PAIR_ALPN.to_vec(), LINK_ALPN.to_vec(), FILES_ALPN.to_vec()])
+        .alpns(alpns)
         .clear_ip_transports();
 
     if config.loopback_only {

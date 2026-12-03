@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use pairpane_core::model::{DevicesEvent, InboxSetting, IpcErrorCode};
-use pairpane_link::{DeviceStore, Error, KeyStores, Link, LinkConfig, LinkEvent, default_stores, sharing};
+use pairpane_link::{ClipSink, DeviceStore, Error, KeyStores, Link, LinkConfig, LinkEvent, default_stores, sharing};
 use tauri::async_runtime::{self, JoinHandle};
 use tauri::ipc::Channel;
 use tokio::sync::broadcast::error::RecvError;
@@ -132,6 +132,9 @@ pub struct LinkService {
     /// The folder that receives what a newly paired device sends, unless the setup names another.
     inbox: Option<PathBuf>,
     setup: Setup,
+    /// Where a clipboard that a paired device sends is put, given to the link when it starts (none: a device that sends is
+    /// told this one cannot take it).
+    clip_sink: Option<Arc<dyn ClipSink>>,
     link: Mutex<Option<Arc<Link>>>,
     /// Held while the link starts, so two callers do not both start one.
     start: tokio::sync::Mutex<()>,
@@ -162,6 +165,14 @@ impl LinkService {
         }
     }
 
+    /// The same service, with `sink` as where a clipboard that a paired device sends is put: the link is given it as it
+    /// starts.
+    pub fn with_clip_sink(mut self, sink: Arc<dyn ClipSink>) -> Self {
+        self.clip_sink = Some(sink);
+
+        self
+    }
+
     /// The same service with `inbox` as the folder that receives what a newly paired device sends.
     #[cfg(test)]
     pub fn with_inbox(mut self, inbox: PathBuf) -> Self {
@@ -181,6 +192,7 @@ impl LinkService {
             name,
             inbox: None,
             setup,
+            clip_sink: None,
             link: Mutex::new(None),
             start: tokio::sync::Mutex::new(()),
             stopped: AtomicBool::new(false),
@@ -239,6 +251,13 @@ impl LinkService {
             config.default_inbox.clone_from(&self.inbox);
         }
         let link = Arc::new(Link::start(config, stores).await.map_err(StartError::Link)?);
+
+        // Before the link is shared: the first device that sends finds the sink there.
+        if let Some(sink) = &self.clip_sink
+            && link.set_clip_sink(Arc::clone(sink)).is_err()
+        {
+            tracing::warn!("the clipboard sink could not be given to the device link");
+        }
 
         self.shared.refresh(&link);
         if let Ok(events) = link.subscribe() {

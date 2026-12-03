@@ -35,6 +35,7 @@ impl Link {
         // `Ctx::writer`), so the lock on the folder is let go only when nothing of this service writes in it.
         drop(self.ctx.devices());
         drop(self.ctx.sharing());
+        drop(lock(&self.ctx.clip.store));
         lock(&self.folder_lock).take();
     }
 

@@ -114,7 +114,7 @@ impl SharingStore {
             Loaded::Newer => store.locked = true,
             Loaded::Damaged => {
                 tracing::warn!("the sharing file is damaged and was moved aside");
-                move_aside(dir)?;
+                fsutil::move_aside(dir, SHARING_FILE_NAME)?;
             }
         }
 
@@ -406,26 +406,6 @@ fn is_valid(body: &Body) -> bool {
 
         key.parse::<EndpointId>().is_ok() && folders_ok
     })
-}
-
-/// Moves the file that cannot be read aside, to `link-sharing.json.bad-<milliseconds>` (with `-<n>` added when that name
-/// is taken), so the records can be recovered by hand. The service holds the lock on the folder, so no other writer
-/// is at work.
-fn move_aside(dir: &Path) -> Result<()> {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
-
-    let mut aside = dir.join(format!("{SHARING_FILE_NAME}.bad-{millis}"));
-    for attempt in 1.. {
-        if std::fs::symlink_metadata(&aside).is_err() {
-            break;
-        }
-        aside = dir.join(format!("{SHARING_FILE_NAME}.bad-{millis}-{attempt}"));
-    }
-
-    std::fs::rename(dir.join(SHARING_FILE_NAME), aside)?;
-    Ok(())
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 
   import CompareTools from '$lib/compare/CompareTools.svelte';
   import { Comparison } from '$lib/compare/controller.svelte';
+  import { ClipboardSend } from '$lib/devices/clipboard.svelte';
   import { FileDiff } from '$lib/diff/fileDiff.svelte';
   import DiffOverlay from '$lib/diff/DiffOverlay.svelte';
   import { pickFiles } from '$lib/diff/pick';
@@ -100,6 +101,7 @@
     folders: () => recentFolders([panes[active], panes[active === 'left' ? 'right' : 'left']]),
     names: () => namesOf(panes[active].view),
     sites: () => remote.saved.sites,
+    devices: () => clipboard.devices,
   });
 
   const toggleHidden = () => preferences.set({ showHidden: !preferences.value.showHidden });
@@ -118,6 +120,8 @@
   const files = new FileActions(ipc, panes, () => active);
   // Connecting to a server opens its home folder in the active pane.
   const remote = new Remote(ipc, panes, () => active, (text, error) => files.say(text, error));
+  // The shortcut asks which device in the palette when it finds several.
+  const clipboard = new ClipboardSend(ipc, (text, error) => files.say(text, error), () => palette.show('device'));
   const flat = new FlatView(ipc, panes, (text, error) => files.say(text, error), () => preferences.value.showHidden);
   flat.watch();
   const comparison = new Comparison(ipc, panes, (text, error) => files.say(text, error), () => preferences.value.showHidden);
@@ -223,9 +227,11 @@
     find: () => find(),
     flatView: () => flat[active].toggle(),
     terminal: () => commandLine.terminal(),
+    sendClipboard: () => void clipboard.shortcut(),
     palette: () => {
       palette.show();
       void remote.saved.load();
+      void clipboard.load();
     },
   };
 
@@ -252,6 +258,8 @@
       void panes[active].view.listing.open(item.path);
     } else if (item.kind === 'file') {
       panes[active].view.pointAt(item.name);
+    } else if (item.kind === 'device') {
+      void clipboard.send(item.device);
     } else if (item.kind === 'site') {
       void remote.connectSaved(item.site);
     } else if (item.id === 'toggleHidden') {
@@ -314,6 +322,7 @@
     void volumes.refresh();
     // Without the desktop runtime there are no jobs.
     void transfers.subscribe().catch(() => {});
+    void clipboard.subscribe();
 
     try {
       info = await ipc.invoke('app_info', undefined);

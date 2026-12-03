@@ -68,22 +68,11 @@ pub(super) fn oriented_jpeg(width: u32, height: u32, orientation: u16) -> Vec<u8
     out
 }
 
-/// A PNG that claims `width` by `height` pixels of `depth` bits and the colour type `color_type` and holds no pixels
-/// (its image data is an empty zlib stream that is cut short): what a decompression bomb is made of.
-pub(super) fn png_claiming(width: u32, height: u32, depth: u8, color_type: u8) -> Vec<u8> {
-    let mut header = b"IHDR".to_vec();
-    header.extend_from_slice(&width.to_be_bytes());
-    header.extend_from_slice(&height.to_be_bytes());
-    // Depth, colour type, then the compression, the filter and the interlace method, all 0.
-    header.extend_from_slice(&[depth, color_type, 0, 0, 0]);
-
+/// A PNG made of `chunks` (name and data of each, in order): the signature, then each chunk with its length and its CRC.
+fn assemble(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    png.extend_from_slice(&13_u32.to_be_bytes());
-    png.extend_from_slice(&header);
-    png.extend_from_slice(&crc32fast::hash(&header).to_be_bytes());
 
-    // The image data, two bytes (a zlib header), then the end.
-    for (name, data) in [(b"IDAT", &[0x78, 0x01][..]), (b"IEND", &[][..])] {
+    for (name, data) in chunks {
         let mut chunk = name.to_vec();
         chunk.extend_from_slice(data);
 
@@ -93,6 +82,61 @@ pub(super) fn png_claiming(width: u32, height: u32, depth: u8, color_type: u8) -
     }
 
     png
+}
+
+/// The data of the `IHDR` chunk: the sides, the depth and the colour type, then the compression, the filter and the
+/// interlace method, all 0.
+fn header_of(width: u32, height: u32, (depth, color_type): (u8, u8)) -> Vec<u8> {
+    let mut header = width.to_be_bytes().to_vec();
+    header.extend_from_slice(&height.to_be_bytes());
+    header.extend_from_slice(&[depth, color_type, 0, 0, 0]);
+
+    header
+}
+
+/// A PNG that claims `width` by `height` pixels of `depth` bits and the colour type `color_type` and holds no pixels
+/// (its image data is an empty zlib stream that is cut short): what a decompression bomb is made of.
+pub(super) fn png_claiming(width: u32, height: u32, depth: u8, color_type: u8) -> Vec<u8> {
+    let header = header_of(width, height, (depth, color_type));
+
+    // The image data, two bytes (a zlib header), then the end.
+    assemble(&[(b"IHDR", &header), (b"IDAT", &[0x78, 0x01]), (b"IEND", &[])])
+}
+
+/// A PNG written by hand, for the colour types the encoder of the `image` crate cannot write (a palette): `width` by `height`
+/// pixels of `depth` bits and the colour type `color_type`, with the chunks `before` (name and data, such as `PLTE`) ahead of
+/// the image data and `rows` as the scanlines (each without its filter byte, which is 0).
+pub(super) fn raw_png(
+    width: u32,
+    height: u32,
+    kind: (u8, u8),
+    before: &[(&[u8; 4], &[u8])],
+    rows: &[&[u8]],
+) -> Vec<u8> {
+    use std::io::Write;
+
+    let header = header_of(width, height, kind);
+
+    let mut data = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    for row in rows {
+        data.write_all(&[0]).expect("a filter");
+        data.write_all(row).expect("a row");
+    }
+    let data = data.finish().expect("compressed");
+
+    let mut chunks: Vec<(&[u8; 4], &[u8])> = vec![(b"IHDR", &header)];
+    chunks.extend_from_slice(before);
+    chunks.extend_from_slice(&[(b"IDAT", &data), (b"IEND", &[])]);
+
+    assemble(&chunks)
+}
+
+/// The picture `whole` cut after its magic number and the start of its header and continued with noise.
+pub(super) fn garbled(whole: &[u8]) -> Vec<u8> {
+    let mut garbled = whole[..24].to_vec();
+    garbled.extend((0..4000_u32).map(|at| (at.wrapping_mul(2_654_435_761) >> 24) as u8));
+
+    garbled
 }
 
 /// Whether every pixel of `rgba` is [`COLOR`], give or take `tolerance` per channel (a JPEG is not exact).

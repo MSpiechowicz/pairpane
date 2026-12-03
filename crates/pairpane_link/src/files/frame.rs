@@ -12,9 +12,9 @@ use serde::Serialize;
 use super::error::{fail, lost, stream_parked};
 
 /// The type byte of a JSON frame.
-pub(super) const JSON: u8 = b'J';
+pub(crate) const JSON: u8 = b'J';
 /// The type byte of a frame of file bytes.
-pub(super) const DATA: u8 = b'D';
+pub(crate) const DATA: u8 = b'D';
 
 /// The bytes before a payload: the type and the length.
 pub(super) const HEADER: usize = 5;
@@ -26,10 +26,10 @@ pub(super) const MAX_PAGE: usize = 1024 * 1024;
 /// The longest of every other JSON message.
 pub(super) const MAX_CONTROL: usize = 64 * 1024;
 /// The most file bytes in one frame.
-pub(super) const MAX_DATA: usize = 256 * 1024;
+pub(crate) const MAX_DATA: usize = 256 * 1024;
 
 /// What a stream is reset or stopped with when the other side is to stop: the code carries nothing.
-pub(super) const STREAM_ABORT: VarInt = VarInt::from_u32(1);
+pub(crate) const STREAM_ABORT: VarInt = VarInt::from_u32(1);
 
 /// What the sending half of an upload that can be taken up again is reset with when this computer gives up that stream
 /// because nothing went through it within the stall limit, and goes on with the file on another stream: the device
@@ -38,13 +38,13 @@ pub(super) const STREAM_ABORT: VarInt = VarInt::from_u32(1);
 pub(super) const STREAM_PARK: VarInt = VarInt::from_u32(2);
 
 /// One frame that was read.
-pub(super) enum Frame {
+pub(crate) enum Frame {
     Json(Vec<u8>),
     Data(Vec<u8>),
 }
 
 /// The header of a frame of `length` payload bytes.
-pub(super) fn header(kind: u8, length: usize) -> [u8; HEADER] {
+pub(crate) fn header(kind: u8, length: usize) -> [u8; HEADER] {
     let length = u32::try_from(length).unwrap_or(u32::MAX).to_be_bytes();
 
     [kind, length[0], length[1], length[2], length[3]]
@@ -53,7 +53,7 @@ pub(super) fn header(kind: u8, length: usize) -> [u8; HEADER] {
 /// Reads the next frame; `None` when the stream ended cleanly before a frame. A JSON frame longer than `json_limit`, a
 /// data frame that is empty or longer than [`MAX_DATA`] and a type that is not known are `InvalidData`, raised before
 /// the payload is read. A stream that ends inside a frame is `UnexpectedEof`.
-pub(super) async fn read_frame(recv: &mut RecvStream, json_limit: usize) -> io::Result<Option<Frame>> {
+pub(crate) async fn read_frame(recv: &mut RecvStream, json_limit: usize) -> io::Result<Option<Frame>> {
     let mut head = [0u8; HEADER];
     match recv.read_exact(&mut head).await {
         Ok(()) => {}
@@ -84,7 +84,7 @@ pub(super) async fn read_frame(recv: &mut RecvStream, json_limit: usize) -> io::
 }
 
 /// Writes `message` as one JSON frame; a message longer than `limit` is not written (`InvalidData`).
-pub(super) async fn write_json(send: &mut SendStream, message: &impl Serialize, limit: usize) -> io::Result<()> {
+pub(crate) async fn write_json(send: &mut SendStream, message: &impl Serialize, limit: usize) -> io::Result<()> {
     let body =
         serde_json::to_vec(message).map_err(|_| fail(io::ErrorKind::InvalidData, "a message cannot be written"))?;
     if body.len() > limit {
