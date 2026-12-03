@@ -27,9 +27,12 @@ use super::backend::{Concealment, Failure, Keyed};
 
 /// The system could not be asked (no compositor, no X server, no answer). Carries nothing: no text of the system reaches a
 /// log.
+/// Only Linux asks a system that can be out of reach this way (Windows and macOS answer through calls that cannot fail so).
+#[cfg(target_os = "linux")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreached;
 
+#[cfg(target_os = "linux")]
 impl<E: std::error::Error> From<E> for Unreached {
     fn from(_: E) -> Self {
         Self

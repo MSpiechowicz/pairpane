@@ -56,7 +56,7 @@ pub fn concealment() -> Concealment {
     let any_flag = names::WINDOWS_FLAG_FORMATS.iter().any(|name| is_listed(name));
     let open = any_flag.then(|| Clipboard::new_attempts(OPEN_ATTEMPTS));
 
-    if names::windows_concealed(&is_listed, |name| flag(name, &is_listed, open.as_ref())) {
+    if names::windows_concealed(is_listed, |name| flag(name, &is_listed, open.as_ref())) {
         Concealment::Concealed
     } else if not_looked_for.get() {
         Concealment::Unknown
