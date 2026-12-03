@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-devices-clip-sync-set"
+description = "Enables the devices_clip_sync_set command without any pre-configured scope."
+commands.allow = ["devices_clip_sync_set"]
+
+[[permission]]
+identifier = "deny-devices-clip-sync-set"
+description = "Denies the devices_clip_sync_set command without any pre-configured scope."
+commands.deny = ["devices_clip_sync_set"]

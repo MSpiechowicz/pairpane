@@ -138,4 +138,33 @@ describe('sending the clipboard to a paired device', () => {
 
     expect(backend.sent('clip_send')).toEqual([]);
   });
+
+  it('shows a card for a large clipboard that waits for an answer, and sends it when the user says so', async () => {
+    const { backend, hear } = await shown([LAPTOP], { clip_sync_large: () => ({ content: 'image' }) });
+    await vi.waitFor(() => expect(backend.sent('clip_subscribe')).toHaveLength(1));
+
+    hear({ kind: 'asking', id: 3, content: 'image', bytes: 12 * 1024 * 1024, devices: ['Laptop'] });
+
+    expect(await screen.findByText('Send this large clipboard (12 MB) to Laptop?')).toBeInTheDocument();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(await screen.findByText('Clipboard sent to Laptop.')).toBeInTheDocument();
+    expect(backend.sent('clip_sync_large')).toEqual([{ id: 3, send: true }]);
+    expect(screen.queryByText('Send this large clipboard (12 MB) to Laptop?')).not.toBeInTheDocument();
+  });
+
+  it("leaves a large clipboard on Don't send, and the card goes when the app says it ended", async () => {
+    const { backend, hear } = await shown([LAPTOP]);
+    await vi.waitFor(() => expect(backend.sent('clip_subscribe')).toHaveLength(1));
+    hear({ kind: 'asking', id: 3, content: 'image', bytes: 12 * 1024 * 1024, devices: ['Laptop'] });
+    hear({ kind: 'asking', id: 4, content: 'text', bytes: 2 * 1024 * 1024, devices: ['Laptop'] });
+    await fireEvent.click((await screen.findAllByRole('button', { name: "Don't send" }))[0]);
+
+    hear({ kind: 'askGone', id: 4 });
+
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Large clipboard' })).not.toBeInTheDocument());
+    expect(backend.sent('clip_sync_large')).toEqual([{ id: 3, send: false }]);
+    expect(screen.queryByText('Clipboard sent to Laptop.')).not.toBeInTheDocument();
+  });
 });

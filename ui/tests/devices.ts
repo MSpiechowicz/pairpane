@@ -37,12 +37,27 @@ type Answers = Parameters<typeof channelBackend>[1];
 /** A backend with these paired devices; `answers` overrides what a command says. `emit` sends an event on the newest channel. */
 export function devicesBackend(devices: PairedDevice[] = [], answers: Answers = {}) {
   const online: DeviceStatus = { kind: 'online', name: 'Laptop' };
+  // What the app keeps of the clipboard of each device, with its rule: sync needs accept.
+  const clip = new Map<string, { accept: boolean; sync: boolean }>();
+  const clipOf = (nodeId: string) => clip.get(nodeId) ?? clip.set(nodeId, { accept: true, sync: false }).get(nodeId)!;
   const backend = channelBackend<{ onEvent: (event: DevicesEvent) => void; session: number }, DevicesEvent>('devices_open', {
     devices_open: () => overviewOf(...devices),
     devices_list: () => devices,
     devices_sharing: (args: { nodeId: string }) => sharingOf(args.nodeId),
-    devices_clip_accept: () => true,
-    devices_clip_accept_set: () => null,
+    devices_clip_accept: (args: { nodeId: string }) => clipOf(args.nodeId).accept,
+    devices_clip_accept_set: (args: { nodeId: string; accept: boolean }) => {
+      const state = clipOf(args.nodeId);
+      state.accept = args.accept;
+      state.sync &&= args.accept;
+      return null;
+    },
+    devices_clip_sync: (args: { nodeId: string }) => clipOf(args.nodeId).sync,
+    devices_clip_sync_set: (args: { nodeId: string; sync: boolean }) => {
+      const state = clipOf(args.nodeId);
+      state.sync = args.sync;
+      state.accept ||= args.sync;
+      return null;
+    },
     devices_status: () => online,
     devices_discovered: () => [],
     devices_pair_begin: () => offered(),

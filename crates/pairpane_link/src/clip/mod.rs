@@ -8,6 +8,12 @@
 //! decodes where it decodes any file it does not trust. The control characters of a text are taken out on the way in
 //! (see [`proto`]), so no sink is given an escape sequence to paste. Nothing of the content is kept or logged here.
 //!
+//! The user sends the clipboard with a command, and it can also be kept in step with a device without one (the user
+//! turns that on for the device, and the device does the same for this one): then each side sends the changes of its
+//! clipboard as they come, as automatic offers, and the receiver takes them only from a device that is accepted and kept
+//! in step. A sink is told which it was ([`ClipOrigin`]), so a clipboard that was sent on request is told apart from one
+//! that came by itself, and so is a content that was marked as a secret.
+//!
 //! The wire is described in [`proto`]; the frames are those of the files protocol.
 
 mod proto;
@@ -80,6 +86,27 @@ impl ClipContent {
     }
 }
 
+/// How a clipboard came to this computer, which a [`ClipSink`] is told with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipOrigin {
+    /// The user of the other device sent it with a command. `concealed` is when they said it holds a secret (a
+    /// password), which the sink keeps out of any history of clipboards.
+    Sent {
+        /// Whether the content is marked as a secret.
+        concealed: bool,
+    },
+    /// The other device sent it by itself, because the clipboards of the two are kept in step. It is never a secret, and
+    /// it is never sent on from here.
+    Synced,
+}
+
+impl ClipOrigin {
+    /// Whether the content is marked as a secret: only what a user sent with a command can be.
+    pub fn is_concealed(self) -> bool {
+        matches!(self, Self::Sent { concealed: true })
+    }
+}
+
 /// Why a [`ClipSink`] did not take a clipboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipRefusal {
@@ -95,15 +122,25 @@ pub enum ClipRefusal {
 /// Where a clipboard that a paired device sent goes. The app sets one with [`Link::set_clip_sink`](crate::Link); until it
 /// does, a device that wants to send is told this one cannot take it.
 pub trait ClipSink: Send + Sync {
-    /// Makes `clip`, which `from_name` (the name of the paired device) sent, the clipboard of this computer. It is called
-    /// on a thread meant for blocking work and is waited for 45 seconds at the most; the sender is told
-    /// [`Error::ClipRejected`] when it fails or takes longer.
+    /// Makes `clip`, which `from_name` (the name of the paired device) sent in the way `origin` says, the clipboard of
+    /// this computer. It is called on a thread meant for blocking work and is waited for 45 seconds at the most; the
+    /// sender is told [`Error::ClipRejected`] when it fails or takes longer.
+    ///
+    /// A [`ClipOrigin::Synced`] clipboard was not asked for by anyone at this computer, so the sink shows nothing of it
+    /// and must not send it on (it would reach the device it came from again). A concealed one is put where a history
+    /// of clipboards does not keep it, when the system has such a place.
     ///
     /// The link does not stop a call that it has stopped waiting for, so the sink asks `wanted` right before it writes the
     /// system clipboard (on the thread that writes, after any wait for it and any decoding) and writes nothing when it
     /// is not, answering [`ClipRefusal::NotWanted`]. Anything that is held to write (a queue, a lock) and could keep a
     /// call from ending must be bounded, because the link keeps the device's slot until the call returns.
-    fn put(&self, from_name: &str, clip: ClipContent, wanted: &Wanted) -> std::result::Result<(), ClipRefusal>;
+    fn put(
+        &self,
+        from_name: &str,
+        clip: ClipContent,
+        origin: ClipOrigin,
+        wanted: &Wanted,
+    ) -> std::result::Result<(), ClipRefusal>;
 }
 
 #[cfg(test)]

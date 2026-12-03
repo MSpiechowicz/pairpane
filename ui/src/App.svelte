@@ -3,6 +3,7 @@
 
   import CompareTools from '$lib/compare/CompareTools.svelte';
   import { Comparison } from '$lib/compare/controller.svelte';
+  import ClipAsk from '$lib/devices/ClipAsk.svelte';
   import { ClipboardSend } from '$lib/devices/clipboard.svelte';
   import { FileDiff } from '$lib/diff/fileDiff.svelte';
   import DiffOverlay from '$lib/diff/DiffOverlay.svelte';
@@ -405,6 +406,7 @@
 <!-- Above the dock, on the right: the update card, the notice and the transfers stack, so none covers another. -->
 <div class="floats">
   <UpdateCard {updates} />
+  <ClipAsk {clipboard} />
   {#if files.toast}
     {@const toast = files.toast}
     {#key toast.id}

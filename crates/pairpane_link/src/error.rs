@@ -63,6 +63,9 @@ pub enum Error {
     PairingTimedOut,
     /// The other device does not accept a clipboard from this one (the user turned it off there).
     ClipNotAccepted,
+    /// The clipboard is not kept in step with that device on this computer (the user turned it off, or never on), so
+    /// nothing is sent to it by itself.
+    ClipSyncOff,
     /// The clipboard is larger than the other device takes, or than this device sends (16 MiB of text or formatted
     /// text, 64 MiB of picture).
     ClipTooLarge,
@@ -120,6 +123,7 @@ impl fmt::Display for Error {
             Self::PairingRejected => out.write_str("the code is wrong, used, expired or cancelled"),
             Self::PairingTimedOut => out.write_str("the other device did not answer in time"),
             Self::ClipNotAccepted => out.write_str("the other device does not accept a clipboard from this one"),
+            Self::ClipSyncOff => out.write_str("the clipboard is not kept in step with that device"),
             Self::ClipTooLarge => out.write_str("the clipboard is too large to send"),
             Self::ClipRejected => out.write_str("the clipboard could not be sent or used"),
             Self::NeedsUpdate => out.write_str("the other device runs a Pairpane that cannot receive a clipboard"),

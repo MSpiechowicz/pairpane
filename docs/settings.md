@@ -312,3 +312,57 @@ computer.". A device with an older Pairpane is reported as needing an update.
 - A clipboard write that has already started when the sending device gives up can still land; the sender is then told it
   failed.
 - Clipboard content travels over the link protocol `pairpane/clip/1`.
+
+### Keeping the clipboards in step
+
+**Keep clipboard in step with <device>** (Devices screen, **Sharing…**, under **Accept clipboard from <device>**) copies
+what you copy on this computer to that device by itself, without the shortcut. It is off by default.
+
+- Both computers must turn it on for each other; if only one has, nothing is applied and nothing is shown. Turning it on
+  also turns on **Accept clipboard from <device>**, and turning that off turns this off (the box is unavailable while
+  accepting is off).
+- Text, rich text and pictures are kept in step; files are not. Text with its HTML up to 1 MiB and a picture up to
+  8 MiB (as PNG) go by themselves. A larger item is asked about first, in a card that stays until you answer ("Send this
+  large clipboard (12 MB) to <device>?"): Send sends it, **Don't send** leaves it, and the same item is not asked about
+  again (until Pairpane is restarted). While the window is not in front, a system notification says that a large
+  clipboard was not sent; it does not show what it holds.
+- Only items that a password manager marks as passwords are left out (never read, never sent). Not every password
+  manager marks them, so do not rely on this for secrets. Where Pairpane cannot find out whether an item is marked (the
+  system did not answer, or its answer was not understood), the item is treated as a password and not sent.
+- What is on the clipboard when you turn it on or start Pairpane is not sent; only what you copy afterwards.
+- An item that came from another device is never sent on, so two devices do not pass it back and forth and it does not
+  travel from one device to a third.
+- An item that arrives this way sets the clipboard without a notice or notification (an item sent with **Send
+  clipboard to a device…** still says where it came from).
+- A device with an older Pairpane that does not know this is skipped until the link is started again. A device that is
+  not reachable, or that does not take this computer's clipboard (it turned that off, or does not have this computer
+  paired), is left alone for a while (30 seconds, and 10 minutes, or until you change the choice here); when it can be
+  reached again it gets the next item you copy, not the one that is on the clipboard then.
+- While it is on for a device, Pairpane looks at this computer's clipboard about once a second, and decodes a picture on
+  it in Pairpane itself to send it, as it does for a sent picture. It looks at nothing while no device has it on or the
+  device link is not running.
+- Limits of what Pairpane can see: on Linux with Wayland a picture is found by its PNG, and a picture whose PNG is over
+  8 MiB is neither read nor asked about (send it by hand); formatted text (HTML) that has no plain text beside it is kept
+  in step too, found by its HTML (up to 16 MiB, as the text is), and it is looked for about every 5 seconds, as a picture
+  is. On Linux with X11 a picture, or formatted text alone, is not kept in step when the program that owns the clipboard
+  does not say when it took it (no `TIMESTAMP`), as the text of such a program is. The text of a clipboard is read up to
+  16 MiB for this (on X11, from such a program, it is asked of the program for at most that, in the forms the clipboard
+  library asks for: UTF-8, plain text, Latin-1; a text that the program gives in pieces is taken as too large and not
+  read; a program that takes longer than a fifth of a second to answer is not asked the same again for 5 seconds, so a
+  slow one does not hold up the look at every second, and what it holds is not synced meanwhile); a text over 256 KiB is
+  read again only every 5 seconds (so that a large text is not read all the time), which is the longest that a change of
+  the clipboard can go unseen there, and a smaller one is seen within a second. On Wayland the program that owns the
+  clipboard is waited for one second, and a program that holds the clipboard without ever giving what it has is skipped.
+  Residual: the clipboard library that reads the item once a change is found has no such deadline or cap, so a program
+  that stops in the middle of giving an item can hold the clipboard thread for as long as it takes, and an item that is
+  swapped for a larger one between the two looks is read whole (and a picture decoded) before Pairpane finds that it is
+  not the one it saw; it is then dropped, not sent.
+- A device that you keep the clipboard in step with can replace your clipboard without telling you: an item it sends
+  sets the clipboard with no notice. Turn this on only for devices you trust.
+- The safeguard is your own choice of the computers you turn this on for: Pairpane on the other computer takes an item
+  only when its owner turned this on for yours, but a modified Pairpane there could take what you send regardless of
+  that, so turn it on only for computers you trust.
+- A password that is sent by hand with **Send clipboard to a device…** is sent as asked, and the receiving computer
+  keeps it out of its clipboard history where the system supports that. A device with an older Pairpane cannot take it
+  and is reported as needing an update. Where Pairpane could not find out whether the item is a password, it is first
+  sent as one, and if the device is too old for that it is sent as an ordinary item.

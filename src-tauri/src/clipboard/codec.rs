@@ -3,8 +3,12 @@
 //! waiting. The other direction, a PNG that came from a device, is never decoded here but in the helper process (see
 //! `pairpane_core::view::thumb::decode_png_full`).
 
+use pairpane_core::model::ClipKind;
 use pairpane_core::view::thumb::{MAX_FULL_BYTES, MAX_FULL_SIDE, Picture};
+use pairpane_link::ClipContent;
 use png::{BitDepth, ColorType, Compression, Encoder};
+
+use super::read::Taken;
 
 /// Why a picture was not encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,4 +47,24 @@ pub fn encode_png(picture: &Picture) -> Result<Vec<u8>, Unencoded> {
     writer.finish().map_err(|_| Unencoded::Invalid)?;
 
     Ok(out)
+}
+
+/// What `taken` is sent as, and what kind of thing it is: text and formatted text as they are, a picture as its PNG.
+pub fn content_of(taken: Taken) -> Result<(ClipContent, ClipKind), Unencoded> {
+    match taken {
+        Taken::Text(text) => Ok((ClipContent::Text(text), ClipKind::Text)),
+        Taken::Html { html, alt } => Ok((ClipContent::Html { html, alt }, ClipKind::RichText)),
+        Taken::Image(picture) => Ok((ClipContent::Png(encode_png(&picture)?), ClipKind::Image)),
+    }
+}
+
+/// How many bytes `content` is, as the limits of the sync count them: the text and the formatted text together, or the PNG.
+pub fn bytes_of(content: &ClipContent) -> u64 {
+    let bytes = match content {
+        ClipContent::Text(text) => text.len(),
+        ClipContent::Html { html, alt } => html.len() + alt.as_ref().map_or(0, String::len),
+        ClipContent::Png(png) => png.len(),
+    };
+
+    u64::try_from(bytes).unwrap_or(u64::MAX)
 }

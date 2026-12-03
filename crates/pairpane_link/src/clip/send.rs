@@ -16,7 +16,7 @@ use tokio::time::timeout;
 
 use super::proto::{Answer, Failure, Finish, Kind, MAX_ANSWER, MAX_OFFER, Offer, Refusal};
 use super::state::{FRAME_WAIT, SINK_WAIT, TOTAL_WAIT};
-use super::{CLIP_ALPN, ClipContent};
+use super::{CLIP_ALPN, ClipContent, ClipOrigin};
 use crate::error::{Error, Result};
 use crate::files::frame::{DATA, Frame, MAX_DATA, header, read_frame, write_json};
 use crate::link::ctx::Ctx;
@@ -47,22 +47,21 @@ impl From<Error> for Fail {
     }
 }
 
-/// Sends `content` to the paired device `node`. [`Error::UnknownDevice`] when it is not paired here, and
-/// [`Error::ClipRejected`] and [`Error::ClipTooLarge`] for a clipboard that is empty or too large, all before anything
-/// is dialled.
-pub(crate) async fn send(ctx: &Arc<Ctx>, node: EndpointId, content: &ClipContent) -> Result<()> {
+/// Sends `content` to the paired device `node`, as the offer `origin` says. [`Error::UnknownDevice`] when it is not
+/// paired here, [`Error::ClipRejected`] and [`Error::ClipTooLarge`] for a clipboard that is empty or too large, and for
+/// an automatic one [`Error::ClipSyncOff`] when the clipboard is not kept in step with the device (here, as the user
+/// may have turned that off since the content was read), all before anything is dialled.
+pub(crate) async fn send(ctx: &Arc<Ctx>, node: EndpointId, content: &ClipContent, origin: ClipOrigin) -> Result<()> {
     let parts = content.parts()?;
 
-    let paired = {
+    let checked = {
         let ctx = Arc::clone(ctx);
-        tokio::task::spawn_blocking(move || ctx.is_paired(&node)).await
+        tokio::task::spawn_blocking(move || ready(&ctx, &node, origin)).await
     };
-    if !paired.map_err(|_| Error::Closed)? {
-        return Err(Error::UnknownDevice);
-    }
+    checked.map_err(|_| Error::Closed)??;
 
     let conn = connect(ctx, node).await?;
-    let sent = run(&conn, &Offer::new(&parts), &parts).await;
+    let sent = run(&conn, &Offer::new(&parts, origin), &parts).await;
     let outcome = match sent {
         Ok(()) => Ok(()),
         Err(Fail::Told(error)) => Err(error),
@@ -71,6 +70,18 @@ pub(crate) async fn send(ctx: &Arc<Ctx>, node: EndpointId, content: &ClipContent
     conn.close(CLOSE_DONE, b"bye");
 
     outcome
+}
+
+/// Whether a clipboard may be sent to the device now, looked at on a thread meant for blocking work.
+fn ready(ctx: &Ctx, node: &EndpointId, origin: ClipOrigin) -> Result<()> {
+    if !ctx.is_paired(node) {
+        return Err(Error::UnknownDevice);
+    }
+    if origin == ClipOrigin::Synced && !ctx.clip.syncs(ctx, node) {
+        return Err(Error::ClipSyncOff);
+    }
+
+    Ok(())
 }
 
 async fn connect(ctx: &Ctx, node: EndpointId) -> Result<Connection> {

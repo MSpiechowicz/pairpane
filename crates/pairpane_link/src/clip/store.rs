@@ -3,8 +3,10 @@
 //! It is a file of its own, like the sharing file, for the same reason: the device list is refused by a build that does
 //! not know its layout, so a field added there would make an older build lose the list. A device that has no entry is
 //! accepted (the user turns a device off, not on), unless the file once was damaged. An entry holds `accept`, whether
-//! the clipboard of the device is taken, and `sync`, which is reserved for a clipboard that is kept in step without a
-//! command and that nothing reads yet.
+//! the clipboard of the device is taken, and `sync`, whether the clipboard is kept in step with the device without a
+//! command. Keeping in step is a clipboard taken, so `sync` holds only with `accept`: turning it on turns `accept` on,
+//! turning `accept` off turns it off, and a file that says `sync` without `accept` is read as not synced. A device that
+//! has no entry is not synced.
 //!
 //! A file that cannot be read is copied aside before it is replaced (the same bytes only once, a file that is larger
 //! than the limit only as far as it; once `fsutil::MAX_COPIES` copies are kept a new one is not copied, which is
@@ -40,7 +42,8 @@ pub struct ClipSetting {
     /// Whether the clipboard that the device sends is taken.
     #[serde(default = "yes")]
     pub accept: bool,
-    /// Whether the clipboard is kept in step with the device without a command. Reserved: nothing reads it yet.
+    /// Whether the clipboard is kept in step with the device without a command. Only when the clipboard of the device
+    /// is accepted too (see [`ClipStore::setting`]).
     #[serde(default)]
     pub sync: bool,
 }
@@ -139,7 +142,8 @@ impl ClipStore {
         self.locked
     }
 
-    /// What is chosen for the device: no entry is what a device with none is, and a locked file accepts nobody.
+    /// What is chosen for the device: no entry is what a device with none is, and a locked file accepts nobody. `sync` is
+    /// never true where `accept` is not.
     pub fn setting(&self, node: &EndpointId) -> ClipSetting {
         if self.locked {
             return ClipSetting {
@@ -148,10 +152,17 @@ impl ClipStore {
             };
         }
 
-        self.devices
+        let setting = self
+            .devices
             .get(&node.to_string())
             .copied()
-            .unwrap_or_else(|| self.baseline())
+            .unwrap_or_else(|| self.baseline());
+
+        // A file that says it is kept in step with a device it turns away is not believed: what is not taken is not kept.
+        ClipSetting {
+            sync: setting.accept && setting.sync,
+            ..setting
+        }
     }
 
     /// Whether the clipboard of the device is taken.
@@ -159,25 +170,44 @@ impl ClipStore {
         self.setting(node).accept
     }
 
-    /// Takes or turns away the clipboard of the device, and says what is chosen for it now.
+    /// Whether the clipboard is kept in step with the device: it is taken from it, and the user chose that it is kept in
+    /// step.
+    pub fn syncs(&self, node: &EndpointId) -> bool {
+        self.setting(node).sync
+    }
+
+    /// The devices the clipboard is kept in step with, in no particular order. These are the ones that have an entry:
+    /// no device is kept in step until the user chooses it, so a device with none is not one of them. Some may no longer
+    /// be paired (the caller looks).
+    pub fn synced(&self) -> Vec<EndpointId> {
+        self.devices
+            .keys()
+            .filter_map(|key| key.parse::<EndpointId>().ok())
+            .filter(|node| self.syncs(node))
+            .collect()
+    }
+
+    /// Takes or turns away the clipboard of the device, and says what is chosen for it now. Turning it away turns the
+    /// keeping in step with the device off too.
     pub fn set_accept(&mut self, node: &EndpointId, accept: bool) -> Result<ClipSetting> {
         self.ensure_open()?;
 
         let entry = ClipSetting {
             accept,
-            ..self.setting(node)
+            sync: accept && self.setting(node).sync,
         };
 
         self.put(node, entry)
     }
 
-    /// Chooses whether the clipboard is kept in step with the device, and says what is chosen for it now.
+    /// Chooses whether the clipboard is kept in step with the device, and says what is chosen for it now. Turning it on
+    /// takes the clipboard of the device too (keeping in step is taking it, and sending it).
     pub fn set_sync(&mut self, node: &EndpointId, sync: bool) -> Result<ClipSetting> {
         self.ensure_open()?;
 
         let entry = ClipSetting {
+            accept: sync || self.setting(node).accept,
             sync,
-            ..self.setting(node)
         };
 
         self.put(node, entry)

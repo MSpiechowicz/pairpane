@@ -29,6 +29,9 @@ type Listener = Arc<Mutex<Subscription>>;
 /// Called when the last paired device is gone.
 type EmptyHook = Arc<dyn Fn() + Send + Sync>;
 
+/// Called with the link when it has started.
+type StartedHook = Arc<dyn Fn(&Arc<Link>) + Send + Sync>;
+
 /// What the link's forwarder shares with the service.
 #[derive(Clone)]
 pub(super) struct Shared {
@@ -135,6 +138,8 @@ pub struct LinkService {
     /// Where a clipboard that a paired device sends is put, given to the link when it starts (none: a device that sends is
     /// told this one cannot take it).
     clip_sink: Option<Arc<dyn ClipSink>>,
+    /// Told when the link has started: the clipboard is watched from then for the devices it is kept in step with.
+    clip_watch: Option<StartedHook>,
     link: Mutex<Option<Arc<Link>>>,
     /// Held while the link starts, so two callers do not both start one.
     start: tokio::sync::Mutex<()>,
@@ -173,6 +178,14 @@ impl LinkService {
         self
     }
 
+    /// The same service, with `hook` called (and answering at once) with the link as it starts, so the clipboard can be
+    /// watched for the devices it is kept in step with.
+    pub fn with_clip_watch(mut self, hook: StartedHook) -> Self {
+        self.clip_watch = Some(hook);
+
+        self
+    }
+
     /// The same service with `inbox` as the folder that receives what a newly paired device sends.
     #[cfg(test)]
     pub fn with_inbox(mut self, inbox: PathBuf) -> Self {
@@ -193,6 +206,7 @@ impl LinkService {
             inbox: None,
             setup,
             clip_sink: None,
+            clip_watch: None,
             link: Mutex::new(None),
             start: tokio::sync::Mutex::new(()),
             stopped: AtomicBool::new(false),
@@ -265,6 +279,9 @@ impl LinkService {
             *lock(&self.forwarder) = Some(task);
         }
         *lock(&self.link) = Some(Arc::clone(&link));
+        if let Some(hook) = &self.clip_watch {
+            hook(&link);
+        }
 
         Ok(link)
     }

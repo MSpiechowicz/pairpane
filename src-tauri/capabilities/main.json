@@ -12,6 +12,7 @@
     "allow-menu-subscribe",
     "allow-clip-subscribe",
     "allow-clip-send",
+    "allow-clip-sync-large",
     "allow-pane-open",
     "allow-archive-open",
     "allow-archive-password",
@@ -104,6 +105,8 @@
     "allow-devices-share-add",
     "allow-devices-clip-accept",
     "allow-devices-clip-accept-set",
+    "allow-devices-clip-sync",
+    "allow-devices-clip-sync-set",
     "allow-devices-inbox",
     "allow-devices-inbox-choose",
     "allow-devices-inbox-reset"

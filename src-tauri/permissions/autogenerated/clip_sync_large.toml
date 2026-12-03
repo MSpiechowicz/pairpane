@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clip-sync-large"
+description = "Enables the clip_sync_large command without any pre-configured scope."
+commands.allow = ["clip_sync_large"]
+
+[[permission]]
+identifier = "deny-clip-sync-large"
+description = "Denies the clip_sync_large command without any pre-configured scope."
+commands.deny = ["clip_sync_large"]

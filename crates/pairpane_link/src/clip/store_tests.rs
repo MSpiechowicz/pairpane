@@ -32,6 +32,15 @@ fn written(dir: &Path) -> serde_json::Value {
     serde_json::from_slice(&fs::read(file(dir)).unwrap()).unwrap()
 }
 
+/// A device that the clipboard is kept in step with, and the settings that say so.
+fn synced(dir: &Path) -> (EndpointId, ClipStore) {
+    let node = id();
+    let mut store = ClipStore::open(dir).unwrap();
+    store.set_sync(&node, true).unwrap();
+
+    (node, store)
+}
+
 #[test]
 fn a_device_with_no_entry_is_accepted_and_no_file_is_made() {
     let dir = TempDir::new().unwrap();
@@ -83,17 +92,129 @@ fn the_sync_choice_round_trips_beside_accept() {
     let node = id();
     let mut store = ClipStore::open(dir.path()).unwrap();
 
-    store.set_sync(&node, true).unwrap();
+    let setting = store.set_sync(&node, true).unwrap();
+
+    assert_eq!(
+        setting,
+        ClipSetting {
+            accept: true,
+            sync: true
+        }
+    );
+    let again = ClipStore::open(dir.path()).unwrap();
+    assert_eq!(again.setting(&node), setting);
+    assert_eq!(again.synced(), vec![node]);
+}
+
+#[test]
+fn turning_sync_on_also_accepts() {
+    let dir = TempDir::new().unwrap();
+    let node = id();
+    let mut store = ClipStore::open(dir.path()).unwrap();
+    store.set_accept(&node, false).unwrap();
+
+    let setting = store.set_sync(&node, true).unwrap();
+
+    assert_eq!(
+        setting,
+        ClipSetting {
+            accept: true,
+            sync: true
+        }
+    );
+    assert!(store.accepts(&node) && store.syncs(&node));
+    assert_eq!(
+        written(dir.path()),
+        json!({"version": 1, "devices": {node.to_string(): {"accept": true, "sync": true}}})
+    );
+}
+
+#[test]
+fn turning_sync_off_keeps_the_clipboard_accepted_and_drops_the_entry() {
+    let dir = TempDir::new().unwrap();
+    let (node, mut store) = synced(dir.path());
+
+    let setting = store.set_sync(&node, false).unwrap();
+
+    assert_eq!(
+        setting,
+        ClipSetting {
+            accept: true,
+            sync: false
+        }
+    );
+    assert_eq!(written(dir.path()), json!({"version": 1, "devices": {}}));
+    assert_eq!(store.synced(), vec![]);
+}
+
+#[test]
+fn turning_accept_off_turns_sync_off() {
+    let dir = TempDir::new().unwrap();
+    let (node, mut store) = synced(dir.path());
+
     let setting = store.set_accept(&node, false).unwrap();
 
     assert_eq!(
         setting,
         ClipSetting {
             accept: false,
-            sync: true
+            sync: false
         }
     );
-    assert_eq!(ClipStore::open(dir.path()).unwrap().setting(&node), setting);
+    assert!(!store.syncs(&node));
+    assert_eq!(
+        written(dir.path()),
+        json!({"version": 1, "devices": {node.to_string(): {"accept": false, "sync": false}}})
+    );
+    // Turning the clipboard back on does not bring the keeping in step back.
+    store.set_accept(&node, true).unwrap();
+    assert!(!ClipStore::open(dir.path()).unwrap().syncs(&node));
+}
+
+#[test]
+fn sync_without_accept_in_the_file_is_not_sync() {
+    let dir = TempDir::new().unwrap();
+    let (node, other) = (id(), id());
+    let body = json!({"version": 1, "devices": {
+        node.to_string(): {"accept": false, "sync": true},
+        other.to_string(): {"accept": true, "sync": true},
+    }});
+    fs::write(file(dir.path()), body.to_string()).unwrap();
+
+    let store = ClipStore::open(dir.path()).unwrap();
+
+    assert_eq!(
+        store.setting(&node),
+        ClipSetting {
+            accept: false,
+            sync: false
+        }
+    );
+    assert!(!store.syncs(&node));
+    assert_eq!(store.synced(), vec![other]);
+}
+
+#[test]
+fn damaged_or_locked_file_syncs_nobody() {
+    let node = id();
+    for (what, bytes) in [
+        ("damaged", b"{ not json".to_vec()),
+        ("too new", json!({"version": 2, "devices": {}}).to_string().into_bytes()),
+        (
+            "unreadable entry",
+            json!({"version": 1, "devices": {node.to_string(): {"sync": "yes"}}})
+                .to_string()
+                .into_bytes(),
+        ),
+    ] {
+        let dir = TempDir::new().unwrap();
+        fs::write(file(dir.path()), bytes).unwrap();
+
+        let store = ClipStore::open(dir.path()).unwrap();
+
+        assert!(!store.syncs(&node), "{what}");
+        assert_eq!(store.synced(), vec![], "{what}");
+    }
 }
 
 #[test]

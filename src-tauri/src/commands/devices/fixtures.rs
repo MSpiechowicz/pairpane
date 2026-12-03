@@ -33,7 +33,7 @@ pub(super) fn loopback(dir: &std::path::Path, name: &str) -> (LinkConfig, KeySto
 pub(in crate::commands) struct Rig {
     pub(in crate::commands) service: LinkService,
     pub(in crate::commands) app: Arc<Link>,
-    pub(in crate::commands) peer: Link,
+    pub(in crate::commands) peer: Arc<Link>,
     pub(in crate::commands) remotes: Remotes,
     /// The peer's folders: `inbox` (not made), `home` and `Photos`, which holds `a.txt`.
     pub(in crate::commands) area: TempDir,
@@ -60,7 +60,7 @@ impl Rig {
         config.home_dir = Some(area.path().join("home"));
 
         let app = block_on(service.ensure_started()).expect("started");
-        let peer = block_on(Link::start(config, stores)).expect("started");
+        let peer = Arc::new(block_on(Link::start(config, stores)).expect("started"));
         let offer = block_on(async { peer.begin_pairing().expect("a code") });
         let target = peer.this_device().expect("a device").target();
         block_on(app.join(&offer.code, &target)).expect("paired");

@@ -13,13 +13,15 @@ use tokio::time::timeout;
 
 use super::files_upload_tests::content;
 use super::tests::Node;
-use crate::clip::{CLIP_FILE_NAME, ClipContent, ClipRefusal, ClipSink, Wanted};
+use crate::clip::{CLIP_FILE_NAME, ClipContent, ClipOrigin, ClipRefusal, ClipSink, Wanted};
 use crate::error::Error;
 
 /// A sink that keeps what it is given, and answers as it was told.
 #[derive(Default)]
 pub(super) struct Recorder {
     pub(super) got: Mutex<Vec<(String, ClipContent)>>,
+    /// How each of them came, in the same order.
+    pub(super) origins: Mutex<Vec<ClipOrigin>>,
     pub(super) answer: Mutex<Option<ClipRefusal>>,
     pub(super) delay: Mutex<Duration>,
     /// How many calls began, and how many ended.
@@ -29,11 +31,12 @@ pub(super) struct Recorder {
 
 /// Like a sink that writes the system clipboard after a wait: it asks whether the clipboard is wanted once it has waited.
 impl ClipSink for Recorder {
-    fn put(&self, from_name: &str, clip: ClipContent, wanted: &Wanted) -> Result<(), ClipRefusal> {
+    fn put(&self, from_name: &str, clip: ClipContent, origin: ClipOrigin, wanted: &Wanted) -> Result<(), ClipRefusal> {
         self.began.fetch_add(1, Ordering::SeqCst);
         std::thread::sleep(*crate::link::ctx::lock(&self.delay));
         let put = if wanted.is_wanted() {
             crate::link::ctx::lock(&self.got).push((from_name.to_owned(), clip));
+            crate::link::ctx::lock(&self.origins).push(origin);
             Ok(())
         } else {
             Err(ClipRefusal::NotWanted)
@@ -51,6 +54,10 @@ impl ClipSink for Recorder {
 impl Recorder {
     pub(super) fn taken(&self) -> Vec<(String, ClipContent)> {
         crate::link::ctx::lock(&self.got).clone()
+    }
+
+    pub(super) fn origins(&self) -> Vec<ClipOrigin> {
+        crate::link::ctx::lock(&self.origins).clone()
     }
 }
 

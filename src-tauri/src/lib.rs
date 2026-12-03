@@ -36,7 +36,10 @@ fn manage_devices(app: &mut tauri::App) {
     // where the tray is).
     let on_empty = app.handle().clone();
     // What a paired device sends as its clipboard goes to the clipboard of this computer (`clipboard` is managed before this).
-    let sink = app.state::<Clipboard>().sink();
+    let clipboard = app.state::<Clipboard>();
+    let sink = clipboard.sink();
+    // And once the link runs, the clipboard is watched for the devices it is kept in step with (none: nothing starts).
+    let syncer = clipboard.syncer();
     app.manage(
         LinkService::new(
             dir,
@@ -49,7 +52,8 @@ fn manage_devices(app: &mut tauri::App) {
                 }
             }),
         )
-        .with_clip_sink(sink),
+        .with_clip_sink(sink)
+        .with_clip_watch(Arc::new(move |link| syncer.link_started(link))),
     );
 
     if !paired {
@@ -164,6 +168,7 @@ pub fn run() -> ExitCode {
             menu::menu_subscribe,
             commands::clip::clip_subscribe,
             commands::clip::clip_send,
+            commands::clip::sync::clip_sync_large,
             commands::panes::pane_open,
             commands::panes::archive::archive_open,
             commands::archives::archive_password,
@@ -253,6 +258,8 @@ pub fn run() -> ExitCode {
             commands::devices::sharing::devices_share_add,
             commands::devices::clip_accept::devices_clip_accept,
             commands::devices::clip_accept::devices_clip_accept_set,
+            commands::devices::clip_sync::devices_clip_sync,
+            commands::devices::clip_sync::devices_clip_sync_set,
             commands::devices::inbox::devices_inbox,
             commands::devices::inbox::devices_inbox_choose,
             commands::devices::inbox::devices_inbox_reset,

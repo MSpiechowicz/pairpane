@@ -45,13 +45,28 @@ time.workspace = true
 # `log` feature: tracing events from the core crate reach tauri-plugin-log (no subscriber is installed).
 tracing = { workspace = true, features = ["log"] }
 
-# The host name that this device is announced by (`uname`'s nodename), a safe API.
+# The host name that this device is announced by (`uname`'s nodename), a safe API. `event` is `poll`, which the reads of the
+# Wayland clipboard (clipboard/hints/wayland.rs) wait for a pipe with, so an owner that never writes cannot hold the
+# clipboard thread; the feature has no dependency of its own (the lockfile does not change).
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["system"] }
+rustix = { workspace = true, features = ["system", "event"] }
 
-# Wayland's data-control protocol for the clipboard (wl-clipboard-rs); X11 is used where a compositor has none.
+# Wayland's data-control protocol for the clipboard (wl-clipboard-rs); X11 is used where a compositor has none. The two
+# crates are what the clipboard says about itself is read with (clipboard/hints): the types it offers on Wayland (there is
+# no change number there), and the owner, its time and its targets on X11. Both are the ones `arboard` builds already.
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true, features = ["wayland-data-control"] }
+wl-clipboard-rs.workspace = true
+x11rb.workspace = true
+
+# Windows: the clipboard's sequence number and which formats it holds (clipboard/hints/windows.rs).
+[target.'cfg(windows)'.dependencies]
+clipboard-win.workspace = true
+
+# macOS: the general pasteboard's change count and its types (clipboard/hints/macos.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 
 [dev-dependencies]
 # An SSH server in this process for the tests of the remote commands.

@@ -1,5 +1,7 @@
 //! The side that receives: a paired device sends its clipboard, and when the user accepts clipboards from it and the app
-//! has a sink, it becomes the clipboard of this computer.
+//! has a sink, it becomes the clipboard of this computer. A clipboard that the device sends by itself (an automatic
+//! offer, see [`proto`](super::proto)) is taken only when the user also keeps the clipboards in step with it, and the
+//! same is asked again right before the sink writes, so turning that off while the content comes drops it.
 //!
 //! A device sends one at a time ([`ClipState::slots`]) and two are received at once in all, a connection beyond that is
 //! closed with [`CLOSE_BUSY`] before anything is read (a device that is turned away takes no one of the two: it is only
@@ -25,7 +27,7 @@ use tokio::time::timeout;
 
 use super::proto::{Answer, Failure, Finish, MAX_ANSWER, MAX_OFFER, Offer, Plan, Refusal, is_newer};
 use super::wanted::GiveUp;
-use super::{ClipRefusal, ClipState, Wanted};
+use super::{ClipOrigin, ClipRefusal, ClipState, Wanted};
 use crate::files::frame::{Frame, STREAM_ABORT, read_frame, write_json};
 use crate::files::{SlotGuard, until_unpaired};
 use crate::link::ctx::Ctx;
@@ -78,7 +80,7 @@ pub(crate) async fn serve_clip(ctx: &Arc<Ctx>, conn: &Connection) {
     // A device that is turned away is refused after its offer is read, and until then holds no place among all devices:
     // it takes up to 22 seconds of a connection, and a few of them would otherwise keep every other device out. Its own
     // place is enough to keep it to one connection.
-    let permit = if allowed(ctx, node).await {
+    let permit = if allowed(ctx, node, ClipOrigin::Sent { concealed: false }).await {
         let Ok(permit) = Arc::clone(&ctx.clip.global).try_acquire_owned() else {
             conn.close(CLOSE_BUSY, b"too many clipboards");
             return;
@@ -143,7 +145,7 @@ async fn exchange(
         Ok(plan) => plan,
         Err(refusal) => return refuse(send, refusal).await,
     };
-    if !allowed(ctx, node).await {
+    if !allowed(ctx, node, plan.origin).await {
         return refuse(send, Refusal::NotAccepted).await;
     }
     // Turned on since the connection came: it takes its place among all devices now, or is turned away as busy.
@@ -169,11 +171,12 @@ async fn say(send: &mut SendStream, message: &impl serde::Serialize) -> Result<(
     }
 }
 
-/// Whether the device is paired and accepted, looked at on a thread meant for blocking work.
-async fn allowed(ctx: &Arc<Ctx>, node: EndpointId) -> bool {
+/// Whether the device is paired and may send a clipboard the way `origin` says (accepted, and for an automatic one kept
+/// in step too), looked at on a thread meant for blocking work.
+async fn allowed(ctx: &Arc<Ctx>, node: EndpointId, origin: ClipOrigin) -> bool {
     let ctx = Arc::clone(ctx);
 
-    tokio::task::spawn_blocking(move || ctx.clip.allows(&ctx, &node).is_some())
+    tokio::task::spawn_blocking(move || ctx.clip.allows(&ctx, &node, origin).is_some())
         .await
         .unwrap_or(false)
 }
@@ -210,17 +213,19 @@ async fn next(recv: &mut RecvStream, state: &ClipState, started: Instant) -> Res
 }
 
 /// Makes the content the clipboard, on a thread meant for blocking work and within the wait for the sink. The device
-/// is looked at once more first: it may have been unpaired or turned away while the content came.
+/// is looked at once more first, for the same permission as at the offer: it may have been unpaired, turned away or
+/// taken out of the keeping in step while the content came.
 ///
 /// The sink's call cannot be stopped. When the wait for it ends (its time is up, or this is dropped because the device was
 /// unpaired) the clipboard is given up, which the sink sees when it asks right before it writes, and `held` has gone
 /// into the blocking call, so the device's place and one among all stay taken until the call really returns.
 async fn finish(ctx: &Arc<Ctx>, node: EndpointId, plan: Plan, bytes: Vec<u8>, held: Held) -> Finish {
     let wait = ctx.clip.sink_wait();
+    let origin = plan.origin;
     let wanted = {
         let ctx = Arc::clone(ctx);
 
-        Wanted::new(move || ctx.clip.allows(&ctx, &node).is_some())
+        Wanted::new(move || ctx.clip.allows(&ctx, &node, origin).is_some())
     };
     let _gives_up = GiveUp(wanted.clone());
     let work = {
@@ -243,14 +248,14 @@ fn apply(ctx: &Ctx, node: &EndpointId, plan: &Plan, bytes: Vec<u8>, wanted: &Wan
     let Some(clip) = plan.assemble(bytes) else {
         return Finish::Failed(Failure::BadContent);
     };
-    let Some(name) = ctx.clip.allows(ctx, node) else {
+    let Some(name) = ctx.clip.allows(ctx, node, plan.origin) else {
         return Finish::Failed(Failure::NotAccepted);
     };
     let Some(sink) = ctx.clip.sink() else {
         return Finish::Failed(Failure::Clipboard);
     };
 
-    match sink.put(&name, clip, wanted) {
+    match sink.put(&name, clip, plan.origin, wanted) {
         Ok(()) => Finish::Done(true),
         Err(ClipRefusal::BadContent) => Finish::Failed(Failure::BadContent),
         Err(ClipRefusal::Clipboard) => Finish::Failed(Failure::Clipboard),

@@ -117,11 +117,30 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 # received picture is decoded by the thumbnail helper process and only its pixels are handed to this crate.
 # Accepted exception, by decision of the owner: when SENDING, this crate decodes the picture that is on the user's OWN
 # clipboard in the app's process (a PNG on Linux, a TIFF on macOS, a BMP or PNG on Windows, with the `image` crate's
-# decoders). That picture is what the user copied on their own computer and the read is their own command (nothing
-# is read from the clipboard until they send it); nothing that arrived from a device is ever given to this crate to
-# decode, only its already decoded pixels to write.
+# decoders). That picture is what the user copied on their own computer: it is read when they send it, and, extended by
+# the owner, once per detected change of the clipboard while a device has the clipboard kept in step with this computer
+# (the user turned that on for the device; nothing is read while none has, and what is marked as a password is never
+# read). Nothing that arrived from a device is ever given to this crate to decode, only its already decoded pixels to
+# write.
 # `clipboard-win` and `error-code` (Windows only) are BSL-1.0 (see deny.toml). MIT OR Apache-2.0.
 arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+# What the clipboard says about itself, which the clipboard kept in step with a device needs and `arboard` does not give
+# (src-tauri/src/clipboard/hints): a number that changes with every copy, and whether the content is marked as a secret
+# (a password manager's mark). Read-only and by the system's own APIs, each target-specific in src-tauri/Cargo.toml, and
+# all of them safe functions (no `unsafe` in our code). All four are in the lockfile already through `arboard`, which
+# builds them for the same targets: no new crate, only new edges, and the same licences (BSL-1.0 for `clipboard-win`).
+# `clipboard-win` (Windows): the clipboard's sequence number and its registered formats. `std` as `arboard` has it.
+clipboard-win = { version = "5.4.3", features = ["std"] }
+# `objc2-app-kit` and `objc2-foundation` (macOS): the general pasteboard's change count and its types. Only the features
+# that call chain needs.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString"] }
+# `wl-clipboard-rs` (Wayland, the crate `arboard`'s `wayland-data-control` builds on): the types the clipboard offers, and
+# the bytes of a picture's PNG that are only counted and hashed, never decoded.
+wl-clipboard-rs = "0.9.5"
+# `x11rb` (X11, as `arboard` has it, with no feature): the owner of the clipboard, its time and its targets, asked with a
+# window of its own; the pure Rust connection, so nothing is linked.
+x11rb = "0.13.2"
 # The PNG the clipboard's picture is sent as (src-tauri/src/clipboard/codec.rs), encoded in process from pixels of our own
 # (the clipboard's); decoding a received PNG is only done in the helper process. The version the lockfile has through
 # `image` (one copy, not two); it has no default features.

@@ -18,6 +18,7 @@ use crate::commands::remote::Remotes;
 use crate::error::CommandResult;
 
 pub mod clip_accept;
+pub mod clip_sync;
 pub mod connect;
 mod convert;
 pub mod inbox;
@@ -199,6 +200,8 @@ pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 mod clip_accept_tests;
+#[cfg(test)]
+mod clip_sync_tests;
 #[cfg(test)]
 mod connect_tests;
 #[cfg(test)]
