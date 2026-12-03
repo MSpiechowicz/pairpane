@@ -117,4 +117,38 @@ describe('Sharing', () => {
 
     expect(sharing.current?.access).toBe('inbox');
   });
+
+  it('reads whether the device may send its clipboard here', async () => {
+    const { backend, sharing } = world(sharingOf(ONE), { devices_clip_accept: () => false });
+
+    await sharing.load();
+
+    expect(backend.calls('devices_clip_accept')).toEqual([{ nodeId: ONE }]);
+    expect(sharing.clipAccept).toBe(false);
+  });
+
+  it('sends whether the clipboard is accepted and keeps it once the app has taken it', async () => {
+    const { backend, sharing } = world();
+    await sharing.load();
+    expect(sharing.clipAccept).toBe(true);
+
+    await sharing.setClipAccept(false);
+
+    expect(backend.calls('devices_clip_accept_set')).toEqual([{ nodeId: ONE, accept: false }]);
+    expect(sharing.clipAccept).toBe(false);
+    expect(sharing.failure).toBeUndefined();
+  });
+
+  it('keeps the clipboard as it was and says why when the change is refused', async () => {
+    const { sharing } = world(sharingOf(ONE), {
+      devices_clip_accept_set: () => Promise.reject({ code: 'io', message: 'The clipboard setting could not be saved.' }),
+    });
+    await sharing.load();
+
+    await sharing.setClipAccept(false);
+
+    expect(sharing.clipAccept).toBe(true);
+    expect(sharing.failure).toBe('The clipboard setting could not be saved.');
+    expect(sharing.busy).toBe(false);
+  });
 });

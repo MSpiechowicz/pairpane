@@ -6,6 +6,7 @@
 
 mod app;
 mod archive;
+mod clip;
 mod columns;
 mod compare;
 mod devices;
@@ -30,6 +31,7 @@ mod volume;
 
 pub use app::AppInfo;
 pub use archive::ArchiveSpot;
+pub use clip::{ClipEvent, ClipKind, ClipSent};
 pub use columns::{Dimensions, GitEntry, GitMark, GitStatus};
 pub use compare::{
     CompareEvent, CompareFacts, CompareId, CompareOptions, CompareRoot, CompareRow, CompareStatus, SyncDirection,

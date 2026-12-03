@@ -22,6 +22,7 @@ export interface ActionContext {
   flatView: () => void;
   terminal: () => void;
   palette: () => void;
+  sendClipboard: () => void;
 }
 
 /** Runs `action` (a shortcut, or the palette's choice): tabs, history and menus act on the active pane. */
@@ -91,6 +92,9 @@ export function runAction(action: Action, context: ActionContext) {
       break;
     case 'palette':
       context.palette();
+      break;
+    case 'sendClipboard':
+      context.sendClipboard();
       break;
     default:
       context.files(action);

@@ -283,3 +283,32 @@ empty.
 
 Only devices on your local network or VPN that you paired reach these files; an unknown key is refused. Files travel over
 the link protocol `pairpane/files/1`.
+
+## Paired devices: sending the clipboard
+
+**Send clipboard to a device…** (Ctrl+Shift+Y, or "Send clipboard to <device>" in the Ctrl+K palette) sends what is on
+the clipboard to a paired device. With one paired device it goes there at once; with several the palette lists only
+the devices. Text, rich text (HTML with its plain text) and pictures are sent; files on the clipboard are not sent yet.
+Text and rich text can be up to 16 MiB, a picture up to 64 MiB (as PNG). The shortcut does nothing while you type in a
+text field, and it can be changed in the keymap.
+
+The receiving computer puts it on its clipboard and says where it came from: in the window when Pairpane is in front,
+otherwise as a system notification. Neither shows what was sent. Control characters other than tab and line ends are
+taken out of received text, so a pasted text cannot end a terminal's bracketed paste. A received picture is decoded in
+the same confined helper process as thumbnails, never in Pairpane itself.
+
+Whether a device may set this computer's clipboard is set per device: Devices screen, **Sharing…**, **Accept clipboard
+from <device>** (on by default). A device that is turned away is told "<device> doesn't accept clipboard from this
+computer.". A device with an older Pairpane is reported as needing an update.
+
+- The choice is kept in `link-clipboard.json` in the link data folder (owner-only permissions, 0600). A damaged file is
+  kept aside as `link-clipboard.json.bad-<time>` and every device is turned away until you turn one on again; a file
+  written by a newer Pairpane is left as it is and every device is turned away, and changes are refused.
+- On Linux the clipboard belongs to the program that copied: what a device sent stays on the clipboard while Pairpane
+  runs (it keeps running in the tray while a device is paired), unless a clipboard manager keeps it after Pairpane
+  quits.
+- A picture on this computer's own clipboard is read and encoded as PNG in Pairpane itself, to send it (the system's
+  picture format is decoded there too: PNG on Linux, TIFF on macOS, BMP or PNG on Windows).
+- A clipboard write that has already started when the sending device gives up can still land; the sender is then told it
+  failed.
+- Clipboard content travels over the link protocol `pairpane/clip/1`.

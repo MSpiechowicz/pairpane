@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { MOST_SHOWN, Palette } from './model.svelte';
 
 const palette = (folders: string[] = ['/home/me/docs', '/srv'], names: string[] = ['notes.txt', 'report.pdf']) =>
-  new Palette({ folders: () => folders, names: () => names, sites: () => [] });
+  new Palette({ folders: () => folders, names: () => names, sites: () => [], devices: () => [] });
 
 const labels = (shown: Palette) => shown.items.map((item) => item.label);
 

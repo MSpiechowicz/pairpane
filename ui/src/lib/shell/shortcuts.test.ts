@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isTyping, keysOf, refusalOf, reloadsPage, shortcutFor } from './shortcuts';
+import { BINDINGS, isTyping, keysOf, refusalOf, reloadsPage, shortcutFor } from './shortcuts';
 
 const press = (key: string, init: KeyboardEventInit = {}) =>
   shortcutFor(new KeyboardEvent('keydown', { key, ...init }));
@@ -185,6 +185,28 @@ describe('shortcutFor', () => {
     expect(press('a', { ctrlKey: true })).toBeUndefined();
     expect(press('ArrowLeft', { ctrlKey: true })).toBeUndefined();
     expect(press('x', { altKey: true })).toBeUndefined();
+  });
+});
+
+describe('Ctrl+Shift+Y', () => {
+  it('sends the clipboard; V alone, Ctrl+V and the other modifiers do not', () => {
+    expect(press('y', { ctrlKey: true, shiftKey: true })).toBe('sendClipboard');
+    expect(press('Y', { ctrlKey: true, shiftKey: true })).toBe('sendClipboard'); // Shift types a capital
+    expect(press('y')).toBeUndefined();
+    expect(press('y', { ctrlKey: true })).toBeUndefined();
+    expect(press('y', { ctrlKey: true, shiftKey: true, altKey: true })).toBeUndefined();
+    expect(keysOf('sendClipboard')).toBe('Ctrl+Shift+Y');
+  });
+
+  it('leaves Ctrl+Shift+V (plain-text paste) and the Ctrl+Alt chords (AltGr) alone', () => {
+    expect(press('v', { ctrlKey: true, shiftKey: true })).toBeUndefined();
+    expect(press('c', { ctrlKey: true, altKey: true })).toBeUndefined();
+  });
+
+  it('is the key of no other action', () => {
+    const same = BINDINGS.filter((binding) => binding.key === 'y' && binding.ctrl && binding.shift);
+
+    expect(same.map((binding) => binding.action)).toEqual(['sendClipboard']);
   });
 });
 

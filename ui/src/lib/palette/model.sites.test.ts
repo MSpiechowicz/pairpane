@@ -5,7 +5,7 @@ import type { SavedSite } from '$lib/ipc/bindings/SavedSite';
 import { saved } from '../../../tests/saved';
 import { Palette } from './model.svelte';
 
-const palette = (sites: SavedSite[]) => new Palette({ folders: () => ['/srv/data'], names: () => ['notes.txt'], sites: () => sites });
+const palette = (sites: SavedSite[]) => new Palette({ folders: () => ['/srv/data'], names: () => ['notes.txt'], sites: () => sites, devices: () => [] });
 
 describe('the saved connections in the palette', () => {
   it('are not offered while nothing is typed', () => {

@@ -61,6 +61,16 @@ allow = ["Unlicense"]
 crate = "ws_stream_wasm"
 allow = ["Unlicense"]
 
+# clipboard-win and error-code, which arboard uses for the Windows clipboard (never compiled for Linux or macOS): the Boost
+# Software License 1.0, a permissive licence that is OSI approved and compatible with the GPL; allowed for these crates only.
+[[licenses.exceptions]]
+crate = "clipboard-win"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "error-code"
+allow = ["BSL-1.0"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

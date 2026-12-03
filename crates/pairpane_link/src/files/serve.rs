@@ -124,7 +124,7 @@ pub(crate) async fn serve_files(ctx: &Arc<Ctx>, conn: &Connection) {
 }
 
 /// Returns when `node` is unpaired.
-async fn until_unpaired(ctx: &Ctx, node: &EndpointId, mut unpaired: broadcast::Receiver<EndpointId>) {
+pub(crate) async fn until_unpaired(ctx: &Ctx, node: &EndpointId, mut unpaired: broadcast::Receiver<EndpointId>) {
     loop {
         match unpaired.recv().await {
             Ok(gone) if gone == *node => return,

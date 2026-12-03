@@ -6,7 +6,6 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use pairpane_core::model::DeviceSharing;
@@ -19,6 +18,7 @@ use super::discovery::FoundEntry;
 use super::local_net::source_key;
 use crate::devices::{Device, DeviceStore, MAX_ADDRS, merged};
 use crate::error::{Error, Result};
+use crate::fsutil;
 use crate::pairing::{PairingEndReason, PairingHost};
 use crate::sharing::SharingStore;
 
@@ -98,6 +98,8 @@ pub struct Ctx {
     pub reserved: crate::files::Reserved,
     /// Says which device was unpaired, so the connections of it are closed at once.
     pub unpaired: broadcast::Sender<EndpointId>,
+    /// Which devices may send their clipboard, and what receiving one needs (see [`crate::clip`]).
+    pub clip: crate::clip::ClipState,
     /// The runtime of the service, for the blocking calls of a site (see [`crate::DeviceSite`]).
     pub runtime: Handle,
     /// What the tests change in the answers of this device.
@@ -169,6 +171,7 @@ impl Ctx {
             parking: crate::files::Parking::default(),
             reserved: crate::files::Reserved::default(),
             unpaired: broadcast::channel(16).0,
+            clip: crate::clip::ClipState::open(&config.data_dir)?,
             runtime: Handle::current(),
             #[cfg(test)]
             hooks: crate::files::Hooks::default(),
@@ -336,10 +339,13 @@ impl Ctx {
             return Err(Error::SharingLocked);
         }
         sharing.forget(&node_id)?;
+        // Nor is the choice about its clipboard: a device paired again is as one never paired (a forget at its unpairing
+        // that failed is made up for here). The file of a newer version has no entries to carry over.
+        lock(&self.clip.store).forget(&node_id)?;
 
         let added = self
             .writer()
-            .and_then(|mut devices| devices.add_with_addrs(node_id, name, now_ms(), &all));
+            .and_then(|mut devices| devices.add_with_addrs(node_id, name, fsutil::now_ms(), &all));
         // The other devices keep what they made: a pairing changes nothing they may reach.
         let _gone = self.bump_sharing(Forgets::Device(&node_id));
         let device = added?;
@@ -489,11 +495,4 @@ impl Ctx {
 /// A lock whose holder panicked is still usable: every critical section here leaves the data whole.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// The time now in milliseconds since the Unix epoch.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
 }

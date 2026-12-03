@@ -32,11 +32,14 @@ serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-log.workspace = true
 tauri-plugin-dialog.workspace = true
+tauri-plugin-notification.workspace = true
 tauri-plugin-updater.workspace = true
 tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-window-state.workspace = true
 serde.workspace = true
+arboard.workspace = true
+png.workspace = true
 getrandom.workspace = true
 time.workspace = true
 # `log` feature: tracing events from the core crate reach tauri-plugin-log (no subscriber is installed).
@@ -45,6 +48,10 @@ tracing = { workspace = true, features = ["log"] }
 # The host name that this device is announced by (`uname`'s nodename), a safe API.
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["system"] }
+
+# Wayland's data-control protocol for the clipboard (wl-clipboard-rs); X11 is used where a compositor has none.
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { workspace = true, features = ["wayland-data-control"] }
 
 [dev-dependencies]
 # An SSH server in this process for the tests of the remote commands.

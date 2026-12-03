@@ -11,6 +11,7 @@
 
 mod accept;
 mod bind;
+mod clip;
 mod config;
 pub(crate) mod ctx;
 mod discovery;
@@ -260,6 +261,9 @@ impl Link {
     pub fn unpair(&self, node_id: &EndpointId) -> Result<()> {
         self.open()?;
         self.ctx.unpair(node_id)?;
+        if let Err(error) = lock(&self.ctx.clip.store).forget(node_id) {
+            tracing::warn!(%error, "the clipboard setting of an unpaired device could not be forgotten");
+        }
 
         let _ = self.ctx.events.send(LinkEvent::Unpaired(*node_id));
         Ok(())
@@ -339,6 +343,7 @@ impl Drop for Link {
         let _gone = self.ctx.parking.take_all(&self.ctx.made);
         drop(self.ctx.devices());
         drop(self.ctx.sharing());
+        drop(lock(&self.ctx.clip.store));
 
         // Closing waits for the peers, which Drop cannot do; it is left to the runtime if there is one.
         if !was_closed && let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -482,3 +487,11 @@ mod files_resume_down_tests;
 #[cfg(test)]
 #[path = "link_files_speed_tests.rs"]
 mod files_speed_tests;
+
+#[cfg(test)]
+#[path = "link_clip_tests.rs"]
+mod clip_tests;
+
+#[cfg(test)]
+#[path = "link_clip_hostile_tests.rs"]
+mod clip_hostile_tests;

@@ -172,4 +172,26 @@ describe('the Sharing button of a device', () => {
     expect(screen.queryByRole('dialog', { name: 'Sharing with Phone' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Devices' })).toBeInTheDocument();
   });
+
+  it('lets the clipboard of the device in by default, and saves the box when it is changed', async () => {
+    const { backend } = await open();
+    const box = screen.getByRole('checkbox', { name: 'Accept clipboard from Laptop' });
+    expect(box).toBeChecked();
+
+    await fireEvent.click(box);
+
+    await waitFor(() => expect(backend.calls('devices_clip_accept_set')).toEqual([{ nodeId: ONE, accept: false }]));
+    expect(box).not.toBeChecked();
+  });
+
+  it('shows a clipboard that is refused as the box was, with the reason', async () => {
+    await open(sharingOf(ONE), { devices_clip_accept: () => false, devices_clip_accept_set: () => Promise.reject({ code: 'io', message: 'The clipboard setting could not be saved.' }) });
+    const box = screen.getByRole('checkbox', { name: 'Accept clipboard from Laptop' });
+    expect(box).not.toBeChecked();
+
+    await fireEvent.click(box);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The clipboard setting could not be saved.');
+    await waitFor(() => expect(box).not.toBeChecked());
+  });
 });

@@ -33,6 +33,12 @@
     return () => sharing.close();
   });
 
+  /** A refused change leaves the box as it was. */
+  async function accept(box: HTMLInputElement) {
+    await sharing.setClipAccept(box.checked);
+    box.checked = sharing.clipAccept ?? false;
+  }
+
   /** A refused choice leaves the state as it was: the buttons say so too. */
   async function choose(access: ShareAccess) {
     await sharing.setAccess(access);
@@ -105,6 +111,13 @@
           </div>
         </fieldset>
       {/if}
+
+      <fieldset class="group">
+        <legend>Clipboard</legend>
+        <label class="check">
+          <input type="checkbox" checked={sharing.clipAccept} disabled={sharing.busy} onchange={(event) => accept(event.currentTarget)} />Accept clipboard from {displayName(device.name)}
+        </label>
+      </fieldset>
 
       <p class="note">Links inside shared folders are never followed. With Read &amp; write, the device can add, change and delete files there.</p>
     {/if}

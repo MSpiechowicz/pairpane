@@ -1,5 +1,5 @@
 //! The accept loop: every incoming connection is looked at after its handshake, when the peer's node id is known, and
-//! is served only if its protocol is allowed now. The pairing ALPN is served only while a code is active; the link and files ALPNs
+//! is served only if its protocol is allowed now. The pairing ALPN is served only while a code is active; the link, files and clipboard ALPNs
 //! only for a node id that is pinned. Anything else is closed at once with an error code.
 //!
 //! A connection is taken only from a source on the user's own networks (or this machine); any other is refused before
@@ -19,6 +19,7 @@ use tokio::time::timeout;
 use super::ctx::{Ctx, IpGuard, LinkEvent};
 use super::hello::{self, LINK_ALPN};
 use super::local_net::is_local_peer;
+use crate::clip::{CLIP_ALPN, serve_clip};
 use crate::files::{FILES_ALPN, serve_files};
 use crate::pairing::{PAIR_ALPN, PairingState, host_session};
 use crate::wire::{CLOSE_DONE, CLOSE_NOT_ALLOWED, CLOSE_REFUSED};
@@ -100,6 +101,7 @@ async fn serve(ctx: Arc<Ctx>, incoming: Incoming, _permit: OwnedSemaphorePermit,
         PAIR_ALPN => serve_pairing(&ctx, &conn, remote).await,
         LINK_ALPN => serve_link(&ctx, &conn, remote).await,
         FILES_ALPN => serve_files(&ctx, &conn).await,
+        CLIP_ALPN => serve_clip(&ctx, &conn).await,
         _ => conn.close(CLOSE_NOT_ALLOWED, b"unknown protocol"),
     }
 }

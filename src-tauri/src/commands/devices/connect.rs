@@ -73,7 +73,7 @@ pub(super) async fn connect(link: Arc<Link>, remotes: &Remotes, node: NodeId) ->
 }
 
 /// The name of the paired device `node`; an error for a device that is not paired.
-pub(super) fn paired_name(link: &Link, node: &NodeId) -> CommandResult<String> {
+pub(crate) fn paired_name(link: &Link, node: &NodeId) -> CommandResult<String> {
     let devices = link.devices().map_err(|error| failed(&error))?;
 
     devices

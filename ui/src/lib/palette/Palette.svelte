@@ -10,7 +10,7 @@
   const listId = $props.id();
 
   /** What a row says it is, besides its name. */
-  const KIND_TEXT: Record<PaletteItem['kind'], string> = { command: '', site: 'Saved', folder: 'Folder', file: 'Here' };
+  const KIND_TEXT: Record<PaletteItem['kind'], string> = { command: '', site: 'Saved', device: 'Device', folder: 'Folder', file: 'Here' };
 
   /** What tells one row from another. */
   function keyOf(item: PaletteItem): string {
@@ -19,6 +19,8 @@
         return `command:${item.id}`;
       case 'site':
         return `site:${item.site.id}`;
+      case 'device':
+        return `device:${item.device.nodeId}`;
       case 'folder':
         return `folder:${item.path}`;
       case 'file':

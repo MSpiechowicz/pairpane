@@ -17,6 +17,7 @@ use tauri::ipc::Channel;
 use crate::commands::remote::Remotes;
 use crate::error::CommandResult;
 
+pub mod clip_accept;
 pub mod connect;
 mod convert;
 pub mod inbox;
@@ -24,11 +25,13 @@ mod qr;
 mod service;
 pub mod sharing;
 
+pub(crate) use self::connect::paired_name;
+pub(crate) use self::convert::parse_node_id;
 pub use self::convert::{device_name, host_name};
 pub use self::service::{LinkService, paired_on_disk};
 
 /// Logs what failed (by its kind) and answers the page with the fixed message.
-fn failed(error: &Error) -> crate::error::CommandError {
+pub(crate) fn failed(error: &Error) -> crate::error::CommandError {
     tracing::debug!(kind = convert::error_kind(error), "a device link call failed");
 
     convert::command_error(error)
@@ -194,6 +197,8 @@ fn listed(service: &LinkService) -> CommandResult<Vec<PairedDevice>> {
 /// How long quitting waits for the link to close its connections.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 
+#[cfg(test)]
+mod clip_accept_tests;
 #[cfg(test)]
 mod connect_tests;
 #[cfg(test)]

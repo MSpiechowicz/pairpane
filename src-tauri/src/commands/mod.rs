@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod archives;
+pub mod clip;
 pub mod columns;
 pub mod compare;
 pub mod devices;

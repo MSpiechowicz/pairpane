@@ -4,6 +4,7 @@
 // The shell never needs `unsafe` (the workspace only denies it, for one module of the core crate).
 #![forbid(unsafe_code)]
 
+mod clipboard;
 mod close;
 mod commands;
 mod error;
@@ -16,6 +17,7 @@ mod window;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use clipboard::Clipboard;
 use commands::devices::{LinkService, device_name, host_name, paired_on_disk};
 use tauri::{Manager, RunEvent, Wry};
 
@@ -33,17 +35,22 @@ fn manage_devices(app: &mut tauri::App) {
     // When the last device is gone, nothing keeps the app alive in the tray: the window comes back (on the main thread,
     // where the tray is).
     let on_empty = app.handle().clone();
-    app.manage(LinkService::new(
-        dir,
-        name,
-        inbox,
-        Arc::new(move || {
-            let app = on_empty.clone();
-            if let Err(error) = on_empty.run_on_main_thread(move || tray::reveal_if_hidden(&app)) {
-                tracing::warn!(%error, "cannot show the window");
-            }
-        }),
-    ));
+    // What a paired device sends as its clipboard goes to the clipboard of this computer (`clipboard` is managed before this).
+    let sink = app.state::<Clipboard>().sink();
+    app.manage(
+        LinkService::new(
+            dir,
+            name,
+            inbox,
+            Arc::new(move || {
+                let app = on_empty.clone();
+                if let Err(error) = on_empty.run_on_main_thread(move || tray::reveal_if_hidden(&app)) {
+                    tracing::warn!(%error, "cannot show the window");
+                }
+            }),
+        )
+        .with_clip_sink(sink),
+    );
 
     if !paired {
         return;
@@ -78,6 +85,9 @@ pub fn run() -> ExitCode {
         // Rust-side only: it shows the question before an external editor program is started (commands/edit). No dialog
         // permission is granted, so the page cannot call it, and `confirm` and `alert` of the page do nothing.
         .plugin(tauri_plugin_dialog::init())
+        // Rust-side only: it tells the user that a clipboard was received while the window is hidden or not in front
+        // (clipboard/announce.rs). No notification permission is granted, so the page cannot show one.
+        .plugin(tauri_plugin_notification::init())
         // Updates are driven from Rust only (commands/updates.rs); no JS updater permission is granted.
         .plugin(tauri_plugin_updater::Builder::new().build());
 
@@ -87,6 +97,8 @@ pub fn run() -> ExitCode {
         .setup(|app| {
             app.manage(updates::Updates::from_config(app.config()));
             app.manage(menu::MenuEvents::default());
+            // Before the link: the sink that the link puts a received clipboard through is made here.
+            app.manage(Clipboard::new(app.handle().clone()));
             app.manage(commands::panes::Panes::default());
             app.manage(commands::volumes::Volumes::default());
             app.manage(commands::ops::Ops::default());
@@ -150,6 +162,8 @@ pub fn run() -> ExitCode {
             commands::updates::update_install,
             commands::updates::app_relaunch,
             menu::menu_subscribe,
+            commands::clip::clip_subscribe,
+            commands::clip::clip_send,
             commands::panes::pane_open,
             commands::panes::archive::archive_open,
             commands::archives::archive_password,
@@ -237,6 +251,8 @@ pub fn run() -> ExitCode {
             commands::devices::sharing::devices_sharing,
             commands::devices::sharing::devices_sharing_change,
             commands::devices::sharing::devices_share_add,
+            commands::devices::clip_accept::devices_clip_accept,
+            commands::devices::clip_accept::devices_clip_accept_set,
             commands::devices::inbox::devices_inbox,
             commands::devices::inbox::devices_inbox_choose,
             commands::devices::inbox::devices_inbox_reset,
@@ -288,6 +304,10 @@ pub fn run() -> ExitCode {
                     // A HEIC decode that runs stops its helper process when its session ends.
                     if let Some(viewer) = app.try_state::<commands::view::Viewer>() {
                         viewer.close_all();
+                    }
+                    // A received picture that is being decoded stops its helper, and no clipboard is written after this.
+                    if let Some(clipboard) = app.try_state::<Clipboard>() {
+                        clipboard.shut_down();
                     }
                     // The device link closes its connections, but is not waited for longer than that.
                     if let Some(devices) = app.try_state::<LinkService>() {

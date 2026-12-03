@@ -21,8 +21,14 @@
 //!    [`Link::device_site`] for a [`DeviceSite`], the folders a paired device shares with this one, which a pane lists, a
 //!    copy reads from and an upload, a rename or a deletion changes like any remote site (the protocol is described in the
 //!    `files` module, ALPN [`FILES_ALPN`]).
-//! 5. [`Link::shutdown`].
+//! 5. [`Link::send_clip`] sends the clipboard (a [`ClipContent`]: text, formatted text or a picture) to a paired device,
+//!    which hands what it receives to the [`ClipSink`] the app gave [`Link::set_clip_sink`] (with a [`Wanted`] the sink
+//!    asks right before it writes, so nothing lands after the sender was told it failed or the device was unpaired); [`Link::clip_accept`] and
+//!    [`Link::set_clip_accept`] are which devices it takes it from, kept in [`ClipStore`] (the protocol is described in
+//!    the `clip` module, ALPN [`CLIP_ALPN`]). This crate never touches the system clipboard.
+//! 6. [`Link::shutdown`].
 
+mod clip;
 pub mod code;
 pub mod devices;
 mod error;
@@ -34,6 +40,7 @@ pub mod pairing;
 pub mod sharing;
 mod wire;
 
+pub use clip::{CLIP_ALPN, CLIP_FILE_NAME, ClipContent, ClipRefusal, ClipSetting, ClipSink, ClipStore, Wanted};
 pub use code::PairingCode;
 pub use devices::{Device, DeviceStore, MAX_NAME_CHARS, reset_devices};
 pub use error::{Error, Result};

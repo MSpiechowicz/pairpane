@@ -41,6 +41,8 @@ export function devicesBackend(devices: PairedDevice[] = [], answers: Answers = 
     devices_open: () => overviewOf(...devices),
     devices_list: () => devices,
     devices_sharing: (args: { nodeId: string }) => sharingOf(args.nodeId),
+    devices_clip_accept: () => true,
+    devices_clip_accept_set: () => null,
     devices_status: () => online,
     devices_discovered: () => [],
     devices_pair_begin: () => offered(),
