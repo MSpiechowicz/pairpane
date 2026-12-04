@@ -209,9 +209,14 @@ fn open_for_reading(path: &Path, follow: bool) -> io::Result<File> {
         .open(path)
 }
 
+/// Windows refuses to open a folder (access denied) instead of opening it: what is there that is not a file is said so,
+/// as on Unix, where the open handle tells.
 #[cfg(not(unix))]
 fn open_for_reading(path: &Path, _follow: bool) -> io::Result<File> {
-    File::open(path)
+    File::open(path).map_err(|error| match fs::symlink_metadata(path) {
+        Ok(found) if !found.is_file() => io::Error::from(io::ErrorKind::InvalidInput),
+        _ => error,
+    })
 }
 
 /// Writes `bytes` as the file `file` of `folder`, which is made if it is missing, unless that file is there already: the
