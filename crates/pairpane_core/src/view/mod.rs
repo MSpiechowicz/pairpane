@@ -7,6 +7,8 @@
 //!   [`ViewFile`] to keep, its size, time, [`ViewKind`] and detected text encoding). The shell wraps that in a
 //!   session and shares the [`ViewFile`] (it is `Send + Sync`) between the threads that read it.
 //! - [`ViewFile::read_at`] and [`ViewFile::size`]: raw bytes at an offset (the hex view, images, PDF, media).
+//!   [`ViewFile::from_bytes`] holds bytes in memory (what a viewer plugin made of a file) and reads the same way, and
+//!   [`ViewFile::read_whole`] reads a whole file under a cap, in pieces, cancellable.
 //! - [`text_window`]: lines of a text file from or up to a byte offset, in any encoding.
 //! - [`search`]: the next or previous match of a text or byte needle, scanned in chunks, cancellable.
 //! - [`next_difference`]: the next or previous byte where two open files differ, scanned in chunks, cancellable.

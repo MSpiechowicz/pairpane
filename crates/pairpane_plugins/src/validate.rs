@@ -4,15 +4,20 @@
 //! Control characters, invisible characters and the Unicode direction overrides (which can make one text read as another)
 //! are replaced by U+FFFD. Texts that are too long are refused, never cut: a cut text would be a value the plugin did not give.
 
-use crate::bindings::{Cell as RawCell, Info as RawInfo, SortKey as RawSortKey, SortKind as RawSortKind};
+use std::collections::HashSet;
+
+use crate::bindings::column::{Cell as RawCell, Info as RawInfo, SortKey as RawSortKey, SortKind as RawSortKind};
+use crate::bindings::viewer::{Output as RawOutput, ViewerInfo as RawViewerInfo};
 use crate::error::{LoadError, RunError};
-use crate::types::{Cell, Info, Limits, MAX_HEAD_BYTES, SortKey, SortKind};
+use crate::types::{Cell, Info, Kind, Limits, MAX_HEAD_BYTES, MAX_VIEW_SIDE, SortKey, SortKind, View};
 
 const NAME_MAX_CHARS: usize = 64;
 const VERSION_MAX_CHARS: usize = 32;
 const LABEL_MAX_CHARS: usize = 24;
 const ID_MAX_CHARS: usize = 32;
 const WIDTH_RANGE: (u16, u16) = (40, 320);
+const EXTENSIONS_MAX: usize = 16;
+const EXTENSION_MAX_CHARS: usize = 16;
 
 /// Replaces what the page also never shows as it is (`MISLEADING` in `ui/src/lib/panes/format.ts`): the controls (C0, DEL
 /// and C1), the soft hyphen, the invisible marks and spaces (U+061C, U+180E, U+200B to U+200F, U+2060 to U+2064, U+FEFF),
@@ -58,28 +63,95 @@ fn shown(text: &str, max: usize) -> Option<String> {
     (length <= max && !text.trim().is_empty()).then_some(text)
 }
 
-pub(crate) fn info(raw: RawInfo) -> Result<Info, LoadError> {
-    let version = clean(&raw.version);
-    if version.chars().count() > VERSION_MAX_CHARS || raw.head_bytes > MAX_HEAD_BYTES || !valid_id(&raw.id) {
+/// The fields both kinds of plugin describe themselves with, checked.
+struct Identity {
+    id: String,
+    name: String,
+    version: String,
+    label: String,
+}
+
+impl Identity {
+    fn into_info(self, kind: Kind) -> Info {
+        Info {
+            id: self.id,
+            name: self.name,
+            version: self.version,
+            label: self.label,
+            kind,
+        }
+    }
+}
+
+/// The checks of the id, name, version and label, which every plugin has.
+fn common(id: String, name: &str, version: &str, label: &str) -> Result<Identity, LoadError> {
+    let version = clean(version);
+    if version.chars().count() > VERSION_MAX_CHARS || !valid_id(&id) {
         return Err(LoadError::BadDescription);
     }
 
-    let name = shown(&raw.name, NAME_MAX_CHARS).ok_or(LoadError::BadDescription)?;
-    let label = shown(&raw.label, LABEL_MAX_CHARS).ok_or(LoadError::BadDescription)?;
-
-    Ok(Info {
-        id: raw.id,
-        name,
+    Ok(Identity {
+        id,
+        name: shown(name, NAME_MAX_CHARS).ok_or(LoadError::BadDescription)?,
         version,
-        label,
+        label: shown(label, LABEL_MAX_CHARS).ok_or(LoadError::BadDescription)?,
+    })
+}
+
+pub(crate) fn info(raw: RawInfo) -> Result<Info, LoadError> {
+    if raw.head_bytes > MAX_HEAD_BYTES {
+        return Err(LoadError::BadDescription);
+    }
+
+    let identity = common(raw.id, &raw.name, &raw.version, &raw.label)?;
+    let sort = match raw.sort {
+        RawSortKind::None => SortKind::None,
+        RawSortKind::Number => SortKind::Number,
+        RawSortKind::Text => SortKind::Text,
+    };
+
+    Ok(identity.into_info(Kind::Column {
         width: raw.width.clamp(WIDTH_RANGE.0, WIDTH_RANGE.1),
         head_bytes: raw.head_bytes,
-        sort: match raw.sort {
-            RawSortKind::None => SortKind::None,
-            RawSortKind::Number => SortKind::Number,
-            RawSortKind::Text => SortKind::Text,
-        },
-    })
+        sort,
+    }))
+}
+
+/// One extension: 1 to 16 characters of `a-z` and `0-9`, with `.`, `-` or `_` allowed inside (not first or last).
+fn valid_extension(extension: &str) -> bool {
+    let bytes = extension.as_bytes();
+    let (Some(first), Some(last)) = (bytes.first(), bytes.last()) else {
+        return false;
+    };
+    let plain = |byte: &u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+
+    bytes.len() <= EXTENSION_MAX_CHARS
+        && plain(first)
+        && plain(last)
+        && bytes
+            .iter()
+            .all(|byte| plain(byte) || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// The extensions of a viewer: 1 to 16 of them, each valid, none twice.
+fn valid_extensions(extensions: &[String]) -> bool {
+    let distinct: HashSet<&str> = extensions.iter().map(String::as_str).collect();
+
+    (1..=EXTENSIONS_MAX).contains(&extensions.len())
+        && distinct.len() == extensions.len()
+        && extensions.iter().all(|extension| valid_extension(extension))
+}
+
+pub(crate) fn viewer_info(raw: RawViewerInfo) -> Result<Info, LoadError> {
+    if !valid_extensions(&raw.extensions) {
+        return Err(LoadError::BadDescription);
+    }
+
+    let identity = common(raw.id, &raw.name, &raw.version, &raw.label)?;
+
+    Ok(identity.into_info(Kind::Viewer {
+        extensions: raw.extensions,
+    }))
 }
 
 /// The value text must fit; the sort key must be what the declared kind says and usable, or it is dropped.
@@ -99,4 +171,35 @@ pub(crate) fn cell(raw: RawCell, sort: SortKind, limits: &Limits) -> Result<Cell
     };
 
     Ok(Cell { text, sort: key })
+}
+
+/// What a viewer returned: a text of at most `max_view_text` bytes, kept exactly as it came (it is shown as file content,
+/// not as a name), or a picture whose sides and size are within the limits and whose pixels are as many as it says.
+/// Anything else is refused, never cut or adjusted.
+pub(crate) fn view(raw: RawOutput, limits: &Limits) -> Result<View, RunError> {
+    match raw {
+        RawOutput::Text(text) if text.len() > limits.max_view_text => Err(RunError::OutputTooBig),
+        RawOutput::Text(text) => Ok(View::Text(text)),
+        RawOutput::Image(image) => {
+            let (width, height) = (image.width, image.height);
+            if width == 0 || height == 0 {
+                return Err(RunError::BadPicture);
+            }
+
+            let pixels = u64::from(width) * u64::from(height);
+            if width > MAX_VIEW_SIDE || height > MAX_VIEW_SIDE || pixels > limits.max_view_pixels {
+                return Err(RunError::OutputTooBig);
+            }
+
+            if image.rgba.len() as u64 != pixels * 4 {
+                return Err(RunError::BadPicture);
+            }
+
+            Ok(View::Image {
+                width,
+                height,
+                rgba: image.rgba,
+            })
+        }
+    }
 }

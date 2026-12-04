@@ -46,6 +46,7 @@ import type { PluginInfo } from './bindings/PluginInfo';
 import type { PluginList } from './bindings/PluginList';
 import type { PluginOutcome } from './bindings/PluginOutcome';
 import type { PluginRef } from './bindings/PluginRef';
+import type { PluginView } from './bindings/PluginView';
 import type { RenamePreview } from './bindings/RenamePreview';
 import type { RenameRule } from './bindings/RenameRule';
 import type { SavedConnectOutcome } from './bindings/SavedConnectOutcome';
@@ -168,6 +169,7 @@ export const commands = {
   archive_view_open: cmd<{ archive: string; dir: string; name: string }, ViewOpened>(),
   remote_view_open: cmd<{ site: SiteId; dir: string; name: string }, ViewOpened>(),
   view_close: cmd<{ session: number }, null>(),
+  view_plugin: cmd<{ session: number; plugin: PluginRef }, PluginView>(),
   diff_next_difference: cmd<{ left: number; right: number; from: number; forward: boolean }, ByteDifference>(),
   view_bytes: cmd<{ session: number; offset: number; length: number }, ArrayBuffer>(),
   view_image_decode: cmd<{ session: number }, ArrayBuffer>(),

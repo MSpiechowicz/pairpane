@@ -1,16 +1,13 @@
 //! What a plugin may say about itself: the rules for `describe` and what is done to texts that break them.
 
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::{Host, Limits, LoadError, SortKind};
 
-use super::{Desc, ECHO, load, load_describe, load_with};
+use super::{Desc, ECHO, column_of, load, load_describe, load_with};
 
 fn with(change: impl FnOnce(&mut Desc)) -> Desc {
-    let mut desc = Desc::default();
-    change(&mut desc);
-    desc
+    super::with(change)
 }
 
 fn refused(desc: &Desc) -> Option<LoadError> {
@@ -94,14 +91,14 @@ fn the_width_is_clamped() {
     ] {
         let plugin = load(&with(|d| d.width = asked), ECHO);
 
-        assert_eq!(plugin.info().width, shown);
+        assert_eq!(column_of(&plugin).0, shown);
     }
 }
 
 #[test]
 fn the_sort_kind_is_what_it_said() {
     for (code, kind) in [(0, SortKind::None), (1, SortKind::Number), (2, SortKind::Text)] {
-        assert_eq!(load(&with(|d| d.sort = code), ECHO).info().sort, kind);
+        assert_eq!(column_of(&load(&with(|d| d.sort = code), ECHO)).2, kind);
     }
 }
 
@@ -150,16 +147,9 @@ fn a_cancel_stops_a_describe_that_never_ends() {
         "(func (export \"describe\") (result i32) (loop $l (br $l)) (i32.const 0))",
         ECHO,
     ));
-    let cancel = super::not_cancelled();
     let host = Host::new().expect("the engine starts");
 
-    let outcome = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
-            cancel.store(true, Ordering::Relaxed);
-        });
-        host.load_until(&component, &Limits::default(), &cancel)
-    });
+    let outcome = super::cancelled_soon(|cancel| host.load_until(&component, &Limits::default(), cancel));
 
     // Stopped by the cancel, long before the second the describe is allowed.
     assert_eq!(outcome.err(), Some(LoadError::Failed));

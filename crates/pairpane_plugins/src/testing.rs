@@ -1,6 +1,6 @@
-//! Test plugins: components of the `column` world made from WebAssembly text (`tests/fixtures/*.wat`, and `describe`
-//! generated from a [`Desc`]), turned into components with the same WIT file the app ships, so no plugin has to be
-//! compiled from another language. The tests of this crate use them, and so do the tests of the app (the
+//! Test plugins: components of the `column` and `viewer` worlds made from WebAssembly text (`tests/fixtures/*.wat`, and
+//! `describe` generated from a [`Desc`] or a [`ViewerDesc`]), turned into components with the same WIT file the app ships,
+//! so no plugin has to be compiled from another language. The tests of this crate use them, and so do the tests of the app (the
 //! `test-support` feature), which tries its commands against real plugins.
 
 use std::fmt::Write as _;
@@ -23,7 +23,11 @@ pub const LONG: &str = include_str!("../tests/fixtures/long.wat");
 /// The `value` that traps (size 13) or recurses without end (size 14) (`tests/fixtures`).
 pub const TRAP: &str = include_str!("../tests/fixtures/trap.wat");
 
-/// What a test plugin says about itself.
+/// The `view` that is chosen by the first byte of the file: shows the rest as text, makes a picture, or misbehaves
+/// (`tests/fixtures`).
+pub const VIEW: &str = include_str!("../tests/fixtures/view.wat");
+
+/// What a test column plugin says about itself.
 pub struct Desc {
     /// What `describe` answers with, field by field.
     pub id: String,
@@ -50,6 +54,28 @@ impl Default for Desc {
     }
 }
 
+/// What a test viewer plugin says about itself.
+pub struct ViewerDesc {
+    /// What `describe` answers with, field by field.
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub label: String,
+    pub extensions: Vec<String>,
+}
+
+impl Default for ViewerDesc {
+    fn default() -> Self {
+        Self {
+            id: "view".into(),
+            name: "View plugin".into(),
+            version: "1.0".into(),
+            label: "View".into(),
+            extensions: vec!["dat".into()],
+        }
+    }
+}
+
 /// A WebAssembly text string literal with every byte escaped.
 fn literal(text: &str) -> String {
     text.bytes().fold(String::new(), |mut out, byte| {
@@ -58,27 +84,30 @@ fn literal(text: &str) -> String {
     })
 }
 
-/// The `describe` export for `desc`: the strings in data segments from 600 on, the record built at 512.
-fn describe_fn(desc: &Desc) -> String {
-    let mut data = String::new();
-    let mut stores = String::new();
-    let mut at = 600;
+/// Data segments for `texts`, placed one after the other from `*at` on, and the stores that write a (pointer, length) pair
+/// for each of them, the first at `slot` and the next 8 bytes on. The stores belong inside a function; the data does not.
+fn strings<'a>(texts: impl IntoIterator<Item = &'a String>, slot: usize, at: &mut usize) -> (String, String) {
+    let (mut data, mut stores) = (String::new(), String::new());
 
-    for (slot, text) in [&desc.id, &desc.name, &desc.version, &desc.label]
-        .into_iter()
-        .enumerate()
-    {
-        let field = 512 + slot * 8;
-        let _ = writeln!(data, "(data (i32.const {at}) \"{}\")", literal(text));
-        let _ = writeln!(stores, "(i32.store (i32.const {field}) (i32.const {at}))");
+    for (index, text) in texts.into_iter().enumerate() {
+        let field = slot + index * 8;
+        let _ = writeln!(data, "(data (i32.const {}) \"{}\")", *at, literal(text));
+        let _ = writeln!(stores, "(i32.store (i32.const {field}) (i32.const {}))", *at);
         let _ = writeln!(
             stores,
             "(i32.store (i32.const {}) (i32.const {}))",
             field + 4,
             text.len()
         );
-        at += text.len();
+        *at += text.len();
     }
+
+    (data, stores)
+}
+
+/// The `describe` export for `desc`: the strings in data segments from 600 on, the record built at 512.
+fn describe_fn(desc: &Desc) -> String {
+    let (data, stores) = strings([&desc.id, &desc.name, &desc.version, &desc.label], 512, &mut 600);
 
     format!(
         "{data}(func (export \"describe\") (result i32)\n{stores}\
@@ -90,8 +119,24 @@ fn describe_fn(desc: &Desc) -> String {
     )
 }
 
-/// A core module with the canonical ABI's allocator (which grows the memory as asked), the given `describe` and `value`
-/// code.
+/// The `describe` export for `desc` of a viewer: the strings in data segments from 600 on, the record built at 512 (four
+/// strings, then the list of extensions, which is an array of (pointer, length) pairs at 3072).
+pub fn viewer_describe_fn(desc: &ViewerDesc) -> String {
+    let mut at = 600;
+    let (data, stores) = strings([&desc.id, &desc.name, &desc.version, &desc.label], 512, &mut at);
+    let (extension_data, extension_stores) = strings(&desc.extensions, 3072, &mut at);
+
+    format!(
+        "{data}{extension_data}(func (export \"describe\") (result i32)\n{stores}{extension_stores}\
+         (i32.store (i32.const 544) (i32.const 3072))\n\
+         (i32.store (i32.const 548) (i32.const {}))\n\
+         (i32.const 512))",
+        desc.extensions.len()
+    )
+}
+
+/// A core module with the canonical ABI's allocator (which grows the memory as asked), the given `describe` code and the
+/// code of the plugin's other export (`value` of a column, `view` of a viewer).
 pub fn module(describe: &str, value: &str) -> String {
     format!(
         r#"(module
@@ -117,17 +162,15 @@ pub fn module(describe: &str, value: &str) -> String {
     )
 }
 
-/// Turns a core module in text into a component of the `column` world.
-pub fn component(core: &str) -> Vec<u8> {
+/// Turns a core module in text into a component of the named world of `wit/plugin.wit` (`column` or `viewer`).
+pub fn component_of(core: &str, world: &str) -> Vec<u8> {
     let mut bytes = wat::parse_str(core).expect("the test module is valid text");
 
     let mut resolve = Resolve::default();
     let package = resolve
-        .push_str("column.wit", include_str!("../wit/column.wit"))
+        .push_str("plugin.wit", include_str!("../wit/plugin.wit"))
         .expect("the shipped WIT parses");
-    let world = resolve
-        .select_world(&[package], Some("column"))
-        .expect("the world exists");
+    let world = resolve.select_world(&[package], Some(world)).expect("the world exists");
     embed_component_metadata(&mut bytes, &resolve, world, StringEncoding::UTF8).expect("metadata embeds");
 
     ComponentEncoder::default()
@@ -138,7 +181,17 @@ pub fn component(core: &str) -> Vec<u8> {
         .expect("the component encodes")
 }
 
-/// The bytes of a plugin with `desc` and the given `value` code.
+/// Turns a core module in text into a component of the `column` world.
+pub fn component(core: &str) -> Vec<u8> {
+    component_of(core, "column")
+}
+
+/// The bytes of a column plugin with `desc` and the given `value` code.
 pub fn plugin_bytes(desc: &Desc, value: &str) -> Vec<u8> {
     component(&module(&describe_fn(desc), value))
+}
+
+/// The bytes of a viewer plugin with `desc` and the given `view` code.
+pub fn viewer_bytes(desc: &ViewerDesc, view: &str) -> Vec<u8> {
+    component_of(&module(&viewer_describe_fn(desc), view), "viewer")
 }

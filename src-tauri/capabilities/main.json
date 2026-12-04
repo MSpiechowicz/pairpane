@@ -75,6 +75,7 @@
     "allow-view-markdown",
     "allow-view-archive",
     "allow-view-image-decode",
+    "allow-view-plugin",
     "allow-view-media",
     "allow-thumb-get",
     "allow-columns-dimensions",

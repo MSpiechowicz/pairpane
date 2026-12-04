@@ -1,26 +1,27 @@
 //! The Wasmtime engine and the two things made from it: [`Host`], which loads plugin files, and [`Plugin`], one loaded
-//! plugin that answers for files.
+//! plugin (a content column or a viewer) that answers for files.
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use wasmtime::component::{Component, Linker};
+use wasmtime::component::{Component, InstancePre, Linker};
 use wasmtime::{Config, Engine, Module, Strategy};
 
-use crate::bindings::ColumnPre;
+use crate::bindings::column::ColumnPre;
+use crate::bindings::viewer::ViewerPre;
 use crate::error::{LoadError, RunError, Unavailable};
-use crate::run::{CallState, invoke};
+use crate::run::{Call, CallState, HOSTCALL_FUEL, VIEW_HOSTCALL_FUEL, invoke};
 use crate::ticker::Ticker;
-use crate::types::{Cell, Info, Limits, MAX_PLUGIN_BYTES};
+use crate::types::{Cell, Info, Kind, Limits, MAX_PLUGIN_BYTES, View};
 use crate::validate;
 
 /// The deepest the plugin's own WebAssembly stack may get; deeper recursion traps. Small, so a runaway recursion ends
 /// quickly and fits any thread the app runs plugins on.
 const MAX_WASM_STACK: usize = 256 * 1024;
 
-/// Virtual address space set aside for each linear memory, more than the largest budget (96 MiB), so a memory never has
-/// to move while it grows.
-const MEMORY_RESERVATION: u64 = 128 * 1024 * 1024;
+/// Virtual address space set aside for each linear memory, more than the largest budget (192 MiB, a viewer's), so a memory
+/// never has to move while it grows. Only address space: nothing is committed until a plugin uses it.
+const MEMORY_RESERVATION: u64 = 256 * 1024 * 1024;
 
 /// The smallest WebAssembly module that has code: one empty function. Compiling it makes Wasmtime map executable memory,
 /// which is what some systems forbid (SELinux `deny_execmem`, a macOS process without the JIT entitlement). Made by hand so
@@ -90,7 +91,7 @@ impl Host {
     /// Compiles a plugin file and asks it to describe itself.
     ///
     /// The file is refused when it is over 16 MiB (before compiling), is not a component of the `pairpane:plugin/column`
-    /// world, imports anything, or describes itself badly. Compiling has no time limit of its own, so call this from a
+    /// or `pairpane:plugin/viewer` world, imports anything, or describes itself badly. Compiling has no time limit of its own, so call this from a
     /// thread that may block.
     pub fn load(&self, bytes: &[u8], limits: &Limits) -> Result<Plugin, LoadError> {
         self.load_until(bytes, limits, &Arc::new(AtomicBool::new(false)))
@@ -113,23 +114,60 @@ impl Host {
 
         let linker = Linker::<CallState>::new(engine);
         let instance = linker.instantiate_pre(&component).map_err(|_| LoadError::Failed)?;
-        let pre = ColumnPre::new(instance).map_err(|_| LoadError::NotAPlugin)?;
-
-        let raw = invoke(
-            &self.shared,
-            &pre,
-            limits.describe_time,
-            limits.work_memory,
-            cancel,
-            |column, store| column.call_describe(store),
-        )?;
+        let pre = Pre::of(instance)?;
+        let info = pre.describe(&self.shared, limits, cancel)?;
 
         Ok(Plugin {
             shared: Arc::clone(&self.shared),
             pre,
-            info: validate::info(raw)?,
+            info,
             limits: *limits,
         })
+    }
+}
+
+/// A compiled plugin, ready to be instantiated, of whichever world it turned out to be.
+#[derive(Clone)]
+enum Pre {
+    Column(ColumnPre<CallState>),
+    Viewer(ViewerPre<CallState>),
+}
+
+impl Pre {
+    /// Finds the world of a compiled component: a column, else a viewer. Wasmtime checks the exports of a world when
+    /// making its `Pre`, so a component of the other world is an error there, never a panic.
+    fn of(instance: InstancePre<CallState>) -> Result<Self, LoadError> {
+        if let Ok(pre) = ColumnPre::new(instance.clone()) {
+            return Ok(Self::Column(pre));
+        }
+
+        ViewerPre::new(instance)
+            .map(Self::Viewer)
+            .map_err(|_| LoadError::NotAPlugin)
+    }
+
+    /// Calls `describe` under the describe limits and checks the answer.
+    fn describe(&self, shared: &Shared, limits: &Limits, cancel: &Arc<AtomicBool>) -> Result<Info, LoadError> {
+        let call = Call {
+            time: limits.describe_time,
+            memory: limits.work_memory,
+            fuel: HOSTCALL_FUEL,
+        };
+
+        match self {
+            Self::Column(pre) => {
+                let raw = invoke(shared, &call, cancel, |store| {
+                    pre.instantiate(&mut *store)?.call_describe(store)
+                })?;
+                validate::info(raw)
+            }
+            Self::Viewer(pre) => {
+                let raw = invoke(shared, &call, cancel, |store| {
+                    pre.instantiate(&mut *store)?.call_describe(store)
+                })?;
+                validate::viewer_info(raw)
+            }
+        }
     }
 }
 
@@ -137,7 +175,7 @@ impl Host {
 #[derive(Clone)]
 pub struct Plugin {
     shared: Arc<Shared>,
-    pre: ColumnPre<CallState>,
+    pre: Pre,
     info: Info,
     limits: Limits,
 }
@@ -148,7 +186,8 @@ impl Plugin {
         &self.info
     }
 
-    /// The value for one file, or `None` when the plugin has nothing to show for it.
+    /// The value for one file, or `None` when the plugin has nothing to show for it. A viewer has no values: for one this is
+    /// `RunError::Failed`.
     ///
     /// `name` is the file name only (never a folder path), `size` the full size of the file and `head` the start of it.
     /// The plugin never sees more than the `head_bytes` it declared, so a longer `head` is cut to that. `cancel` is
@@ -161,23 +200,60 @@ impl Plugin {
         head: &[u8],
         cancel: &Arc<AtomicBool>,
     ) -> Result<Option<Cell>, RunError> {
-        let declared = usize::try_from(self.info.head_bytes).unwrap_or(usize::MAX);
+        let (Pre::Column(pre), Kind::Column { head_bytes, sort, .. }) = (&self.pre, &self.info.kind) else {
+            return Err(RunError::Failed);
+        };
+
+        let declared = usize::try_from(*head_bytes).unwrap_or(usize::MAX);
         let head = &head[..head.len().min(declared)];
-        let memory = head
-            .len()
-            .saturating_add(self.limits.work_memory)
-            .min(self.limits.max_memory);
+        let call = Call {
+            time: self.limits.value_time,
+            memory: head
+                .len()
+                .saturating_add(self.limits.work_memory)
+                .min(self.limits.max_memory),
+            fuel: HOSTCALL_FUEL,
+        };
 
-        let raw = invoke(
-            &self.shared,
-            &self.pre,
-            self.limits.value_time,
-            memory,
-            cancel,
-            |column, store| column.call_value(store, name, size, head),
-        )?;
+        let raw = invoke(&self.shared, &call, cancel, |store| {
+            pre.instantiate(&mut *store)?.call_value(store, name, size, head)
+        })?;
 
-        raw.map(|cell| validate::cell(cell, self.info.sort, &self.limits))
-            .transpose()
+        raw.map(|cell| validate::cell(cell, *sort, &self.limits)).transpose()
+    }
+
+    /// What a viewer shows for one whole file, or `None` when it has nothing to show for it. A column cannot show a file:
+    /// for one this is `RunError::Failed`.
+    ///
+    /// `name` is the file name only (never a folder path) and `data` the whole file. A file over `Limits::max_view_input`
+    /// is refused with `RunError::InputTooBig` without running the plugin. The call gets the input plus
+    /// `Limits::view_memory` of memory (at most `Limits::max_view_memory`), `Limits::view_time` to finish, and may hand
+    /// the host at most 65 MiB. The answer is checked: a text or a picture over its limit is `OutputTooBig`, a picture
+    /// whose pixels do not match its size is `BadPicture`. `cancel` is checked about every 10 ms while the plugin runs;
+    /// once it is set the call ends with `RunError::Cancelled`. It is an `Arc` because Wasmtime's callback outlives this
+    /// borrow.
+    pub fn view(&self, name: &str, data: &[u8], cancel: &Arc<AtomicBool>) -> Result<Option<View>, RunError> {
+        let Pre::Viewer(pre) = &self.pre else {
+            return Err(RunError::Failed);
+        };
+
+        if data.len() > self.limits.max_view_input {
+            return Err(RunError::InputTooBig);
+        }
+
+        let call = Call {
+            time: self.limits.view_time,
+            memory: data
+                .len()
+                .saturating_add(self.limits.view_memory)
+                .min(self.limits.max_view_memory),
+            fuel: VIEW_HOSTCALL_FUEL,
+        };
+
+        let raw = invoke(&self.shared, &call, cancel, |store| {
+            pre.instantiate(&mut *store)?.call_view(store, name, data)
+        })?;
+
+        raw.map(|output| validate::view(output, &self.limits)).transpose()
     }
 }

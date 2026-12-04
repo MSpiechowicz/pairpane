@@ -2,6 +2,7 @@
   import { displayName } from '$lib/panes/format';
 
   import HexView from './HexView.svelte';
+  import PluginBody from './PluginBody.svelte';
   import { PREVIEWS } from './previews';
   import type { ViewSearch } from './search.svelte';
   import type { ViewSession } from './session.svelte';
@@ -31,6 +32,8 @@
     <TextView {session} hit={search?.hit} {focus} />
   {:else if session.shown === 'hex'}
     <HexView {session} hit={search?.hit} {focus} />
+  {:else if session.shown === 'plugin'}
+    <PluginBody {session} {focus} />
   {:else if Preview}
     <!-- A kind's own view: registered in previews.ts. -->
     <Preview {session} {focus} />

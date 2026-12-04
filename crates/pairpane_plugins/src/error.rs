@@ -22,8 +22,8 @@ impl std::error::Error for Unavailable {}
 pub enum LoadError {
     /// The file is larger than [`crate::MAX_PLUGIN_BYTES`]; it was not compiled.
     TooBig,
-    /// The file is not a WebAssembly component (garbage, text, or a plain core module), or it lacks the `describe` and
-    /// `value` calls of `pairpane:plugin/column`.
+    /// The file is not a WebAssembly component (garbage, text, or a plain core module), or it is not one of the
+    /// `pairpane:plugin/column` and `pairpane:plugin/viewer` worlds (it lacks their calls).
     NotAPlugin,
     /// The component imports something. Plugins get no imports: no file system, no clock, no network, no WASI.
     HasImports,
@@ -56,16 +56,24 @@ impl std::error::Error for LoadError {}
 /// Why one call of a plugin gave no value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunError {
-    /// The call did not finish within the value time limit.
+    /// The call did not finish within its time limit.
     TimedOut,
     /// The call asked for more memory than its budget.
     OutOfMemory,
     /// The text the plugin returned is longer than allowed (it is refused, not cut).
     TooLong,
-    /// The plugin trapped, or could not be set up.
+    /// The plugin trapped, could not be set up, or was asked for something its kind does not do (a value from a viewer, a
+    /// view from a column).
     Failed,
     /// The caller asked to stop (the app is shutting down); the call was interrupted at the next epoch tick.
     Cancelled,
+    /// The file is bigger than a viewer is handed (`Limits::max_view_input`); the plugin did not run.
+    InputTooBig,
+    /// What a viewer returned is bigger than allowed: a text over `Limits::max_view_text`, or a picture with a side over
+    /// 16384 or more than `Limits::max_view_pixels` pixels. It is refused, not cut.
+    OutputTooBig,
+    /// The picture a viewer returned cannot be used: a side of 0, or pixels that are not `width * height * 4` bytes.
+    BadPicture,
 }
 
 impl fmt::Display for RunError {
@@ -76,6 +84,9 @@ impl fmt::Display for RunError {
             Self::TooLong => "the plugin's value is too long",
             Self::Failed => "the plugin failed",
             Self::Cancelled => "the plugin was stopped",
+            Self::InputTooBig => "the file is too big for the plugin",
+            Self::OutputTooBig => "the plugin's view is too big",
+            Self::BadPicture => "the plugin's picture is not usable",
         })
     }
 }

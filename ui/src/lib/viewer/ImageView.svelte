@@ -2,16 +2,14 @@
   import { IpcFailure } from '$lib/ipc/transport';
   import { displayName } from '$lib/panes/format';
 
-  import { retryBusy } from './busy';
+  import { retryBusy, SLOW_BACKOFF_MS } from './busy';
   import { IMAGE_CAP, readWhole, TooBig } from './bytes';
-  import { type Decoded, drawDecoded, parseDecoded } from './decoded';
+  import DecodedCanvas from './DecodedCanvas.svelte';
+  import { type Decoded, parseDecoded } from './decoded';
   import type { PreviewProps } from './previews';
   import ViewNotice from './ViewNotice.svelte';
 
   let { session }: PreviewProps = $props();
-
-  // The backend decodes one picture at a time and a big one takes seconds, so a decode waits longer for its turn.
-  const DECODE_BACKOFF_MS = [250, 500, 1000, 2000, 4000];
 
   let url = $state<string | undefined>();
   let error = $state<string | undefined>();
@@ -19,7 +17,6 @@
 
   // A HEIC image the webview cannot show is decoded by the backend and drawn on a canvas.
   let decoded = $state.raw<Decoded | undefined>();
-  let canvas = $state<HTMLCanvasElement>();
 
   // What the current file's read is tied to, for the decode that may follow it.
   let controller = new AbortController();
@@ -94,7 +91,7 @@
 
     let answer: ArrayBuffer;
     try {
-      answer = await retryBusy(() => session.ipc.invoke('view_image_decode', { session: id }), signal, DECODE_BACKOFF_MS);
+      answer = await retryBusy(() => session.ipc.invoke('view_image_decode', { session: id }), signal, SLOW_BACKOFF_MS);
     } catch (reason: unknown) {
       if (!signal.aborted) {
         error = backendWords(IpcFailure.from(reason));
@@ -129,21 +126,16 @@
     return hint === '' ? 'This image cannot be shown here' : `No HEIC decoder on this system: ${hint}`;
   }
 
-  // Draws the decoded pixels once the canvas is mounted.
-  $effect(() => {
-    if (canvas === undefined || decoded === undefined) {
-      return;
-    }
-
-    const drawn = drawDecoded(canvas, decoded);
-    if (drawn === 'no-context') {
-      error = 'This image cannot be shown here';
-    } else if (drawn === 'too-big') {
+  /** The canvas could not draw the picture: say why, and drop what was too big to hold. */
+  function refused(why: 'no-context' | 'too-big') {
+    if (why === 'too-big') {
       // A very big picture can be refused by the webview (out of memory): say so instead of failing silently.
       decoded = undefined;
       error = 'This image is too big to show here';
+    } else {
+      error = 'This image cannot be shown here';
     }
-  });
+  }
 </script>
 
 <div class="image">
@@ -156,8 +148,7 @@
     />
   {/if}
   {#if decoded}
-    <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -- a canvas is the picture itself, not a control -->
-    <canvas bind:this={canvas} role="img" aria-label={displayName(session.name)} width={decoded.width} height={decoded.height}></canvas>
+    <DecodedCanvas {decoded} label={displayName(session.name)} onrefused={refused} />
   {/if}
   <ViewNotice {error} text={loading ? 'Loading…' : undefined} />
 </div>
@@ -173,8 +164,7 @@
     padding: 12px;
   }
 
-  img,
-  canvas {
+  img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;

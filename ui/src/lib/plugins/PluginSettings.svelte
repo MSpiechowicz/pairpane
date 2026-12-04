@@ -35,8 +35,23 @@
     preferences.set({ plugins: on ? [...others, { id: info.id, hash: info.hash }] : others });
   }
 
+  /** What the plugin adds, in words: a column, or a view for some kinds of file. */
+  const adds = (info: PluginInfo) => {
+    if (info.kind === 'viewer') {
+      return `Adds the view ${displayName(info.label)} for ${info.extensions.map((extension) => `.${displayName(extension)}`).join(', ')} files`;
+    }
+
+    return `Adds the column ${displayName(info.label)}`;
+  };
+
   /** The bytes the plugin reads of each file, in words. */
-  const reads = (info: PluginInfo) => (info.headBytes > 0 ? `Reads the first ${formatSize(info.headBytes)} of each file` : 'Reads only the name and size');
+  const reads = (info: PluginInfo) => {
+    if (info.kind === 'viewer') {
+      return 'Reads the whole file it shows, up to 64 MiB';
+    }
+
+    return info.headBytes > 0 ? `Reads the first ${formatSize(info.headBytes)} of each file` : 'Reads only the name and size';
+  };
 
   /** Runs one command: what it answers (if anything) is shown as the result, and a failure is shown as the reason. */
   async function run(send: () => Promise<string | undefined>) {
@@ -82,8 +97,8 @@
 </script>
 
 <p class="note">
-  A plugin adds a column. It runs in a sandbox and is given each file's name and size, and the first bytes of the file if it asks for them: it
-  cannot read anything else or reach the network. It stays off until you turn it on.
+  A plugin adds a column or a view. It runs in a sandbox and is given a file's name and size, and the first bytes of the file if it asks for them (a view
+  is given the whole file it shows): it cannot read anything else or reach the network. It stays off until you turn it on.
 </p>
 
 {#if pluginCatalog.failure !== undefined}
@@ -109,7 +124,7 @@
           </label>
           <p class="note detail">
             <span>File {displayName(info.file)}</span>
-            {#if info.label}<span>Adds the column {displayName(info.label)}</span>{/if}
+            {#if info.label}<span>{adds(info)}</span>{/if}
             {#if info.id !== ''}<span>{reads(info)}</span>{/if}
             {#if info.hash !== ''}<span title={info.hash}>SHA-256 {info.hash.slice(0, CHECKSUM_DIGITS)}</span>{/if}
           </p>

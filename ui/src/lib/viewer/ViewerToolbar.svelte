@@ -16,7 +16,10 @@
     onClose: () => void;
   } = $props();
 
-  const LABELS: Record<ViewMode, string> = { auto: 'Preview', text: 'Text', hex: 'Hex' };
+  const LABELS = { auto: 'Preview', text: 'Text', hex: 'Hex' };
+
+  /** What a mode's button says: the plugin's view is named by the plugin (its own words, so shown as a name). */
+  const labelOf = (mode: ViewMode) => (mode === 'plugin' ? displayName(session.offer?.label ?? '') : LABELS[mode]);
 
   const searchable = $derived(session.shown === 'text' || session.shown === 'hex');
 
@@ -58,7 +61,7 @@
     <div class="group" role="group" aria-label="View as">
       {#each session.modes as mode (mode)}
         <button type="button" aria-pressed={session.marked === mode} onclick={() => (session.mode = mode)}>
-          {LABELS[mode]}
+          {labelOf(mode)}
         </button>
       {/each}
     </div>
@@ -71,7 +74,7 @@
       </select>
     {/if}
 
-    {#if session.shown === 'text'}
+    {#if session.wrappable}
       <button type="button" aria-pressed={session.wrap} onclick={() => (session.wrap = !session.wrap)}>Wrap</button>
     {/if}
 

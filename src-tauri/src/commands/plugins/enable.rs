@@ -1,5 +1,5 @@
 //! Turning plugins on and asking which one runs: what [`Plugins::enable`] does on its thread, and the check that
-//! `columns_plugin` makes before and during a call.
+//! `columns_plugin` and `view_plugin` make before and during a call.
 //!
 //! A plugin is compiled when it is turned on, not before: the listing keeps what a plugin says about itself and drops the
 //! compiled code. The file is read again then, by the name the listing found it under, through the same reading as the
@@ -14,9 +14,9 @@
 
 use std::sync::Arc;
 
-use pairpane_core::model::{IpcErrorCode, PluginRef};
+use pairpane_core::model::{IpcErrorCode, PluginKind, PluginRef};
 use pairpane_core::plugins::{clean_refs, read_file};
-use pairpane_plugins::{Limits, Plugin};
+use pairpane_plugins::{Kind, Limits, Plugin};
 
 use super::{Shared, lock};
 use crate::error::{CommandError, CommandResult};
@@ -26,6 +26,12 @@ const NOT_ENABLED: &str = "the plugin is not enabled";
 
 /// The text of the refusal of a plugin whose file is not the one that was turned on.
 const CHANGED: &str = "the plugin has changed; enable it again";
+
+/// The text of the refusal of a viewer plugin asked for a column.
+const NOT_A_COLUMN: &str = "the plugin does not add a column";
+
+/// The text of the refusal of a column plugin asked to show a file.
+const NOT_A_VIEWER: &str = "the plugin does not show files";
 
 /// A plugin that is wanted, listed and compiled, ready to be turned on.
 type Prepared = (PluginRef, Arc<Plugin>);
@@ -103,14 +109,24 @@ impl Shared {
         choice.enabled.contains(plugin) && choice.lists(plugin)
     }
 
-    /// The plugin that is turned on as `plugin` and compiled, or why it is not (fixed texts).
-    pub(super) fn running(&self, plugin: &PluginRef) -> CommandResult<Arc<Plugin>> {
+    /// The plugin that is turned on as `plugin` and compiled, and is of the kind `want`, or why it is not (fixed texts).
+    pub(super) fn running(&self, plugin: &PluginRef, want: PluginKind) -> CommandResult<Arc<Plugin>> {
         let choice = lock(&self.choice);
 
         let listed_and_on = choice.enabled.contains(plugin) && choice.lists(plugin);
 
         if listed_and_on && let Some(found) = choice.compiled.get(&plugin.hash) {
-            return Ok(Arc::clone(found));
+            return match (&found.info().kind, want) {
+                (Kind::Column { .. }, PluginKind::Column) | (Kind::Viewer { .. }, PluginKind::Viewer) => {
+                    Ok(Arc::clone(found))
+                }
+                (Kind::Viewer { .. }, PluginKind::Column) => {
+                    Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_A_COLUMN))
+                }
+                (Kind::Column { .. }, PluginKind::Viewer) => {
+                    Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_A_VIEWER))
+                }
+            };
         }
 
         // Another file is turned on under this id: the one the page means has changed.

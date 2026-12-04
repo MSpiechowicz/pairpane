@@ -52,7 +52,9 @@ pub use ops::{
     Answer, ConflictInfo, ControlAction, FileFacts, ItemError, JobId, JobPhase, JobView, OpKind, OpsEvent, Outcome,
 };
 pub use pack::{PackFormat, PackLevel};
-pub use plugins::{PluginCell, PluginInfo, PluginList, PluginOutcome, PluginRef, PluginSortKey, PluginSortKind};
+pub use plugins::{
+    PluginCell, PluginInfo, PluginKind, PluginList, PluginOutcome, PluginRef, PluginSortKey, PluginSortKind, PluginView,
+};
 pub use remote::{
     ConnectOutcome, ConnectTarget, JobRemote, RemoteProtocol, SecretKind, SecretReason, SiteId, SshHost, TransferPlace,
 };

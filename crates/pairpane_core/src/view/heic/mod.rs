@@ -63,9 +63,9 @@ pub fn helper_command(program: &Path, args: &[&str]) -> std::process::Command {
 
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
-use super::{MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_READ, ViewFile, cancelled, refusal};
+use super::{MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, ViewFile, cancelled, refusal};
 
 /// The first argument with which the app's executable is started as the decoding helper. The shell checks for it before
 /// anything else starts and passes the process to [`child_main`].
@@ -213,33 +213,9 @@ pub(super) fn too_big() -> io::Error {
     refusal(io::ErrorKind::InvalidInput, "the image is too big to show here")
 }
 
-/// The whole file, read in pieces of at most [`MAX_READ`], with the cancel flag looked at before each. A file over
-/// [`MAX_IMAGE_BYTES`] is refused before anything is read. A file that shrinks while it is read gives what is left.
+/// The whole file, read under the cap [`MAX_IMAGE_BYTES`] (see [`ViewFile::read_whole`]).
 pub(super) fn read_whole(file: &ViewFile, cancel: &AtomicBool) -> io::Result<Vec<u8>> {
-    let size = file.size()?;
-    if size > MAX_IMAGE_BYTES {
-        return Err(too_big());
-    }
-
-    let size = usize::try_from(size).map_err(|_| too_big())?;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(size).map_err(|_| too_big())?;
-
-    while bytes.len() < size {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(cancelled());
-        }
-
-        let want = (size - bytes.len()).min(MAX_READ);
-        let piece = file.read_at(bytes.len() as u64, want)?;
-        if piece.is_empty() {
-            break;
-        }
-
-        bytes.extend_from_slice(&piece);
-    }
-
-    Ok(bytes)
+    file.read_whole(MAX_IMAGE_BYTES, too_big, cancel)
 }
 
 /// The size of a picture as `u32`s, or an error when a side is not positive, is over [`MAX_IMAGE_SIDE`] or the pixels

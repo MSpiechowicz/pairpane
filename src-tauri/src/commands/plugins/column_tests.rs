@@ -222,7 +222,11 @@ fn a_call_is_answered_as_far_as_its_budget_goes_and_always_gets_to_the_first_fil
         &echo("echo", 16),
         &[("a", b"abcdef"), ("b", b"abcdef"), ("c", b"abcdef"), ("d", b"abcdef")],
     );
-    let running = rig.plugins.shared.running(&plugin).expect("turned on");
+    let running = rig
+        .plugins
+        .shared
+        .running(&plugin, PluginKind::Column)
+        .expect("turned on");
     let folder = rig.dir.path();
     let names: Vec<Option<String>> = ["a", "b", "c", "d"].map(|name| Some(name.to_owned())).to_vec();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -249,7 +253,11 @@ fn a_call_stops_with_what_it_answered_when_the_plugin_is_turned_off_in_the_middl
         &echo("echo", 16),
         &[("a", b"abc"), ("b", b"abc"), ("c", b"abc")],
     );
-    let running = rig.plugins.shared.running(&plugin).expect("turned on");
+    let running = rig
+        .plugins
+        .shared
+        .running(&plugin, PluginKind::Column)
+        .expect("turned on");
     let names: Vec<Option<String>> = ["a", "b", "c"].map(|name| Some(name.to_owned())).to_vec();
     let cancel = Arc::new(AtomicBool::new(false));
     let asked = std::cell::Cell::new(0);

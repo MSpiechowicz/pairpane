@@ -6,7 +6,7 @@ import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 import { Preferences } from '$lib/shell/preferences.svelte';
 
 import { fakeBackend } from '../../../tests/panes';
-import { hashOf, pluginAnswers, type PluginWorld, pluginInfo } from '../../../tests/plugins';
+import { hashOf, pluginAnswers, type PluginWorld, pluginInfo, viewerInfo } from '../../../tests/plugins';
 import WatchHost from '../../../tests/WatchHost.svelte';
 import { followPlugins, PluginCatalog } from './catalog.svelte';
 
@@ -288,6 +288,65 @@ describe('PluginCatalog', () => {
 
     expect(catalog.list?.plugins.map((plugin) => plugin.id)).toEqual(['age', 'words']);
     expect(invoke).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('PluginCatalog: viewers', () => {
+  const pictures = viewerInfo('pictures', ['ppm', 'pgm'], { label: 'Picture', name: 'Netpbm' });
+  const archives = viewerInfo('archives', ['gz', 'tar.gz']);
+  const MIB = 1024 * 1024;
+
+  async function turnedOn(...plugins: ReturnType<typeof pluginInfo>[]) {
+    const { ipc } = backend({ plugins });
+    const catalog = new PluginCatalog();
+    await catalog.load(ipc);
+    await catalog.follow(ipc, plugins.map(refOf));
+
+    return catalog;
+  }
+
+  it('a viewer that is turned on is a viewer, and never a column; a column is not a viewer', async () => {
+    const catalog = await turnedOn(age, pictures);
+
+    expect(catalog.columns.map((column) => column.column)).toEqual(['plugin:age']);
+    expect(catalog.refOf('plugin:pictures')).toBeUndefined();
+    expect(catalog.viewers).toEqual([
+      { id: 'pictures', label: 'Picture', name: 'Netpbm', extensions: ['ppm', 'pgm'], plugin: refOf(pictures) },
+    ]);
+  });
+
+  it('has no viewer for one that is off, changed since it was turned on, or has a problem', async () => {
+    const broken = viewerInfo('broken', ['ppm'], { problem: 'the plugin asks for access the app does not give' });
+    const { ipc } = backend({ plugins: [pictures, broken] });
+    const catalog = new PluginCatalog();
+    await catalog.load(ipc);
+
+    expect(catalog.viewers).toEqual([]);
+    await catalog.follow(ipc, [{ id: 'pictures', hash: hashOf('9') }, refOf(broken)]);
+    expect(catalog.viewers).toEqual([]);
+  });
+
+  it('offers the viewer whose extension matches the name, and none for another name', async () => {
+    const catalog = await turnedOn(pictures);
+
+    expect(catalog.viewerFor('Cat.PPM', 10)?.plugin).toEqual(refOf(pictures));
+    expect(catalog.viewerFor('cat.png', 10)).toBeUndefined();
+    expect(catalog.viewerFor('.ppm', 10)).toBeUndefined();
+  });
+
+  it('offers none for a file over 64 MiB, and one for a file of exactly 64 MiB', async () => {
+    const catalog = await turnedOn(pictures);
+
+    expect(catalog.viewerFor('a.ppm', 64 * MIB)).toBeDefined();
+    expect(catalog.viewerFor('a.ppm', 64 * MIB + 1)).toBeUndefined();
+  });
+
+  it('chooses by the longest extension, then by the lowest id', async () => {
+    const same = viewerInfo('aaa', ['gz']);
+    const catalog = await turnedOn(archives, same);
+
+    expect(catalog.viewerFor('x.tar.gz', 1)?.id).toBe('archives');
+    expect(catalog.viewerFor('x.gz', 1)?.id).toBe('aaa');
   });
 });
 

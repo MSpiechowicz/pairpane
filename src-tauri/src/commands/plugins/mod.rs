@@ -1,7 +1,8 @@
-//! Content-column plugins: `plugins_list` (what the plugins folder holds), `plugins_enable` (which of them the user has turned
+//! Plugins, of two kinds (a column of the detailed view, or a view of a whole file): `plugins_list` (what the plugins folder holds), `plugins_enable` (which of them the user has turned
 //! on), `plugins_add` and `plugins_open_folder` (putting a plugin in the folder) in this file and `install.rs`, and
-//! `columns_plugin` (the values of a plugin's column for the files in view) in `column.rs`. What a plugin is, and why it
-//! runs in the app's own process, is in `pairpane_plugins` and `docs/plugins.md`; the plugin files are read by
+//! `columns_plugin` (the values of a plugin's column for the files in view) in `column.rs`. What a viewer plugin makes of a
+//! file is asked for by `view_plugin` (`view/plugin.rs`), and the choice of the plugin for it is made in `viewer.rs`. What a
+//! plugin is, and why it runs in the app's own process, is in `pairpane_plugins` and `docs/plugins.md`; the plugin files are read by
 //! `pairpane_core::plugins`; this module is what stands around those.
 //!
 //! - Nothing happens until it is asked for. [`Plugins::new`] only remembers where the folder is: the folder is not read, no
@@ -29,6 +30,10 @@
 //!   compiled plugins are kept for the turned-on ones only.
 //! - One lock, [`Shared::choice`], holds what was listed, what is turned on and what is compiled for it, so a listing and
 //!   a turning-on can never undo each other; [`Shared::known`] is a second lock that is never held with it.
+//! - Both kinds are listed, turned on and kept the same way, under one id space (two files with one id are both refused,
+//!   whatever their kinds). What asks for a plugin says which kind it needs (`enable.rs`): a column call gets no viewer and
+//!   a view gets no column. Opening a file never builds the engine: `viewer_for` looks only at what is already compiled for
+//!   the turned-on plugins, so with nothing turned on, a viewer session costs nothing here.
 //! - [`Plugins::shut_down`] raises the flag that every running plugin call watches (it is noticed within about 10 ms), as
 //!   the app exits, and no call starts after. The `describe` call of a plugin that is being loaded watches it too; the
 //!   compiling itself cannot be stopped (Wasmtime has no way to) and ends by itself.
@@ -41,9 +46,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use pairpane_core::model::{IpcErrorCode, PluginInfo, PluginList, PluginRef, PluginSortKind};
+use pairpane_core::model::{IpcErrorCode, PluginInfo, PluginKind, PluginList, PluginRef, PluginSortKind};
 use pairpane_core::plugins::{MAX_PLUGINS, PluginFile, UNREADABLE, scan};
-use pairpane_plugins::{Host, Info, Limits, LoadError, Plugin, SortKind, Unavailable};
+use pairpane_plugins::{Host, Info, Kind, Limits, LoadError, Plugin, SortKind, Unavailable};
 use tauri::State;
 
 use super::items::{begin, blocking};
@@ -60,7 +65,12 @@ pub mod install;
 #[cfg(test)]
 mod install_tests;
 #[cfg(test)]
-mod tests;
+mod listing_tests;
+#[cfg(test)]
+pub(in crate::commands) mod tests;
+pub(super) mod viewer;
+#[cfg(test)]
+pub(in crate::commands) mod viewer_tests;
 
 /// Listings of the folder at once: each may compile up to 32 files of 16 MiB.
 const SCAN_THREADS: usize = 1;
@@ -126,6 +136,8 @@ struct Shared {
     enables: ThreadCap,
     opens: ThreadCap,
     runs: ThreadCap,
+    /// The view calls (see `viewer.rs`): one at a time, as each holds a whole file and a picture of up to 64 MiB.
+    views: ThreadCap,
     cancel: Arc<AtomicBool>,
 }
 
@@ -144,6 +156,7 @@ impl Plugins {
                 enables: ThreadCap::default(),
                 opens: ThreadCap::default(),
                 runs: ThreadCap::default(),
+                views: ThreadCap::default(),
                 cancel: Arc::default(),
             }),
         }
@@ -152,6 +165,12 @@ impl Plugins {
     /// Stops the plugin calls that run and refuses any that comes after: the app is exiting.
     pub fn shut_down(&self) {
         self.shared.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the engine was made: what the tests of "nothing is built until a plugin is needed" ask.
+    #[cfg(test)]
+    pub(crate) fn host_built(&self) -> bool {
+        self.shared.host.get().is_some()
     }
 
     /// What the plugins folder holds now (see the module).
@@ -299,27 +318,45 @@ fn wasm_files(folder: &Path) -> usize {
     })
 }
 
-/// What the list says of a file that is a plugin: what it said about itself.
+/// What the list says of a file that is a plugin: what it said about itself. A viewer has no column, so its width and head
+/// are 0 and its sort is none.
 fn described(file: &str, hash: &str, info: &Info) -> PluginInfo {
+    let (kind, width, head_bytes, sort, extensions) = match &info.kind {
+        Kind::Column {
+            width,
+            head_bytes,
+            sort,
+        } => (
+            PluginKind::Column,
+            *width,
+            *head_bytes,
+            match sort {
+                SortKind::None => PluginSortKind::None,
+                SortKind::Number => PluginSortKind::Number,
+                SortKind::Text => PluginSortKind::Text,
+            },
+            Vec::new(),
+        ),
+        Kind::Viewer { extensions } => (PluginKind::Viewer, 0, 0, PluginSortKind::None, extensions.clone()),
+    };
+
     PluginInfo {
         id: info.id.clone(),
         hash: hash.to_owned(),
         file: file.to_owned(),
         name: info.name.clone(),
         version: info.version.clone(),
+        kind: Some(kind),
         label: info.label.clone(),
-        width: info.width,
-        head_bytes: info.head_bytes,
-        sort: match info.sort {
-            SortKind::None => PluginSortKind::None,
-            SortKind::Number => PluginSortKind::Number,
-            SortKind::Text => PluginSortKind::Text,
-        },
+        width,
+        head_bytes,
+        sort,
+        extensions,
         problem: None,
     }
 }
 
-/// What the list says of a file that cannot be turned on, for the reason `problem`: it has no id.
+/// What the list says of a file that cannot be turned on, for the reason `problem`: it has no id and no kind.
 fn refused(file: &str, hash: &str, problem: &str) -> PluginInfo {
     PluginInfo {
         id: String::new(),
@@ -327,10 +364,12 @@ fn refused(file: &str, hash: &str, problem: &str) -> PluginInfo {
         file: file.to_owned(),
         name: String::new(),
         version: String::new(),
+        kind: None,
         label: String::new(),
         width: 0,
         head_bytes: 0,
         sort: PluginSortKind::None,
+        extensions: Vec::new(),
         problem: Some(problem.to_owned()),
     }
 }
