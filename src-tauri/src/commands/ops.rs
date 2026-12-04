@@ -396,11 +396,15 @@ mod sync_undo;
 pub mod tasks;
 
 #[cfg(test)]
+pub(super) mod inbox_support;
+#[cfg(test)]
 mod remote_change_tests;
 #[cfg(test)]
 mod remote_device_tests;
 #[cfg(test)]
 mod remote_ftp_tests;
+#[cfg(test)]
+mod remote_inbox_tests;
 #[cfg(test)]
 mod remote_tests;
 #[cfg(test)]
@@ -410,6 +414,6 @@ mod rename_tests;
 #[cfg(test)]
 mod tasks_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 #[cfg(test)]
 mod within_tests;

@@ -61,6 +61,26 @@ pub struct ClipSent {
     pub content: ClipKind,
 }
 
+/// The answer of `clip_send`: what was sent. A clipboard of content (text, formatted text, a picture) is sent to the other
+/// device and becomes its clipboard; files on the clipboard are copied into the Inbox of the other device by file jobs (they
+/// show in the list of transfers, and may ask about a name that is taken), so what is answered is how many items were
+/// queued, and not that they have arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ClipSendOutcome {
+    /// The content was sent, and is the other device's clipboard.
+    Sent {
+        /// What was sent.
+        content: ClipKind,
+    },
+    /// The files (and folders) were queued to be copied into the Inbox of the other device.
+    Files {
+        /// How many items were queued: the files and folders that were on the clipboard.
+        items: u32,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
@@ -129,6 +149,23 @@ mod tests {
         assert_eq!(
             serde_json::to_value(sent).expect("serializable"),
             json!({ "content": "image" })
+        );
+    }
+
+    #[test]
+    fn a_send_outcome_is_tagged_by_kind_and_has_the_content_or_the_count_of_items() {
+        let sent = ClipSendOutcome::Sent {
+            content: ClipKind::RichText,
+        };
+        let files = ClipSendOutcome::Files { items: 3 };
+
+        assert_eq!(
+            serde_json::to_value(sent).expect("serializable"),
+            json!({ "kind": "sent", "content": "richText" })
+        );
+        assert_eq!(
+            serde_json::to_value(files).expect("serializable"),
+            json!({ "kind": "files", "items": 3 })
         );
     }
 }

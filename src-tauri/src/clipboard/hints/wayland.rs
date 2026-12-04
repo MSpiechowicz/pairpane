@@ -30,6 +30,9 @@ use crate::clipboard::watch::MAX_PNG;
 /// The longest that the owner of the clipboard is waited for to give what it offers.
 const READ_WAIT: Duration = Duration::from_secs(1);
 
+/// The most bytes of the list of addresses that is read: a list of files is a few kilobytes, and one over this is not counted.
+pub const URI_CAP: u64 = 1024 * 1024;
+
 /// The types the clipboard offers; none for a clipboard that is empty.
 pub fn mime_types() -> Result<Vec<String>, Unreached> {
     match get_mime_types(ClipboardType::Regular, Seat::Unspecified) {
@@ -88,6 +91,14 @@ pub fn image_key() -> Result<Option<Keyed>, Unreached> {
         over: len > MAX_PNG,
         bytes: len,
     }))
+}
+
+/// The list of addresses (`text/uri-list`) that the clipboard offers, read within the same deadline as the others, up to
+/// [`URI_CAP`]; `None` when it offers none, or one that is over the cap (it is not read to its end, and is not counted).
+pub fn uri_list() -> Result<Option<Vec<u8>>, Unreached> {
+    let list = offered(MimeType::Specific("text/uri-list"), URI_CAP + 1)?;
+
+    Ok(list.filter(|list| u64::try_from(list.len()).is_ok_and(|len| len <= URI_CAP)))
 }
 
 /// What the clipboard offers as `mime`, up to `cap` bytes; `None` when it offers nothing in that form or an empty one.

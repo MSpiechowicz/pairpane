@@ -10,7 +10,7 @@ const phone = paired(TWO, 'Phone');
 
 /** A store over a backend that has these devices; `say` and `choose` are what it tells the window. */
 function world(devices = [laptop], answers: Parameters<typeof devicesBackend>[1] = {}) {
-  const backend = devicesBackend(devices, { clip_send: () => ({ content: 'text' }), ...answers });
+  const backend = devicesBackend(devices, { clip_send: () => ({ kind: 'sent', content: 'text' }), ...answers });
   const say = vi.fn();
   const choose = vi.fn();
 
@@ -56,6 +56,22 @@ describe('ClipboardSend', () => {
 
     expect(backend.calls('clip_send')).toEqual([{ nodeId: TWO }]);
     expect(say).toHaveBeenCalledExactlyOnceWith('Clipboard sent to Phone.', false);
+  });
+
+  it('says how many items are on their way when the clipboard held files', async () => {
+    const { say, clipboard } = world([laptop], { clip_send: () => ({ kind: 'files', items: 3 }) });
+
+    await clipboard.shortcut();
+
+    expect(say).toHaveBeenCalledExactlyOnceWith('Sending 3 items to Laptop…', false);
+  });
+
+  it('says "1 item" for a single file', async () => {
+    const { say, clipboard } = world([laptop], { clip_send: () => ({ kind: 'files', items: 1 }) });
+
+    await clipboard.send(laptop);
+
+    expect(say).toHaveBeenCalledExactlyOnceWith('Sending 1 item to Laptop…', false);
   });
 
   it('shows the message the app gives when the sending fails', async () => {

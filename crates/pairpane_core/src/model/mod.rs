@@ -31,7 +31,7 @@ mod volume;
 
 pub use app::AppInfo;
 pub use archive::ArchiveSpot;
-pub use clip::{ClipEvent, ClipKind, ClipSent};
+pub use clip::{ClipEvent, ClipKind, ClipSendOutcome, ClipSent};
 pub use columns::{Dimensions, GitEntry, GitMark, GitStatus};
 pub use compare::{
     CompareEvent, CompareFacts, CompareId, CompareOptions, CompareRoot, CompareRow, CompareStatus, SyncDirection,

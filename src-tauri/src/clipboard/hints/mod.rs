@@ -139,6 +139,23 @@ impl Hints {
         }
     }
 
+    /// The list of addresses (`text/uri-list`) that the clipboard offers beside the files on it, read raw and capped, so the
+    /// entries the library dropped can be counted (see `backend::FileList`); `None` for no list, a list that is over the cap or
+    /// that the owner did not give in time, and a session that did not answer.
+    pub fn uri_list(&mut self) -> Option<Vec<u8>> {
+        let list = match self.session() {
+            Ok(Session::Wayland) => wayland::uri_list(),
+            Ok(Session::X11(reader)) => reader.uri_list(),
+            _ => Err(Unreached),
+        };
+
+        list.unwrap_or_else(|_| {
+            self.lost();
+
+            None
+        })
+    }
+
     /// The session answered nothing: it is chosen again at the next question.
     fn lost(&mut self) -> Failure {
         self.session = Session::Undecided;

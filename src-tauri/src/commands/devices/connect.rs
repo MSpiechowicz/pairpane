@@ -60,8 +60,29 @@ pub async fn devices_connect(
     connect(link, &remotes, node).await
 }
 
+/// What a connection to a device is for, which is what its user is told to do when the device cannot do it: a device with no
+/// files to browse and one that takes no files are both a Pairpane from before, and the words say what was wanted of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::commands) enum Purpose {
+    /// Its folders are browsed (`devices_connect`).
+    Browse,
+    /// Files are sent into it (`clip_send` with files on the clipboard).
+    Send,
+}
+
 /// `devices_connect` for the device `node` of `link`.
 pub(super) async fn connect(link: Arc<Link>, remotes: &Remotes, node: NodeId) -> CommandResult<ConnectOutcome> {
+    connect_for(link, remotes, node, Purpose::Browse).await
+}
+
+/// The connection to the device `node` of `link` as a site, made as `connect` makes it, for `purpose`: only the words of a
+/// device that is too old differ. The look at the device runs on a blocking thread.
+pub(in crate::commands) async fn connect_for(
+    link: Arc<Link>,
+    remotes: &Remotes,
+    node: NodeId,
+    purpose: Purpose,
+) -> CommandResult<ConnectOutcome> {
     let name = paired_name(&link, &node)?;
     let pool = remotes.pool()?;
     let permit = remotes.begin_connect()?;
@@ -69,7 +90,7 @@ pub(super) async fn connect(link: Arc<Link>, remotes: &Remotes, node: NodeId) ->
     let shown = name.clone();
     let done = blocking(permit, move || attach_and_look(&pool, &link, node, &name)).await?;
 
-    done.map_err(|error| connect_failure(error.kind(), &shown))
+    done.map_err(|error| connect_failure(error.kind(), &shown, purpose))
 }
 
 /// The name of the paired device `node`; an error for a device that is not paired.
@@ -133,13 +154,16 @@ fn look_at(pool: &Pool, site: SiteId) -> io::Result<()> {
 }
 
 /// What the page is told of a device that cannot be browsed, by the kind of what went wrong and never by its text.
-pub(super) fn connect_failure(kind: io::ErrorKind, name: &str) -> CommandError {
+pub(super) fn connect_failure(kind: io::ErrorKind, name: &str, purpose: Purpose) -> CommandError {
     tracing::debug!(?kind, "opening a paired device failed");
 
     match kind {
         io::ErrorKind::Unsupported => CommandError::fixed(
             IpcErrorCode::Unsupported,
-            format!("Update Pairpane on {name} to browse its files"),
+            match purpose {
+                Purpose::Browse => format!("Update Pairpane on {name} to browse its files"),
+                Purpose::Send => format!("Update Pairpane on {name} to send it files."),
+            },
         ),
         io::ErrorKind::PermissionDenied => {
             CommandError::fixed(IpcErrorCode::Forbidden, format!("{name} does not let this computer in"))

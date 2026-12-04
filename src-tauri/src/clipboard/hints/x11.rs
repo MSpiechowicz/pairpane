@@ -46,6 +46,11 @@ const ANSWER_WORDS: u32 = 4096;
 /// How many 32-bit words of the text are read: [`TEXT_CAP`] bytes and a word more, so a text over it is told from one that is not.
 const TEXT_WORDS: u32 = (TEXT_CAP / 4) as u32 + 1;
 
+/// The most bytes of the list of addresses that is read (a list of files is a few kilobytes), and a word more, so a list over
+/// it is told from one that is not.
+const URI_CAP: u32 = 1024 * 1024;
+const URI_WORDS: u32 = URI_CAP / 4 + 1;
+
 /// A connection and the window it asks with.
 pub struct Reader {
     conn: RustConnection,
@@ -54,6 +59,7 @@ pub struct Reader {
     clipboard: Atom,
     targets: Atom,
     timestamp: Atom,
+    uri_list: Atom,
     /// The targets of the text (see `names::X11_TEXT_TARGETS`), each with whether it is Latin-1.
     text_targets: Vec<(Atom, bool)>,
     incr: Atom,
@@ -91,6 +97,7 @@ impl Reader {
         let clipboard = atom(&conn, b"CLIPBOARD", false)?;
         let targets = atom(&conn, b"TARGETS", false)?;
         let timestamp = atom(&conn, b"TIMESTAMP", false)?;
+        let uri_list = atom(&conn, b"text/uri-list", false)?;
         let text_targets = names::X11_TEXT_TARGETS
             .iter()
             .map(|(name, latin1)| Ok((atom(&conn, name.as_bytes(), false)?, *latin1)))
@@ -108,6 +115,7 @@ impl Reader {
             clipboard,
             targets,
             timestamp,
+            uri_list,
             text_targets,
             incr,
             properties,
@@ -264,6 +272,30 @@ impl Reader {
         }
 
         Ok(None)
+    }
+
+    /// The list of addresses (`text/uri-list`) of the clipboard, asked of the owner for at most [`URI_CAP`] bytes and a word
+    /// more: to count what the library dropped from it (see `backend::FileList`). `None` for no list, and for one that is
+    /// not given whole (in pieces, with more left, of another type than asked), that the owner refused or did not answer in
+    /// time, or that was the answer of another owner than the one asked: it is then not counted.
+    pub fn uri_list(&mut self) -> Result<Option<Vec<u8>>, Unreached> {
+        let owner = self.owner()?;
+        if owner == NONE {
+            return Ok(None);
+        }
+
+        let Answer::Data(reply) = self.ask(owner, self.uri_list, URI_WORDS)? else {
+            return Ok(None);
+        };
+        let whole = reply.type_ == self.uri_list && reply.format == 8 && reply.bytes_after == 0;
+        if !whole
+            || reply.value.is_empty()
+            || u64::try_from(reply.value.len()).is_ok_and(|len| len > u64::from(URI_CAP))
+        {
+            return Ok(None);
+        }
+
+        Ok(Some(reply.value))
     }
 
     /// Whether the owner marks what it offers as a secret. A clipboard that nobody owns is nothing to mark; an owner that

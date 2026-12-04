@@ -11,16 +11,16 @@ use super::*;
 use crate::commands::testing::{collecting, elsewhere, names, root};
 
 /// A channel that records what it receives, decoded.
-pub(super) fn collecting_channel() -> (Channel<OpsEvent>, Arc<Mutex<Vec<OpsEvent>>>) {
+pub(in crate::commands) fn collecting_channel() -> (Channel<OpsEvent>, Arc<Mutex<Vec<OpsEvent>>>) {
     collecting()
 }
 
-pub(super) fn received(events: &Arc<Mutex<Vec<OpsEvent>>>) -> Vec<OpsEvent> {
+pub(in crate::commands) fn received(events: &Arc<Mutex<Vec<OpsEvent>>>) -> Vec<OpsEvent> {
     events.lock().expect("not poisoned").clone()
 }
 
 /// The outcome of the first job that ends in `events`, waited for.
-pub(super) fn wait_for_end(events: &Arc<Mutex<Vec<OpsEvent>>>) -> Outcome {
+pub(in crate::commands) fn wait_for_end(events: &Arc<Mutex<Vec<OpsEvent>>>) -> Outcome {
     let deadline = Instant::now() + Duration::from_secs(20);
 
     loop {
@@ -48,7 +48,7 @@ pub(super) fn added_job(events: &Arc<Mutex<Vec<OpsEvent>>>, id: JobId) -> JobVie
 }
 
 /// An engine that reports to the events it returns, and an empty folder to work in.
-pub(super) fn running() -> (Ops, tempfile::TempDir, Arc<Mutex<Vec<OpsEvent>>>) {
+pub(in crate::commands) fn running() -> (Ops, tempfile::TempDir, Arc<Mutex<Vec<OpsEvent>>>) {
     let ops = Ops::default();
     let (channel, events) = collecting_channel();
     ops.subscribe(channel);
@@ -424,7 +424,7 @@ fn start_copy(names_to_copy: &[&str], existing: Option<&str>) -> Started {
 }
 
 /// Waits (up to 20 seconds) until an event that `wanted` accepts has been received.
-pub(super) fn wait_for(events: &Arc<Mutex<Vec<OpsEvent>>>, wanted: impl Fn(&OpsEvent) -> bool) {
+pub(in crate::commands) fn wait_for(events: &Arc<Mutex<Vec<OpsEvent>>>, wanted: impl Fn(&OpsEvent) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
 
     while !received(events).iter().any(&wanted) {

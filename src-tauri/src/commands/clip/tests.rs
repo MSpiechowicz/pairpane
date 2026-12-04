@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use pairpane_core::model::{ClipKind, ClipSent, IpcErrorCode};
+use pairpane_core::model::{ClipKind, ClipSendOutcome, IpcErrorCode};
 use pairpane_core::view::thumb::Picture;
 use pairpane_link::{ClipContent, ClipOrigin, ClipRefusal, ClipSink, Error, Wanted};
 use tauri::async_runtime::block_on;
@@ -17,6 +17,7 @@ use crate::clipboard::fake::{Fake, Told, Written};
 use crate::clipboard::sink::AppSink;
 use crate::clipboard::thread::ClipboardThread;
 use crate::commands::devices::fixtures::{PEER_NAME, Rig};
+use crate::commands::ops::Ops;
 use crate::error::{CommandError, CommandResult};
 
 /// The sink of the device that is sent to: what it is given, by whom, and how it was sent.
@@ -64,8 +65,19 @@ fn receiving() -> (Rig, Arc<Recorder>) {
     (rig, recorder)
 }
 
-fn sent(rig: &Rig, clipboard: &Fake) -> CommandResult<ClipSent> {
-    block_on(send(rig.app.clone(), clipboard.thread(), rig.peer_id()))
+fn sent(rig: &Rig, clipboard: &Fake) -> CommandResult<ClipSendOutcome> {
+    sent_by(rig, clipboard.thread())
+}
+
+/// `send` with the clipboard of `thread`, and the transfers of a fresh engine (nothing here is a file).
+fn sent_by(rig: &Rig, thread: Arc<ClipboardThread>) -> CommandResult<ClipSendOutcome> {
+    block_on(send(
+        rig.app.clone(),
+        thread,
+        rig.peer_id(),
+        &Ops::default(),
+        &rig.remotes,
+    ))
 }
 
 fn said(error: &CommandError) -> String {
@@ -83,7 +95,7 @@ fn a_text_is_sent_and_the_device_is_given_it_with_the_name_of_this_computer() {
 
     assert_eq!(
         answer,
-        ClipSent {
+        ClipSendOutcome::Sent {
             content: ClipKind::Text
         }
     );
@@ -189,7 +201,12 @@ fn formatted_text_is_sent_with_its_plain_text_beside_it() {
 
     let answer = sent(&rig, &clipboard).expect("sent");
 
-    assert_eq!(answer.content, ClipKind::RichText);
+    assert_eq!(
+        answer,
+        ClipSendOutcome::Sent {
+            content: ClipKind::RichText
+        }
+    );
     assert_eq!(
         recorder.taken(),
         [(
@@ -215,7 +232,12 @@ fn a_picture_is_sent_as_a_png_of_the_same_pixels() {
 
     let answer = sent(&rig, &clipboard).expect("sent");
 
-    assert_eq!(answer.content, ClipKind::Image);
+    assert_eq!(
+        answer,
+        ClipSendOutcome::Sent {
+            content: ClipKind::Image
+        }
+    );
     let taken = recorder.taken();
     let [(_, ClipContent::Png(png))] = taken.as_slice() else {
         panic!("a picture is sent as a PNG");
@@ -250,23 +272,15 @@ fn a_picture_that_is_slow_to_read_is_waited_for_longer_than_a_simple_call_is() {
             .reading(Duration::from_secs(10)),
     );
 
-    let answer = block_on(send(rig.app.clone(), thread, rig.peer_id())).expect("sent");
+    let answer = sent_by(&rig, thread).expect("sent");
 
-    assert_eq!(answer.content, ClipKind::Image);
+    assert_eq!(
+        answer,
+        ClipSendOutcome::Sent {
+            content: ClipKind::Image
+        }
+    );
     assert_eq!(recorder.taken().len(), 1);
-}
-
-#[test]
-fn files_on_the_clipboard_are_not_sent_and_the_device_is_not_connected_to() {
-    let (rig, recorder) = receiving();
-    let clipboard = Fake::default();
-    clipboard.state().files = true;
-
-    let refused = sent(&rig, &clipboard).expect_err("refused");
-
-    assert_eq!(said(&refused), "Files on the clipboard are not sent yet.");
-    assert_eq!(refused.code(), IpcErrorCode::Unsupported);
-    assert_eq!(recorder.taken(), []);
 }
 
 #[test]
@@ -309,7 +323,7 @@ fn a_clipboard_that_is_busy_with_other_work_is_told_to_be_tried_again() {
         })
         .collect();
 
-    let refused = block_on(send(rig.app.clone(), Arc::clone(&thread), rig.peer_id())).expect_err("refused");
+    let refused = sent_by(&rig, Arc::clone(&thread)).expect_err("refused");
 
     assert_eq!(said(&refused), "The clipboard is busy. Try again.");
     assert_eq!(refused.code(), IpcErrorCode::Busy);
@@ -330,6 +344,8 @@ fn a_device_that_is_not_paired_is_not_found_before_the_clipboard_is_read() {
         rig.app.clone(),
         clipboard.thread(),
         stranger.parse().expect("a node id"),
+        &Ops::default(),
+        &rig.remotes,
     ))
     .expect_err("refused");
 

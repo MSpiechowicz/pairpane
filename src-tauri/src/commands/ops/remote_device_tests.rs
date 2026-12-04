@@ -9,6 +9,7 @@ use pairpane_core::model::{Answer, IpcErrorCode, OpKind, OpsEvent, Outcome, Site
 use tauri::async_runtime::block_on;
 
 use super::Ops;
+use super::inbox_support::{names_in, rig_with_an_old_file};
 use super::remote_change::{make_folders, rename};
 use super::remote_tests::{folder, send, server};
 use super::tests::{received, running, wait_for, wait_for_end};
@@ -60,18 +61,6 @@ fn take_a_file(kind: OpKind, writable: bool) -> (Ops, Rig, tempfile::TempDir, Ar
     .expect("queued");
 
     (ops, rig, target, events)
-}
-
-/// The names in `dir`, sorted.
-fn names_in(dir: &Path) -> Vec<String> {
-    let mut found: Vec<String> = std::fs::read_dir(dir)
-        .expect("folder")
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    found.sort();
-
-    found
 }
 
 /// The paths and texts of the items that failed in the one job that ended.
@@ -247,11 +236,7 @@ fn a_move_from_a_read_only_folder_copies_and_keeps_the_original() {
 #[test]
 fn replacing_in_the_inbox_fails_the_item_and_keeps_the_old_file() {
     let (ops, _unused, events) = running();
-    let rig = Rig::new();
-    let site = rig.site();
-    let inbox = rig.area.path().join("inbox");
-    std::fs::create_dir_all(&inbox).expect("the Inbox");
-    std::fs::write(inbox.join("a.txt"), b"old").expect("file");
+    let (rig, site, inbox) = rig_with_an_old_file();
     let (_source, from) = folder_with(&[("a.txt", b"new"), ("b.txt", b"another")]);
 
     let id = send(
