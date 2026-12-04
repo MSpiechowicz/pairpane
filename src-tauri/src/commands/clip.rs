@@ -15,23 +15,30 @@
 //! it. (The clipboard kept in step by itself never sends one: see `clipboard/watch.rs`.)
 //! `clip_sync_large` (`clip/sync.rs`) answers the question about a large clipboard that is kept in step.
 //!
+//! Files on the clipboard are not sent as a clipboard: they are copied into the Inbox of the device by the jobs of the list
+//! of transfers (`clip/files.rs`), and the page is told how many items were queued. That path never asks for the marks of the
+//! clipboard (nothing of the content is sent as such, and the files are not a secret of the clipboard's), and it is never
+//! taken by the clipboard that is kept in step by itself.
+//!
 //! `clip_subscribe` is the app-level channel of what comes in (as `menu_subscribe` and `ops_subscribe`): the page registers
 //! it when it loads, and it never starts the link.
 
 use std::future::Future;
 use std::sync::Arc;
 
-use pairpane_core::model::{ClipEvent, ClipKind, ClipSent, IpcErrorCode};
+use pairpane_core::model::{ClipEvent, ClipKind, ClipSendOutcome, IpcErrorCode};
 use pairpane_link::{ClipContent, Error, Link, NodeId};
 use tauri::State;
 use tauri::async_runtime::spawn_blocking;
 use tauri::ipc::Channel;
 
 use super::devices::{LinkService, failed, paired_name, parse_node_id};
+use super::ops::Ops;
+use super::remote::Remotes;
 use crate::clipboard::Clipboard;
-use crate::clipboard::backend::{Concealment, Failure};
+use crate::clipboard::backend::{Concealment, Failure, FileList};
 use crate::clipboard::codec::{Unencoded, content_of};
-use crate::clipboard::read::{Untaken, take};
+use crate::clipboard::read::{Taken, Untaken, take};
 use crate::clipboard::thread::ClipboardThread;
 use crate::error::{CommandError, CommandResult};
 
@@ -42,14 +49,17 @@ pub fn clip_subscribe(clipboard: State<'_, Clipboard>, on_event: Channel<ClipEve
     clipboard.events().subscribe(on_event);
 }
 
-/// Sends the clipboard of this computer to the paired device `node_id`, and answers with what kind of thing it was. The
-/// device makes it its own clipboard, if it takes it (its user can turn that off for this computer).
+/// Sends the clipboard of this computer to the paired device `node_id`, and answers with what was done. A text, formatted
+/// text or picture is sent, and the device makes it its own clipboard, if it takes it (its user can turn that off for this
+/// computer); files (and folders) are queued to be copied into the Inbox of the device, and the answer is how many.
 #[tauri::command]
 pub async fn clip_send(
     service: State<'_, LinkService>,
     clipboard: State<'_, Clipboard>,
+    ops: State<'_, Ops>,
+    remotes: State<'_, Remotes>,
     node_id: String,
-) -> CommandResult<ClipSent> {
+) -> CommandResult<ClipSendOutcome> {
     let node = parse_node_id(&node_id)?;
     let link = service.ensure_started().await.map_err(|error| {
         tracing::warn!(kind = error.kind(), "the device link did not start");
@@ -57,17 +67,28 @@ pub async fn clip_send(
         error.into_command_error()
     })?;
 
-    send(link, clipboard.thread(), node).await
+    send(link, clipboard.thread(), node, &ops, &remotes).await
 }
 
-/// `clip_send` for the device `node` of `link`, with the clipboard of `thread`.
-pub(super) async fn send(link: Arc<Link>, thread: Arc<ClipboardThread>, node: NodeId) -> CommandResult<ClipSent> {
+/// `clip_send` for the device `node` of `link`, with the clipboard of `thread`, and the transfers `ops` and sites `remotes`
+/// that files are copied with.
+pub(super) async fn send(
+    link: Arc<Link>,
+    thread: Arc<ClipboardThread>,
+    node: NodeId,
+    ops: &Ops,
+    remotes: &Remotes,
+) -> CommandResult<ClipSendOutcome> {
     // A device that is not paired is refused before the clipboard is read.
     let name = paired_name(&link, &node)?;
 
-    let (content, kind, marks) = spawn_blocking(move || read(&thread))
+    let found = spawn_blocking(move || read(&thread))
         .await
         .map_err(|_| CommandError::new(IpcErrorCode::Internal, "The clipboard read was interrupted."))??;
+    let (content, kind, marks) = match found {
+        Found::Files(list) => return files::send_files(link, node, &name, &list, ops, remotes).await,
+        Found::Content(content, kind, marks) => (content, kind, marks),
+    };
 
     send_by_marks(
         marks,
@@ -77,7 +98,7 @@ pub(super) async fn send(link: Arc<Link>, thread: Arc<ClipboardThread>, node: No
     .await
     .map_err(|error| manual_failure(&error, marks, &name))?;
 
-    Ok(ClipSent { content: kind })
+    Ok(ClipSendOutcome::Sent { content: kind })
 }
 
 /// Sends a clipboard by what its marks say: an ordinary one as it is, a secret as a secret. A secret is never sent as an
@@ -115,17 +136,41 @@ fn manual_failure(error: &Error, marks: Concealment, name: &str) -> CommandError
     }
 }
 
-/// The clipboard, as what is sent, and what its marks say (a secret, or not known not to be, or neither). Blocks (the
-/// clipboard thread is waited for, the picture is encoded), so it runs on a blocking thread.
-fn read(thread: &ClipboardThread) -> CommandResult<(ClipContent, ClipKind, Concealment)> {
-    let (marks, taken) = thread
+/// What the clipboard holds, as it is sent.
+enum Found {
+    /// Files and folders of this computer: they are copied into the Inbox of the device.
+    Files(FileList),
+    /// Content that is sent as a clipboard, and what its marks say (a secret, or not known not to be, or neither).
+    Content(ClipContent, ClipKind, Concealment),
+}
+
+/// What one look at the clipboard found, on the clipboard thread.
+enum Looked {
+    Files(FileList),
+    Content(Concealment, Result<Taken, Untaken>),
+}
+
+/// The clipboard, as what is sent. Blocks (the clipboard thread is waited for, the picture is encoded), so it runs on a
+/// blocking thread.
+///
+/// Files are looked for first, as a file manager puts their paths on the clipboard as text as well, which is not what the user
+/// copied (see `clipboard::read`). Files are not asked about marks; for the rest the marks are asked before the content is read.
+fn read(thread: &ClipboardThread) -> CommandResult<Found> {
+    let looked = thread
         .read(|clipboard| {
-            // The marks are asked before the content is read.
+            // A clipboard that cannot be asked for its files is one that cannot be used, as it is for any other read.
+            if let Some(files) = clipboard.files()? {
+                return Ok(Looked::Files(files));
+            }
             let marks = clipboard.concealed();
 
-            Ok((marks, take(clipboard)))
+            Ok(Looked::Content(marks, take(clipboard)))
         })
         .map_err(|failure| unreadable(&Untaken::Clipboard(failure)))?;
+    let (marks, taken) = match looked {
+        Looked::Files(files) => return Ok(Found::Files(files)),
+        Looked::Content(marks, taken) => (marks, taken),
+    };
     let taken = taken.map_err(|untaken| unreadable(&untaken))?;
 
     let (content, kind) = content_of(taken).map_err(|error| match error {
@@ -136,13 +181,17 @@ fn read(thread: &ClipboardThread) -> CommandResult<(ClipContent, ClipKind, Conce
         ),
     })?;
 
-    Ok((content, kind, marks))
+    Ok(Found::Content(content, kind, marks))
 }
 
 /// What the page is told of a clipboard that has nothing to send.
 fn unreadable(untaken: &Untaken) -> CommandError {
     match untaken {
-        Untaken::Files => CommandError::fixed(IpcErrorCode::Unsupported, "Files on the clipboard are not sent yet."),
+        // Files were not on the clipboard when it was looked at for them, and are when it is read: it was copied in between.
+        Untaken::Files => CommandError::fixed(
+            IpcErrorCode::Busy,
+            "The clipboard changed while it was read. Try again.",
+        ),
         Untaken::Empty => CommandError::fixed(IpcErrorCode::InvalidInput, "The clipboard is empty."),
         Untaken::Clipboard(Failure::TimedOut) => CommandError::fixed(
             IpcErrorCode::Timeout,
@@ -196,7 +245,10 @@ pub(super) fn send_failure(error: &Error, name: &str) -> CommandError {
     CommandError::fixed(code, message)
 }
 
+mod files;
 pub mod sync;
 
+#[cfg(test)]
+mod files_tests;
 #[cfg(test)]
 mod tests;

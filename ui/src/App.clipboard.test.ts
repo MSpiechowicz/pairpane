@@ -28,7 +28,7 @@ async function shown(devices: PairedDevice[], answers: Record<string, (args: nev
   let hear: (event: ClipEvent) => void = () => {};
   const backend = await appShown(invoke, {
     devices_list: () => devices,
-    clip_send: () => ({ content: 'text' }),
+    clip_send: () => ({ kind: 'sent', content: 'text' }),
     clip_subscribe: ((args: { onEvent: (event: ClipEvent) => void }) => {
       hear = args.onEvent;
       return null;

@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pairpane_core::model::{IpcErrorCode, JobId, OpKind, SiteId, TransferPlace};
+use pairpane_core::model::{ControlAction, IpcErrorCode, JobId, OpKind, SiteId, TransferPlace};
 use pairpane_core::ops::{Request, check_server_name};
 use pairpane_core::vfs::{RemoteFs, RemotePath, is_remote_name};
 use tauri::State;
@@ -76,6 +76,35 @@ impl Ops {
         self.queue(kind, plan, fs, verify)
     }
 
+    /// Queues the copies of `uploads` (see [`Uploads`]) against the `fs` of their site, one job each, and answers the ids of the
+    /// jobs in the order of the groups. The site must take changes, which is asked once before the first job. The jobs are
+    /// queued together or not at all: when the engine refuses one (too many jobs exist), the jobs of this call that were
+    /// queued are cancelled and the refusal is the answer. (A job that had started may have copied some items by then.)
+    pub(in crate::commands) fn queue_uploads(
+        &self,
+        fs: Arc<dyn RemoteFs>,
+        uploads: Uploads,
+    ) -> CommandResult<Vec<JobId>> {
+        check_takes_changes(fs.as_ref())?;
+
+        let mut queued = Vec::with_capacity(uploads.0.len());
+        for plan in uploads.0 {
+            match self.queue(OpKind::Copy, plan, Arc::clone(&fs), false) {
+                Ok(id) => queued.push(id),
+                Err(error) => {
+                    for id in queued {
+                        // A job that has ended meanwhile is no longer there to cancel, which is as good.
+                        self.engine.control(id, ControlAction::Cancel).ok();
+                    }
+
+                    return Err(error);
+                }
+            }
+        }
+
+        Ok(queued)
+    }
+
     /// Queues the checked `plan` against the `fs` of its site, unless the server takes no move and this is one, or it takes no
     /// upload.
     pub(super) fn queue(&self, kind: OpKind, plan: Plan, fs: Arc<dyn RemoteFs>, verify: bool) -> CommandResult<JobId> {
@@ -101,6 +130,32 @@ fn check_move(kind: OpKind, fs: &dyn RemoteFs) -> CommandResult<()> {
     }
 
     Ok(())
+}
+
+/// Copies of folders of this computer into one folder of a site, checked and not yet queued: what is needed of them is
+/// known without the site (`Uploads::check`), so a caller can refuse a bad request before it connects to anything.
+pub(in crate::commands) struct Uploads(Vec<Plan>);
+
+impl Uploads {
+    /// Checks a copy into the folder `dir` of a site (`/Inbox` of a device) for each of `groups`: a folder of this computer and
+    /// the names of the items in it that go. Every group is checked (the folder, each name and their number and size)
+    /// before any is accepted, and nothing is touched.
+    pub(in crate::commands) fn check(dir: &str, groups: Vec<(String, Vec<String>)>) -> CommandResult<Self> {
+        let dir = server_folder(dir)?;
+        let mut plans = Vec::with_capacity(groups.len());
+        for (from, names) in groups {
+            let from = resolve(Some(from), None)?;
+            let names = unique_names(names, |name| check_upload_name(&from, name))?;
+
+            plans.push(Plan::Up {
+                from,
+                dir: dir.clone(),
+                names,
+            });
+        }
+
+        Ok(Self(plans))
+    }
 }
 
 /// A checked transfer, ready for the site's file system.

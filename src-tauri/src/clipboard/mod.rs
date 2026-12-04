@@ -61,6 +61,8 @@ pub mod outbox;
 pub mod read;
 pub mod sink;
 pub mod thread;
+#[cfg(any(target_os = "linux", test))]
+pub mod uris;
 pub mod watch;
 
 #[cfg(test)]

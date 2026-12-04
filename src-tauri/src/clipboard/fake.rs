@@ -1,6 +1,7 @@
 //! A clipboard that holds what a test puts in it and records what is written, in place of the system's, and a record of what
 //! the user was told.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,7 @@ use pairpane_core::model::ClipKind;
 use pairpane_core::view::thumb::Picture;
 
 use super::announce::Announce;
-use super::backend::{Backend, Concealment, Failure, Keyed};
+use super::backend::{Backend, Concealment, Failure, FileList, Keyed};
 use super::echo;
 use super::thread::ClipboardThread;
 
@@ -27,6 +28,11 @@ pub struct State {
     pub html: Option<String>,
     pub image: Option<Picture>,
     pub files: bool,
+    /// The paths of the files on the clipboard (`files` says they are there; `copy_files` sets both), and how many more entries it
+    /// lists that are not files of this computer. `files` with no paths is a clipboard that says it has files (`has_files`) and
+    /// lists none (`files`): files that were there at one look and were gone at the next, which a test sets on purpose.
+    pub paths: Vec<PathBuf>,
+    pub elsewhere: usize,
     /// Every operation fails with this, when it is set.
     pub broken: Option<Failure>,
     /// How long a write takes.
@@ -86,6 +92,7 @@ impl State {
         };
 
         (self.text, self.html, self.image, self.files) = (Some(copy.text), None, None, false);
+        self.paths.clear();
         self.concealment = copy.concealment;
         self.token = self.token.map(|token| token + 1);
     }
@@ -119,6 +126,17 @@ impl Fake {
     pub fn copy_text(&self, text: &str) {
         let mut state = self.state();
         (state.text, state.html, state.image, state.files) = (Some(text.to_owned()), None, None, false);
+        state.paths.clear();
+        state.token = state.token.map(|token| token + 1);
+    }
+
+    /// The user copied files: the clipboard holds them (and their paths as text, as a file manager puts them) and the change
+    /// number grows.
+    pub fn copy_files(&self, paths: &[PathBuf]) {
+        let mut state = self.state();
+        let names: Vec<_> = paths.iter().map(|path| path.display().to_string()).collect();
+        (state.text, state.html, state.image, state.files) = (Some(names.join("\n")), None, None, true);
+        state.paths = paths.to_vec();
         state.token = state.token.map(|token| token + 1);
     }
 
@@ -126,6 +144,7 @@ impl Fake {
     pub fn copy_image(&self, picture: Picture) {
         let mut state = self.state();
         (state.text, state.html, state.image, state.files) = (None, None, Some(picture), false);
+        state.paths.clear();
         state.token = state.token.map(|token| token + 1);
     }
 
@@ -164,6 +183,7 @@ impl Fake {
 
         let mut state = self.state();
         (state.text, state.html, state.image, state.files) = (None, None, None, false);
+        state.paths.clear();
         match &written {
             Written::Text(text) => state.text = Some(text.clone()),
             Written::Html { html, alt } => (state.html, state.text) = (Some(html.clone()), alt.clone()),
@@ -219,6 +239,19 @@ impl Backend for Fake {
         self.state().takes += 1;
 
         Ok(self.state().files)
+    }
+
+    fn files(&mut self) -> Result<Option<FileList>, Failure> {
+        self.check()?;
+        let state = self.state();
+        if !state.files || state.paths.is_empty() {
+            return Ok(None);
+        }
+
+        Ok(Some(FileList {
+            paths: state.paths.clone(),
+            elsewhere: state.elsewhere,
+        }))
     }
 
     fn probe(&mut self) -> Result<Option<u64>, Failure> {

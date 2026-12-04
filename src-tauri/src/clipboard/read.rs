@@ -6,9 +6,11 @@
 //! 2. else a picture;
 //! 3. else formatted text alone.
 //!
-//! A clipboard that holds files is not sent yet (it is told so), and one that holds nothing of those is empty. Files
-//! are looked for first: a file manager puts the paths of the files it copied on the clipboard as text as well (and as
-//! a list of addresses), which is not what the user copied and is not sent in place of the files.
+//! A clipboard that holds files is not content: `clip_send` looks for the files first (`Backend::files`) and copies them into
+//! the device's Inbox (`commands/clip/files.rs`), and what is left here for a clipboard that has files is a race (they were
+//! not there when it was looked at). One that holds nothing of those is empty. Files are looked for first: a file manager
+//! puts the paths of the files it copied on the clipboard as text as well (and as a list of addresses), which is not what the
+//! user copied and is not sent in place of the files. The clipboard that is kept in step by itself never sends files.
 
 use pairpane_core::view::thumb::Picture;
 
@@ -25,7 +27,7 @@ pub enum Taken {
 /// Why nothing was taken.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Untaken {
-    /// Files are on the clipboard: they are not sent.
+    /// Files are on the clipboard: they are not content (see above).
     Files,
     /// Nothing that can be sent is on the clipboard.
     Empty,

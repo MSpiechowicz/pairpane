@@ -288,9 +288,28 @@ the link protocol `pairpane/files/1`.
 
 **Send clipboard to a device…** (Ctrl+Shift+Y, or "Send clipboard to <device>" in the Ctrl+K palette) sends what is on
 the clipboard to a paired device. With one paired device it goes there at once; with several the palette lists only
-the devices. Text, rich text (HTML with its plain text) and pictures are sent; files on the clipboard are not sent yet.
-Text and rich text can be up to 16 MiB, a picture up to 64 MiB (as PNG). The shortcut does nothing while you type in a
-text field, and it can be changed in the keymap.
+the devices. Text, rich text (HTML with its plain text) and pictures are sent as the device's clipboard. Text and rich
+text can be up to 16 MiB, a picture up to 64 MiB (as PNG). The shortcut does nothing while you type in a text field, and
+it can be changed in the keymap.
+
+Files and folders copied in a file manager are not sent as a clipboard: they are copied into the device's Inbox, as
+ordinary transfers. "Sending N items to <device>…" says how many were queued; they show in the transfers panel, and a
+name that the Inbox already holds is asked about there as in any copy. A cut is sent as a copy: the originals stay. One
+job is made for each folder the items come from, in the order they first appear, and an item listed twice is sent once.
+Nothing is queued, and the device is not connected to, when:
+
+- some items are not files on this computer: a path that is not absolute, or that is not text, or that a pane
+  would not open, or an address of another computer in the same list (sending only part of what you copied would be
+  wrong), all with "Some items on the clipboard are not files on this computer." The check of the list of addresses is
+  made on Linux only, and is best effort there: it is skipped when the list cannot be read in time, or is over 1 MiB, and
+  the files that were read are then sent;
+- an item is a whole disk ("A whole disk cannot be sent. Copy what is in it instead.");
+- the items come from more than 16 folders ("Files from more than 16 folders cannot be sent at once.").
+
+A device whose Pairpane is too old to take files is told to update ("Update Pairpane on <device> to send it files."); a
+device that cannot be reached, or that does not have this computer paired, is told so as when its folders are opened. A
+clipboard of files is not checked for a password marker (it is not sent as a clipboard), and the clipboard kept in step by
+itself never sends files.
 
 The receiving computer puts it on its clipboard and says where it came from: in the window when Pairpane is in front,
 otherwise as a system notification. Neither shows what was sent. Control characters other than tab and line ends are

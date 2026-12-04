@@ -71,8 +71,12 @@ export class ClipboardSend {
 
   async send(device: PairedDevice): Promise<void> {
     try {
-      await this.#ipc.invoke('clip_send', { nodeId: device.nodeId });
-      this.#say(`Clipboard sent to ${device.name}.`, false);
+      const outcome = await this.#ipc.invoke('clip_send', { nodeId: device.nodeId });
+      if (outcome.kind === 'files') {
+        this.#say(`Sending ${outcome.items} item${outcome.items === 1 ? '' : 's'} to ${device.name}…`, false);
+      } else {
+        this.#say(`Clipboard sent to ${device.name}.`, false);
+      }
     } catch (error) {
       this.#say(IpcFailure.from(error).message, true);
     }

@@ -8,7 +8,7 @@ use pairpane_core::model::{ConnectOutcome, IpcErrorCode};
 use pairpane_core::vfs::{RemoteEntry, RemotePath};
 use tauri::async_runtime::block_on;
 
-use super::connect::{connect, connect_failure, site_key};
+use super::connect::{Purpose, connect, connect_failure, site_key};
 use super::convert_tests::NODE_ID;
 use super::fixtures::{PEER_NAME, Rig};
 use super::{LinkService, listed, unpair};
@@ -223,8 +223,35 @@ fn what_cannot_be_opened_is_told_by_its_kind_in_fixed_words_with_the_name_of_the
     ];
 
     for (kind, code, text) in table {
-        let error = connect_failure(kind, "Laptop");
+        let error = connect_failure(kind, "Laptop", Purpose::Browse);
 
         assert_eq!((error.code(), said(&error).as_str()), (code, text), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_device_that_is_too_old_is_told_what_was_wanted_of_it_and_every_other_failure_is_told_the_same() {
+    let old = connect_failure(io::ErrorKind::Unsupported, "Laptop", Purpose::Send);
+    assert_eq!(
+        (old.code(), said(&old).as_str()),
+        (IpcErrorCode::Unsupported, "Update Pairpane on Laptop to send it files.")
+    );
+
+    for kind in [
+        io::ErrorKind::NotConnected,
+        io::ErrorKind::PermissionDenied,
+        io::ErrorKind::TimedOut,
+        io::ErrorKind::QuotaExceeded,
+        io::ErrorKind::ResourceBusy,
+        io::ErrorKind::InvalidData,
+    ] {
+        let sending = connect_failure(kind, "Laptop", Purpose::Send);
+        let browsing = connect_failure(kind, "Laptop", Purpose::Browse);
+
+        assert_eq!(
+            (sending.code(), said(&sending)),
+            (browsing.code(), said(&browsing)),
+            "{kind:?}"
+        );
     }
 }

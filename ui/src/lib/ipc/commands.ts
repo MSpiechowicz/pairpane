@@ -3,6 +3,7 @@ import type { AppInfo } from './bindings/AppInfo';
 import type { ArchiveListing } from './bindings/ArchiveListing';
 import type { ByteDifference } from './bindings/ByteDifference';
 import type { ClipEvent } from './bindings/ClipEvent';
+import type { ClipSendOutcome } from './bindings/ClipSendOutcome';
 import type { ClipSent } from './bindings/ClipSent';
 import type { CompareEvent } from './bindings/CompareEvent';
 import type { CompareId } from './bindings/CompareId';
@@ -205,7 +206,7 @@ export const commands = {
   devices_clip_accept_set: cmd<{ nodeId: string; accept: boolean }, null>(),
   devices_clip_sync: cmd<{ nodeId: string }, boolean>(),
   devices_clip_sync_set: cmd<{ nodeId: string; sync: boolean }, null>(),
-  clip_send: cmd<{ nodeId: string }, ClipSent>(),
+  clip_send: cmd<{ nodeId: string }, ClipSendOutcome>(),
   clip_sync_large: cmd<{ id: number; send: boolean }, ClipSent | null>(),
   clip_subscribe: cmd<{ onEvent: EventSink<ClipEvent> }, null>(),
   devices_inbox: cmd<undefined, InboxSetting>(),

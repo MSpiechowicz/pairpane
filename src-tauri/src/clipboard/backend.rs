@@ -2,6 +2,7 @@
 //! `arboard` crate); the tests have a fake (`fake.rs`), so what is read and what is set is tried without a desktop.
 
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use arboard::{Clipboard, Error, ImageData, Set};
 use pairpane_core::view::thumb::Picture;
@@ -73,6 +74,17 @@ impl Concealment {
     }
 }
 
+/// The files that are on the clipboard: the paths a file manager copied, as the library reads them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileList {
+    /// The paths, in the order the clipboard lists them.
+    pub paths: Vec<PathBuf>,
+    /// How many entries the clipboard lists that are not among `paths` (they are not files on this computer: an address of
+    /// another host, or another kind of address). Only Linux can tell (it reads the list of addresses beside the library);
+    /// elsewhere it is 0.
+    pub elsewhere: usize,
+}
+
 /// The system clipboard. Every read answers `None` for a format that is not on it, and an error only when the clipboard
 /// itself could not be used.
 pub trait Backend: Send {
@@ -87,6 +99,10 @@ pub trait Backend: Send {
 
     /// Whether files (and not their names as text) are on the clipboard.
     fn has_files(&mut self) -> Result<bool, Failure>;
+
+    /// The files on the clipboard (and not their names as text), as the library reads them; `None` for none. Not asked by the
+    /// watch, which only looks whether there are any ([`Backend::has_files`]): files are not synced.
+    fn files(&mut self) -> Result<Option<FileList>, Failure>;
 
     /// The number that changes with every copy, where the system has one (`None` where it has not), asked without reading
     /// the content.
@@ -144,6 +160,23 @@ impl System {
     }
 }
 
+impl System {
+    /// How many entries the clipboard lists beyond the `read` paths the library found in it. The library keeps only the
+    /// `file://` addresses of this computer, so a list that names more is one that has something else in it (a file of
+    /// another host); that is told on Linux, where the list is read raw. Elsewhere the library's answer is all there is.
+    #[cfg(target_os = "linux")]
+    fn listed_elsewhere(&mut self, read: usize) -> usize {
+        self.hints
+            .uri_list()
+            .map_or(0, |list| super::uris::count_entries(&list).saturating_sub(read))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn listed_elsewhere(&mut self, _read: usize) -> usize {
+        0
+    }
+}
+
 /// `Some` for what was read, `None` for a format that is not there, and a failure for a clipboard that could not be used.
 fn present<T>(read: Result<T, Error>) -> Result<Option<T>, Failure> {
     match read {
@@ -191,6 +224,17 @@ impl Backend for System {
 
     fn has_files(&mut self) -> Result<bool, Failure> {
         Ok(present(self.clipboard.get().file_list())?.is_some_and(|files| !files.is_empty()))
+    }
+
+    fn files(&mut self) -> Result<Option<FileList>, Failure> {
+        let Some(paths) = present(self.clipboard.get().file_list())?.filter(|paths| !paths.is_empty()) else {
+            return Ok(None);
+        };
+
+        Ok(Some(FileList {
+            elsewhere: self.listed_elsewhere(paths.len()),
+            paths,
+        }))
     }
 
     fn probe(&mut self) -> Result<Option<u64>, Failure> {
