@@ -1,3 +1,10 @@
+# [0.51.0](https://github.com/MSpiechowicz/pairpane/compare/v0.50.0...v0.51.0) (2026-12-04)
+
+
+### Features
+
+* **plugins:** viewer plugins that show a file as text or a picture (#30 part 2) (#111) ([feb5e1b](https://github.com/MSpiechowicz/pairpane/commit/feb5e1bbd11f9e3d4f83798148b0dcce1dbfe8f4)), closes [#30](https://github.com/MSpiechowicz/pairpane/issues/30)
+
 # [0.50.0](https://github.com/MSpiechowicz/pairpane/compare/v0.49.0...v0.50.0) (2026-12-04)
 
 
