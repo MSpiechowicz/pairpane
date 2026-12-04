@@ -1,0 +1,10 @@
+;; Answers "ok" and sorts by how many head bytes it was handed.
+(data (i32.const 1500) "ok")
+(func (export "value") (param $np i32) (param $nl i32) (param $size i64) (param $hp i32) (param $hl i32) (result i32)
+  (i32.store8 (i32.const 2048) (i32.const 1))
+  (i32.store (i32.const 2056) (i32.const 1500))
+  (i32.store (i32.const 2060) (i32.const 2))
+  (i32.store8 (i32.const 2064) (i32.const 1))
+  (i32.store8 (i32.const 2072) (i32.const 0))
+  (f64.store (i32.const 2080) (f64.convert_i32_u (local.get $hl)))
+  (i32.const 2048))

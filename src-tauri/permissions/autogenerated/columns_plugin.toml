@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-columns-plugin"
+description = "Enables the columns_plugin command without any pre-configured scope."
+commands.allow = ["columns_plugin"]
+
+[[permission]]
+identifier = "deny-columns-plugin"
+description = "Denies the columns_plugin command without any pre-configured scope."
+commands.deny = ["columns_plugin"]

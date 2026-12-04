@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{PaneId, SavedRename, SavedSearch};
+use super::{PaneId, PluginRef, SavedRename, SavedSearch};
 
 /// The column a pane sorts by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -119,6 +119,7 @@ pub enum ThemeChoice {
 ///
 /// It is read field by field: a field of the wrong kind (a file edited by hand, a newer version's) takes its default,
 /// and preferences that are not an object at all are the defaults, so they never make the rest of the state unreadable.
+/// The plugins are a list: anything but a list is none, and an entry that is not a well-formed id and hash is dropped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -144,6 +145,9 @@ pub struct Preferences {
     pub confirm_quit_with_transfers: bool,
     /// The app looks for an update when it starts.
     pub check_updates_at_start: bool,
+    /// The plugins the user turned on, each with the hash of the file that was turned on. Kept in the state file and never
+    /// in `settings.json`. Only well-formed ones are kept: one per id, at most 32 (see `plugins::clean_refs`).
+    pub plugins: Vec<PluginRef>,
 }
 
 impl<'de> Deserialize<'de> for Preferences {
@@ -169,8 +173,23 @@ impl<'de> Deserialize<'de> for Preferences {
             confirm_transfer: flag("confirmTransfer", defaults.confirm_transfer),
             confirm_quit_with_transfers: flag("confirmQuitWithTransfers", defaults.confirm_quit_with_transfers),
             check_updates_at_start: flag("checkUpdatesAtStart", defaults.check_updates_at_start),
+            plugins: plugin_refs(value.get("plugins")),
         })
     }
+}
+
+/// The turned-on plugins in a `plugins` value: an entry that is not an `{ id, hash }` object is skipped, and the rest
+/// is cleaned. Anything but a list is none.
+fn plugin_refs(value: Option<&serde_json::Value>) -> Vec<PluginRef> {
+    let Some(items) = value.and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+
+    crate::plugins::clean_refs(
+        items
+            .iter()
+            .filter_map(|item| serde_json::from_value(item.clone()).ok()),
+    )
 }
 
 impl Default for Preferences {
@@ -188,6 +207,7 @@ impl Default for Preferences {
             confirm_transfer: true,
             confirm_quit_with_transfers: true,
             check_updates_at_start: true,
+            plugins: Vec::new(),
         }
     }
 }

@@ -1,10 +1,11 @@
 import type { Dimensions } from '$lib/ipc/bindings/Dimensions';
 import type { Entry } from '$lib/ipc/bindings/Entry';
 import type { GitMark } from '$lib/ipc/bindings/GitMark';
+import type { PluginOutcome } from '$lib/ipc/bindings/PluginOutcome';
+import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 
 import { displayName } from './format';
 import type { Listing } from './listing.svelte';
-import type { ExtraColumn } from './order';
 import { inFetchOrder, type Range } from './scroll';
 import { placeOf, whereIs } from './thumbs';
 import type { PaneView } from './view.svelte';
@@ -37,10 +38,18 @@ export interface ExtraTarget {
   picture: boolean;
 }
 
+/** The files one plugin is wanted to give a value for, the most wanted first. */
+export interface PluginWant {
+  plugin: PluginRef;
+  targets: readonly ExtraTarget[];
+}
+
 /** What the pane wants known now, the most wanted first. */
 export interface ExtraWants {
   dimensions: readonly ExtraTarget[];
   checksums: readonly ExtraTarget[];
+  /** For each plugin whose column is shown, the files in view and near it (any file: a plugin says itself which it has a value for). */
+  plugins?: readonly PluginWant[];
   /** The folders that hold the items in view, whose git status is wanted (one answer covers a whole folder). */
   git: readonly string[];
   /** How many times the listing has been reloaded: a git status kept before that is out of date. */
@@ -48,7 +57,7 @@ export interface ExtraWants {
 }
 
 /** What a pane that shows no extra column wants. */
-export const NOTHING: ExtraWants = { dimensions: [], checksums: [], git: [], reloads: 0 };
+export const NOTHING: ExtraWants = { dimensions: [], checksums: [], plugins: [], git: [], reloads: 0 };
 
 /** The SHA-256 of a file, or why there is none (too big, or not readable). */
 export type Checksum = { hex: string } | { problem: string };
@@ -109,17 +118,27 @@ export function extraTargetOf(listing: Listing, entry: Entry | undefined): Extra
   return place && { ...place, picture: hasDimensions(place.name) };
 }
 
+/** The extra columns the pane shows: whether each of the three is, and the plugins that are turned on (their columns are shown). */
+export interface ExtraShown {
+  dimensions: boolean;
+  checksum: boolean;
+  git: boolean;
+  plugins?: readonly PluginRef[];
+}
+
 /**
  * What the items of `view` in the run `visible`, then those in `near` (which holds them), ask for in the columns that
  * are `shown`: the order is the order to fetch in.
  */
-export function wantedExtras(view: PaneView, visible: Range, near: Range, shown: Record<ExtraColumn, boolean>): ExtraWants {
-  if (!shown.dimensions && !shown.checksum && !shown.git) {
+export function wantedExtras(view: PaneView, visible: Range, near: Range, shown: ExtraShown): ExtraWants {
+  const plugins = shown.plugins ?? [];
+  if (!shown.dimensions && !shown.checksum && !shown.git && plugins.length === 0) {
     return NOTHING;
   }
 
   const dimensions: ExtraTarget[] = [];
   const checksums: ExtraTarget[] = [];
+  const files: ExtraTarget[] = [];
   const folders = new Set<string>();
 
   for (const row of inFetchOrder(visible, near)) {
@@ -142,9 +161,16 @@ export function wantedExtras(view: PaneView, visible: Range, near: Range, shown:
     if (shown.checksum) {
       checksums.push(target);
     }
+    files.push(target);
   }
 
-  return { dimensions, checksums, git: [...folders], reloads: view.listing.reloads };
+  return {
+    dimensions,
+    checksums,
+    plugins: plugins.map((plugin) => ({ plugin, targets: files })),
+    git: [...folders],
+    reloads: view.listing.reloads,
+  };
 }
 
 /** The Dimensions cell: empty until the size is known (and for what is no picture), a dash for a picture with none. */
@@ -171,6 +197,28 @@ export function checksumCell(target: ExtraTarget | undefined, value: Checksum | 
   }
 
   return { text: value.hex.slice(0, CHECKSUM_DIGITS), tip: value.hex };
+}
+
+/**
+ * A plugin's cell: empty until its answer is known, and for a file it has no value for; the text it gave (the tooltip has it
+ * whole, for it may be cut short), or a dash with the reason it gave none. The text is the plugin's: written out like a name.
+ */
+export function pluginCell(target: ExtraTarget | undefined, outcome: PluginOutcome | null | undefined): Cell {
+  if (target === undefined || outcome === undefined || outcome === null) {
+    return { text: '' };
+  }
+
+  if ('problem' in outcome) {
+    return { text: NONE, tip: displayName(outcome.problem) };
+  }
+
+  const text = displayName(outcome.text);
+  return { text, tip: text };
+}
+
+/** What a pane sorts a file by in a plugin's column: what the plugin gave for it; `undefined` while it is not known, and when it gave nothing. */
+export function pluginSortKey(outcome: PluginOutcome | null | undefined): number | string | undefined {
+  return outcome && 'text' in outcome ? outcome.sort : undefined;
 }
 
 /** What a pane sorts a file by in the Dimensions column: its pixel count; `undefined` while it is not known. */

@@ -1,8 +1,9 @@
 # Workspace root: the pairpane_core crate, the pairpane_link crate (device pairing and direct connection), the
-# pairpane_remote crate (SFTP browsing over SSH) and the thin Tauri shell.
+# pairpane_remote crate (SFTP browsing over SSH), the pairpane_plugins crate (WebAssembly content-column plugins) and the
+# thin Tauri shell.
 [workspace]
 resolver = "3"
-members = ["crates/pairpane_core", "crates/pairpane_link", "crates/pairpane_remote", "src-tauri"]
+members = ["crates/pairpane_core", "crates/pairpane_link", "crates/pairpane_remote", "crates/pairpane_plugins", "src-tauri"]
 
 [workspace.package]
 version = "0.49.0"
@@ -264,6 +265,18 @@ unftp-core = "0.1.1"
 pretty_assertions = "1.4"
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 tempfile = "3.27.0"
+
+# Content-column plugins (pairpane_plugins): WebAssembly components run in the app's own process by Wasmtime, the sandbox
+# (accepted exception, by decision of the owner; see docs/plugins.md). 48 is the long-term-support line. Only what running
+# a component needs: the runtime, the Cranelift compiler (native code, never the Pulley interpreter), the component model
+# and `std`. No WASI, no cache, no threads, no async, no GC, no pooling allocator, no parallel compilation, no profiling,
+# no backtrace symbolication (`addr2line`, `demangle`), no core dumps and no text format (`wat`).
+wasmtime = { version = "48.0.10", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+# Test only (pairpane_plugins): builds the test plugins from WebAssembly text into components, on the wasm-tools line
+# Wasmtime 48 itself uses (0.254).
+wat = "~1.254.2"
+wit-component = "0.254.2"
+wit-parser = "0.254.2"
 
 # Default codegen units and no cross-crate LTO: the release bundles compile in about half the time, and an app
 # that mostly waits on the webview gains nothing measurable from the slower settings.

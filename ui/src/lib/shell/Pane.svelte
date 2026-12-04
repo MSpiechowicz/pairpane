@@ -11,6 +11,7 @@
   import type { InlineRename } from '$lib/panes/inlineRename.svelte';
   import PaneFooter from '$lib/panes/PaneFooter.svelte';
   import PaneRow from '$lib/panes/PaneRow.svelte';
+  import { pluginCatalog } from '$lib/plugins/catalog.svelte';
   import type { Range } from '$lib/panes/scroll';
   import type { PaneTabs } from '$lib/panes/tabs.svelte';
   import type { Remote } from '$lib/remote/remote.svelte';
@@ -57,18 +58,21 @@
     flat?: FlatSide;
   } = $props();
 
-  const tracks = $derived(columnTracks(preferences.value));
+  const tracks = $derived(columnTracks(preferences.value, pluginCatalog.columns));
   const view = $derived(tabs.view);
   const brief = $derived(view.layout === 'brief');
   const thumbnails = $derived(view.layout === 'thumbnails');
   const detailed = $derived(view.layout === 'detailed');
   const thumbs = $derived(tabs.thumbs);
   const extras = $derived(tabs.extras);
+  /** The plugins whose columns the pane shows now, in the order of the columns. */
+  const plugins = $derived(detailed ? pluginCatalog.columns.map((spec) => spec.plugin) : []);
   /** The extra columns the pane shows now: only the detailed layout has them. */
   const extraColumns = $derived({
     dimensions: detailed && preferences.value.showDimensions,
     checksum: detailed && preferences.value.showChecksum,
     git: detailed && shows('git', preferences.value),
+    plugins,
   });
   const listing = $derived(view.listing);
   const uid = $props.id();
@@ -243,8 +247,8 @@
             {brief}
             tile={thumbnails}
             thumb={thumbnails ? thumbs.get(targetOf(listing, entry, thumbs.size)) : undefined}
-            extra={extraColumns.dimensions || extraColumns.checksum || extraColumns.git
-              ? extras.cells(extraTargetOf(listing, entry), gitPlaceOf(listing, entry))
+            extra={extraColumns.dimensions || extraColumns.checksum || extraColumns.git || plugins.length > 0
+              ? extras.cells(extraTargetOf(listing, entry), gitPlaceOf(listing, entry), plugins)
               : undefined}
             up={view.isUp(index)}
             cursor={index === view.cursor}
@@ -284,7 +288,7 @@
 
 <style>
   .pane {
-    /* The columns of the header and of every row: icon, name, then ext, size, modified, dimensions, checksum and git as far as the settings show them. */
+    /* The columns of the header and of every row: icon, name, then ext, size, modified, dimensions, checksum and git as far as the settings show them, then the plugins' columns. */
     --pane-cols: var(--cols-full);
     --cursor-line: color-mix(in srgb, var(--accent) 35%, transparent);
     --cursor-bg: color-mix(in srgb, var(--text) 5%, transparent);

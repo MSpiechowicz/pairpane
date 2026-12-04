@@ -1,3 +1,5 @@
+import { IpcFailure } from '$lib/ipc/transport';
+
 /** Something a lane is asked about: a file, or a folder, under the key that names it. */
 export interface Keyed {
   key: string;
@@ -11,6 +13,9 @@ const BUSY_WAIT_MS = 300;
 const BUSY_WAIT_MAX_MS = 5_000;
 /** How many busy answers in a row make a lane stop asking (a mount that hangs keeps the backend's threads for good). */
 export const MAX_BUSY_IN_A_ROW = 8;
+
+/** How long a file that could not be read for a passing reason waits before it is asked about again (if it is still wanted). */
+export const FAILED_WAIT_MS = 10_000;
 
 export interface LaneOptions {
   /** The lane never gives up on busy answers: past the longest wait it keeps asking at that pace while something is wanted. */
@@ -164,6 +169,47 @@ export class Lane {
       this.#stoppedOn = undefined;
       this.#busyRun = 0;
     }
+  }
+}
+
+/**
+ * One request about `batch` on `lane`, whatever it asks: `call` makes it and its answer must be a list (anything else
+ * is a failure). The lane hears how it went. `keep` is given the answer, in the same turn as the lane is told (so that
+ * what the lane has finished with is queued no more before anything else looks at it). With no answer to keep, the
+ * backend was busy (the lane waits, and the files stay queued: `queue` is what is queued by then) or the request failed
+ * (the files wait `failedWait` milliseconds before they are asked about again).
+ */
+export async function runBatch<R>(
+  lane: Lane,
+  batch: readonly Keyed[],
+  queue: () => readonly Keyed[],
+  failedWait: number,
+  call: () => Promise<unknown>,
+  keep: (answer: R[]) => void,
+) {
+  lane.start(batch);
+
+  let answer: R[] | 'busy' | 'failed';
+  try {
+    const found = await call();
+    answer = Array.isArray(found) ? (found as R[]) : 'failed';
+  } catch (error) {
+    answer = IpcFailure.from(error).code === 'busy' ? 'busy' : 'failed';
+  }
+
+  lane.finish(batch);
+
+  const now = Date.now();
+  if (answer === 'busy') {
+    lane.busy(now, queue());
+    return;
+  }
+
+  lane.answered(now);
+  if (answer === 'failed') {
+    batch.forEach((target) => lane.delay(target.key, now + failedWait));
+  } else {
+    keep(answer);
   }
 }
 

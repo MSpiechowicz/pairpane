@@ -13,6 +13,7 @@ pub mod items;
 mod limit;
 pub mod ops;
 pub mod panes;
+pub mod plugins;
 pub mod remote;
 pub mod renames;
 pub mod shell;

@@ -112,6 +112,13 @@ pub fn run() -> ExitCode {
             app.manage(commands::thumbs::Thumbs::default());
             app.manage(commands::columns::Columns::default());
             app.manage(commands::archives::Archives::default());
+            // The plugins folder is in the config folder too. It is not read, and no plugin is compiled, until the page asks.
+            app.manage(commands::plugins::Plugins::new(
+                app.path()
+                    .app_config_dir()
+                    .ok()
+                    .map(|dir| dir.join(pairpane_core::plugins::PLUGINS_FOLDER)),
+            ));
             // Starts the runtime of the SFTP sites; without one the app runs and the remote commands refuse.
             app.manage(commands::remote::Remotes::start());
             app.manage(commands::find::Finder::default());
@@ -236,6 +243,11 @@ pub fn run() -> ExitCode {
             commands::columns::columns_dimensions,
             commands::columns::columns_checksum,
             commands::columns::columns_git,
+            commands::plugins::column::columns_plugin,
+            commands::plugins::plugins_list,
+            commands::plugins::plugins_enable,
+            commands::plugins::install::plugins_add,
+            commands::plugins::install::plugins_open_folder,
             commands::edit::edit_open,
             commands::edit::edit_save,
             commands::edit::remote::remote_edit_open,
@@ -307,6 +319,10 @@ pub fn run() -> ExitCode {
                     // A checksum that is being computed stops between its chunks, and none starts after this.
                     if let Some(columns) = app.try_state::<commands::columns::Columns>() {
                         columns.shut_down();
+                    }
+                    // A plugin that runs stops within a few milliseconds (its clock ticks every 10), and none starts after this.
+                    if let Some(plugins) = app.try_state::<commands::plugins::Plugins>() {
+                        plugins.shut_down();
                     }
                     // A HEIC decode that runs stops its helper process when its session ends.
                     if let Some(viewer) = app.try_state::<commands::view::Viewer>() {

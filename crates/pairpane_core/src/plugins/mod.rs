@@ -1,0 +1,200 @@
+//! The plugins folder: which `.wasm` files are in it, what each one is (its hash), and what makes a plugin id and a
+//! turned-on plugin well formed. Nothing here runs a plugin or even opens it as a module: the files are only read as
+//! bytes, so this is plain file handling and holds no `unsafe` and no WebAssembly.
+//!
+//! # Scan
+//!
+//! [`scan`] goes through the regular files of the folder whose name ends in `.wasm` (in any case), in the order of their
+//! names, at most [`MAX_PLUGINS`] of them, and hands them one at a time to the caller: a file is read when its turn comes
+//! and its bytes are dropped when the caller is done with it, so no more than one plugin file (16 MiB at most) is held at
+//! once, not all 32. The folder itself may be a link (the user may keep their plugins elsewhere), but
+//! nothing inside it is followed: a link, a folder, a pipe or any other file that is not a regular one is not listed, and
+//! each file is opened without following a link as its last component ([`open_regular`]). A folder that does not exist
+//! has no plugins.
+//!
+//! A plugin file bigger than [`MAX_PLUGIN_BYTES`] is listed with a problem and no bytes, so it is never compiled, and its
+//! hash is empty (a file of that size is not read to be hashed). A file that cannot be read is listed with a problem too,
+//! so the user sees it instead of wondering where it went. The texts of the problems are fixed and hold no path.
+//!
+//! # What identifies a plugin
+//!
+//! The hash is the SHA-256 of the file ([`is_hash`]) and the id is the one the plugin gives itself ([`is_id`]). What the
+//! user turned on is a list of [`PluginRef`]s, an id and the hash that was turned on, and [`clean_refs`] is what keeps
+//! that list well formed whether it comes from the state file or from the page.
+
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+
+use crate::model::{HashAlgorithm, PluginRef};
+use crate::ops::Digester;
+use crate::view::{Refusals, is_refusal, open_regular};
+
+#[cfg(test)]
+mod tests;
+
+/// The folder of the plugins, inside the folder the app keeps its configuration in.
+pub const PLUGINS_FOLDER: &str = "plugins";
+
+/// The most plugin files listed, and the most plugins that can be turned on.
+pub const MAX_PLUGINS: usize = 32;
+
+/// The biggest plugin file, in bytes. A bigger one is listed with a problem and never read.
+pub const MAX_PLUGIN_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The longest plugin id, in characters.
+pub const MAX_ID_CHARS: usize = 32;
+
+/// The length of a hash, in hex digits.
+const HASH_CHARS: usize = 64;
+
+/// What is said of a plugin file that is bigger than [`MAX_PLUGIN_BYTES`].
+pub const TOO_BIG: &str = "the plugin file is too big";
+
+/// What is said of a plugin file that cannot be read.
+pub const UNREADABLE: &str = "the plugin file cannot be read";
+
+/// What is said when a name is not a regular file. It is never shown: such a name is not listed.
+const REFUSALS: Refusals = Refusals {
+    link: "a plugin is a regular file, not a link",
+    folder: "a plugin is a file, not a folder",
+    other: "a plugin is a regular file only",
+};
+
+/// One plugin file of the plugins folder, read as bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginFile {
+    /// The name of the file: one plain name.
+    pub file: String,
+    /// The SHA-256 of the file as lowercase hex. Empty when the file was not read (see `problem`).
+    pub hash: String,
+    /// The whole file. `None` when it was not read (see `problem`).
+    pub bytes: Option<Vec<u8>>,
+    /// Why the file was not read, as a fixed text without a path.
+    pub problem: Option<&'static str>,
+}
+
+impl PluginFile {
+    /// A file that was not read, for the reason `problem`.
+    fn unread(file: String, problem: &'static str) -> Self {
+        Self {
+            file,
+            hash: String::new(),
+            bytes: None,
+            problem: Some(problem),
+        }
+    }
+}
+
+/// Hands each plugin file of `folder` (see the module) to `each`, one at a time and in the order of the names; the file is
+/// read just before and its bytes are gone when `each` returns. Only a folder that cannot be listed is an error; a file that
+/// goes wrong is handed over with its problem, and one that vanished while the folder was read is left out.
+pub fn scan(folder: &Path, mut each: impl FnMut(PluginFile)) -> io::Result<()> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+
+    // A name that is not text cannot be shown or opened by name, and a plugin has no reason to have one.
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| is_wasm(name))
+        .collect();
+    names.sort();
+
+    let mut handed = 0;
+    for name in names {
+        if handed == MAX_PLUGINS {
+            break;
+        }
+
+        match read_file(folder, &name) {
+            Ok(file) => each(file),
+            // Not a regular file, or gone by now: not a plugin.
+            Err(error) if is_refusal(&error) || error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => each(PluginFile::unread(name, UNREADABLE)),
+        }
+        handed += 1;
+    }
+
+    Ok(())
+}
+
+fn is_wasm(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wasm"))
+}
+
+/// The regular file `name` of `folder`, read whole unless it is too big (a link is not followed). The caller that
+/// compiles a plugin compiles exactly these bytes, whose hash is the one in the result, and never reads the file again.
+pub fn read_file(folder: &Path, name: &str) -> io::Result<PluginFile> {
+    let (file, meta) = open_regular(folder, name, &REFUSALS)?;
+
+    if meta.len() > MAX_PLUGIN_BYTES {
+        return Ok(PluginFile::unread(name.to_owned(), TOO_BIG));
+    }
+
+    // A file that grows while it is read is held to the cap as well.
+    let mut bytes = Vec::new();
+    file.take(MAX_PLUGIN_BYTES + 1).read_to_end(&mut bytes)?;
+
+    if bytes.len() as u64 > MAX_PLUGIN_BYTES {
+        return Ok(PluginFile::unread(name.to_owned(), TOO_BIG));
+    }
+
+    Ok(PluginFile {
+        file: name.to_owned(),
+        hash: hash_of(&bytes),
+        bytes: Some(bytes),
+        problem: None,
+    })
+}
+
+/// The SHA-256 of `bytes` as 64 lowercase hex digits: the hash a plugin is known by.
+pub fn hash_of(bytes: &[u8]) -> String {
+    let mut digester = Digester::new(HashAlgorithm::Sha256);
+    digester.update(bytes);
+
+    digester.finish()
+}
+
+/// Whether `text` is a well-formed plugin id: 1 to [`MAX_ID_CHARS`] characters of `a-z`, `0-9` and `-`, the first one
+/// not a dash.
+pub fn is_id(text: &str) -> bool {
+    let mut chars = text.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit());
+
+    first_ok
+        && text.len() <= MAX_ID_CHARS
+        && chars.all(|next| next.is_ascii_lowercase() || next.is_ascii_digit() || next == '-')
+}
+
+/// Whether `text` is a well-formed plugin hash: 64 lowercase hex digits.
+pub fn is_hash(text: &str) -> bool {
+    text.len() == HASH_CHARS
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// `refs` with what is malformed left out: an id or a hash that is not well formed ([`is_id`], [`is_hash`]), an id that
+/// is already there (the first one stays), and everything past [`MAX_PLUGINS`].
+pub fn clean_refs(refs: impl IntoIterator<Item = PluginRef>) -> Vec<PluginRef> {
+    let mut kept: Vec<PluginRef> = Vec::new();
+
+    for item in refs {
+        if kept.len() == MAX_PLUGINS {
+            break;
+        }
+
+        if is_id(&item.id) && is_hash(&item.hash) && kept.iter().all(|seen| seen.id != item.id) {
+            kept.push(item);
+        }
+    }
+
+    kept
+}

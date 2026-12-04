@@ -11,6 +11,8 @@ import type { VolumeEvent } from '$lib/ipc/bindings/VolumeEvent';
 import type { CommandName } from '$lib/ipc/commands';
 import type { Transport } from '$lib/ipc/transport';
 
+import { pluginAnswers } from './plugins';
+
 export function entry(name: string, kind: Entry['kind'] = 'file', extra: Partial<Entry> = {}): Entry {
   return {
     name,
@@ -34,8 +36,8 @@ type Call = { args: Record<string, unknown>; emit: (event: never) => void };
  * `invoke` has the calls of all of them.
  */
 export function fakeBackend(given: Partial<Record<CommandName, (args: never) => unknown>> = {}) {
-  // The drive menu lists the paired devices when it opens: none is paired unless a test says so.
-  const answers: Partial<Record<CommandName, (args: never) => unknown>> = { devices_list: () => [], ...given };
+  // The drive menu lists the paired devices when it opens: none is paired unless a test says so. The plugins folder is empty.
+  const answers: Partial<Record<CommandName, (args: never) => unknown>> = { devices_list: () => [], ...pluginAnswers(), ...given };
   const opens: { args: Record<string, unknown>; emit: (event: ListEvent) => void }[] = [];
   const sizes: { args: Record<string, unknown>; emit: (event: SizeEvent) => void }[] = [];
   const volumes: { args: Record<string, unknown>; emit: (event: VolumeEvent) => void }[] = [];

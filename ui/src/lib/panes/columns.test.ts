@@ -167,3 +167,26 @@ describe('the columns of a pane', () => {
     expect(document.querySelectorAll('.row > span')).toHaveLength(2); // the icon and the name
   });
 });
+
+describe('the columns of the plugins', () => {
+  const plugins = [
+    { column: 'plugin:age', width: 90 },
+    { column: 'plugin:words', width: 140 },
+  ] as const;
+
+  it('come last in the grid of the detailed layout and have no track in the narrow one', () => {
+    expect(columnTracks(DEFAULT_PREFERENCES, plugins)).toEqual({
+      full: '20px minmax(0, 1fr) 48px 74px 118px 90px 140px',
+      narrow: '20px minmax(0, 1fr) 74px',
+    });
+    expect(columnTracks({ ...DEFAULT_PREFERENCES, showExt: false }, plugins).full).toBe('20px minmax(0, 1fr) 74px 118px 90px 140px');
+    expect(columnTracks(DEFAULT_PREFERENCES)).toEqual(columnTracks(DEFAULT_PREFERENCES, []));
+  });
+
+  it('are shown while their plugin is turned on, and by no setting', () => {
+    expect(shows('plugin:age', DEFAULT_PREFERENCES, plugins)).toBe(true);
+    expect(shows('plugin:other', DEFAULT_PREFERENCES, plugins)).toBe(false);
+    expect(shows('plugin:age', DEFAULT_PREFERENCES)).toBe(false);
+    expect(shows('plugin:age', none, plugins)).toBe(true);
+  });
+});

@@ -17,6 +17,7 @@ describe('Preferences', () => {
       confirmTransfer: true,
       confirmQuitWithTransfers: true,
       checkUpdatesAtStart: true,
+      plugins: [],
     });
   });
 
@@ -63,5 +64,22 @@ describe('Preferences', () => {
     preferences.restore(undefined);
 
     expect(preferences.value).toEqual({ ...DEFAULT_PREFERENCES, theme: 'dark' });
+  });
+
+  it('brings back the plugins that were turned on, and keeps only the entries that are an id and a hash', () => {
+    const preferences = new Preferences();
+    const hash = 'a'.repeat(64);
+
+    preferences.restore({ plugins: [{ id: 'width', hash }, { id: 'no-hash' }, { id: 3, hash }, null, 'width', { id: 'age', hash, extra: 1 }] });
+    expect(preferences.value.plugins).toEqual([
+      { id: 'width', hash },
+      { id: 'age', hash },
+    ]);
+
+    preferences.restore({ plugins: 'width' });
+    expect(preferences.value.plugins).toEqual([]);
+
+    preferences.restore({ showExt: false });
+    expect(preferences.value.plugins).toEqual([]);
   });
 });
