@@ -1,3 +1,10 @@
+# [0.49.0](https://github.com/MSpiechowicz/pairpane/compare/v0.48.0...v0.49.0) (2026-12-04)
+
+
+### Features
+
+* **link:** send files on the clipboard to a paired device's Inbox (#29 part 3) (#109) ([e05a48d](https://github.com/MSpiechowicz/pairpane/commit/e05a48d1ce5510ebdd7b003cf9ed3a6625e0b85d)), closes [#29](https://github.com/MSpiechowicz/pairpane/issues/29)
+
 # [0.48.0](https://github.com/MSpiechowicz/pairpane/compare/v0.47.0...v0.48.0) (2026-12-03)
 
 
