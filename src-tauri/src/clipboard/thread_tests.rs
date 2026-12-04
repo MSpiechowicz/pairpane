@@ -366,7 +366,7 @@ fn installing_a_watch_does_not_take_the_place_of_a_job_in_the_queue() {
     fake.state().slow = Duration::from_millis(300);
     let thread = fake.thread();
 
-    let running = Fake::start_slow_write(&thread);
+    let running = fake.start_slow_write(&thread);
 
     // The thread is busy with a write and has nothing waiting: the place in the queue is still free for a received clipboard.
     thread.watch(watching(&Arc::default(), 1, Duration::ZERO, None));
@@ -438,7 +438,7 @@ fn watches_installed_while_the_thread_is_busy_leave_one_nudge_waiting() {
     let fake = Fake::default();
     fake.state().slow = Duration::from_millis(300);
     let thread = fake.thread();
-    let running = Fake::start_slow_write(&thread);
+    let running = fake.start_slow_write(&thread);
 
     // The thread cannot take a nudge while it writes: a caller that keeps installing watches does not pile them up.
     for _ in 0..200 {

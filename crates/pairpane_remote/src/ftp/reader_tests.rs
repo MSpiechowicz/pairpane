@@ -177,14 +177,11 @@ fn a_read_that_never_returns_to_the_caller_is_cut_by_its_watch() {
     });
 
     assert!(fired);
-    // The end the cut makes of the stream, or a reset when the sender still had bytes on the way.
-    assert!(
-        matches!(
-            read.expect_err("cut").kind(),
-            io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-        ),
-        "the read ended with another error"
-    );
+    // The read ends with an error, whichever the system gives for a socket cut under it: the end of the stream, a reset when
+    // the sender still had bytes on the way, or (on Windows, where the waiting read is cancelled) an aborted operation. The
+    // reader does not look at which: a read the watch cut is not used.
+    let error = read.expect_err("cut");
+    assert_ne!(error.kind(), io::ErrorKind::WouldBlock, "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
 }
 
