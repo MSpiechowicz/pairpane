@@ -13,7 +13,7 @@ use pairpane_link::{ClipContent, ClipOrigin, ClipRefusal, ClipSink, Wanted};
 
 use super::backend::Failure;
 use super::echo;
-use super::fake::{Fake, Told, Written};
+use super::fake::{Fake, Told, Written, until};
 use super::sink::{AppSink, Decode};
 
 /// What the user of the other device sent with a command.
@@ -282,7 +282,7 @@ fn a_clipboard_that_stopped_being_wanted_while_it_waited_for_its_turn_is_not_wri
 /// call's `Wanted` and the flag of the app exiting. What the call answered, and what was written at the end.
 fn queued_until(stop: impl FnOnce(&Wanted, &AtomicBool)) -> (Result<(), ClipRefusal>, Vec<Written>) {
     let fake = Fake::default();
-    fake.state().slow = Duration::from_millis(300);
+    fake.state().held = true;
     let thread = fake.thread();
     let cancel = Arc::new(AtomicBool::new(false));
     let sink = AppSink::new(
@@ -291,16 +291,18 @@ fn queued_until(stop: impl FnOnce(&Wanted, &AtomicBool)) -> (Result<(), ClipRefu
         Arc::new(Told::default()),
         Arc::clone(&cancel),
     );
-    let slow = Fake::start_slow_write(&thread);
+    let slow = fake.start_slow_write(&thread);
     let asked = wanted();
     let queued = {
         let asked = asked.clone();
 
         std::thread::spawn(move || sink.put("Laptop", ClipContent::Text("queued".to_owned()), SENT, &asked))
     };
-    std::thread::sleep(Duration::from_millis(50));
+    // The clipboard is stopped while the call waits in the queue, and the slow write is let go only after that.
+    assert!(until(|| thread.queued() == 1), "the call is in the queue");
 
     stop(&asked, &cancel);
+    fake.state().held = false;
 
     assert_eq!(slow.join().expect("no panic"), Ok(()));
 
