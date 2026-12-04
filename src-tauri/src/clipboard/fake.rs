@@ -37,6 +37,10 @@ pub struct State {
     pub broken: Option<Failure>,
     /// How long a write takes.
     pub slow: Duration,
+    /// A write that begins waits while this is set, as long as the test likes (it takes `slow` after that).
+    pub held: bool,
+    /// How many writes have begun (checked the clipboard and are taking their time).
+    pub begun: usize,
     /// How long a read of text, and of a picture, takes (a large picture is slow to read).
     pub slow_read: Duration,
     pub written: Vec<Written>,
@@ -161,12 +165,13 @@ impl Fake {
         })))
     }
 
-    /// A write on `thread`, made on a thread of its own, which takes as long as `slow` says, given time to be the one that
-    /// the clipboard thread is busy with.
-    pub fn start_slow_write(thread: &Arc<ClipboardThread>) -> std::thread::JoinHandle<Result<(), Failure>> {
+    /// A write on `thread`, made on a thread of its own, which takes as long as `slow` says (and `held`); it is returned
+    /// once the clipboard thread is busy with it.
+    pub fn start_slow_write(&self, thread: &Arc<ClipboardThread>) -> std::thread::JoinHandle<Result<(), Failure>> {
+        let before = self.state().begun;
         let thread = Arc::clone(thread);
         let writing = std::thread::spawn(move || thread.run(|clipboard| clipboard.set_text("slow", false)));
-        std::thread::sleep(Duration::from_millis(100));
+        assert!(until(|| self.state().begun > before), "the slow write began");
 
         writing
     }
@@ -178,6 +183,8 @@ impl Fake {
     /// A write: it takes its time, then replaces what the clipboard holds with `written` alone, as a real clipboard does.
     fn write(&self, written: Written, concealed: bool) -> Result<(), Failure> {
         self.check()?;
+        self.state().begun += 1;
+        assert!(until(|| !self.state().held), "the write was let go");
         let slow = self.state().slow;
         std::thread::sleep(slow);
 

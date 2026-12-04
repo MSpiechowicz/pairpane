@@ -150,6 +150,14 @@ impl ClipboardThread {
         self.nudges.load(Ordering::Acquire)
     }
 
+    /// How many jobs wait in the queue for the thread, besides the one it runs.
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        lock(&self.lane)
+            .as_ref()
+            .map_or(0, |lane| lane.queued.load(Ordering::Acquire))
+    }
+
     /// The same thread, with its callers waiting `wait` for an answer.
     #[cfg(test)]
     pub fn waiting(mut self, wait: Duration) -> Self {
