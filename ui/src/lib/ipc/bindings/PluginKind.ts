@@ -3,4 +3,4 @@
 /**
  * What a plugin adds to the app.
  */
-export type PluginKind = "column" | "viewer";
+export type PluginKind = "column" | "viewer" | "archive";

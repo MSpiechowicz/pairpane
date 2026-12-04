@@ -27,6 +27,8 @@ use crate::error::{CommandError, CommandResult};
 #[cfg(test)]
 mod edit_tests;
 #[cfg(test)]
+mod plugin_tests;
+#[cfg(test)]
 mod tests;
 
 const TOO_BIG: &str = "This file is too big to view inside the archive \u{2014} extract it first (F5)";

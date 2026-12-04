@@ -179,9 +179,10 @@ fn pack_acceptable(options: &PackJob) -> bool {
     (options.password.is_none() || options.format != PackFormat::TarZst) && encrypted_names
 }
 
-/// Whether the archive of an add job is one that is written: not a rar, nor a single compressed file.
+/// Whether the archive of an add job is one that is written (see [`ArchiveFormat::is_written`]): not a rar, a single
+/// compressed file or an archive a plugin reads.
 fn is_writable(format: Option<ArchiveFormat>) -> bool {
-    !matches!(format, None | Some(ArchiveFormat::Rar | ArchiveFormat::Gz))
+    format.is_some_and(ArchiveFormat::is_written)
 }
 
 /// Refuses a kind that is not the task's, a verify, split, combine or extraction that has other than one name, an output

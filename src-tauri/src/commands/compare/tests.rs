@@ -13,7 +13,7 @@ use pairpane_core::archive::Fingerprint;
 
 type Log = Arc<Mutex<Vec<CompareEvent>>>;
 
-fn plain() -> CompareOptions {
+pub(super) fn plain() -> CompareOptions {
     CompareOptions {
         subfolders: true,
         content: false,
@@ -57,17 +57,25 @@ fn scanned(
     sides: (CompareRoot, CompareRoot),
     options: CompareOptions,
 ) -> (CompareId, Vec<CompareEvent>) {
+    scanned_with(&Archives::default(), comparer, sides, options)
+}
+
+/// [`scanned`] with the archives (and so the archive plugins) that the app holds.
+pub(super) fn scanned_with(
+    archives: &Archives,
+    comparer: &Comparer,
+    sides: (CompareRoot, CompareRoot),
+    options: CompareOptions,
+) -> (CompareId, Vec<CompareEvent>) {
     let (channel, log) = collecting();
-    let id = comparer
-        .start(&Archives::default(), sides, options, channel)
-        .expect("started");
+    let id = comparer.start(archives, sides, options, channel).expect("started");
     wait_until("the comparison to end", || ended(&log));
     let events = log.lock().expect("not poisoned").clone();
 
     (id, events)
 }
 
-fn statuses(events: &[CompareEvent]) -> Vec<(String, CompareStatus)> {
+pub(super) fn statuses(events: &[CompareEvent]) -> Vec<(String, CompareStatus)> {
     let mut rows: Vec<(String, CompareStatus)> = events
         .iter()
         .flat_map(|event| match event {

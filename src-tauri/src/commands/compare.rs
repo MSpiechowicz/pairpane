@@ -33,6 +33,8 @@ use super::panes::{folder_error, resolve};
 use crate::error::{CommandError, CommandResult};
 
 #[cfg(test)]
+mod plugin_tests;
+#[cfg(test)]
 pub(super) mod tests;
 
 /// Scans that may run at once.

@@ -25,8 +25,9 @@
 //! # What a viewer plugin is for
 //!
 //! A viewer plugin declares the extensions of the files it shows (lowercase, without the dot, possibly with inner dots
-//! as `tar.gz`). [`views_name`] is the rule that says whether a file name is one of them; the page applies the same rule
-//! to pick the plugin it offers, so the two must agree.
+//! as `tar.gz`). [`views_name`] is the rule that says whether a file name is one of them, and [`pick_by_extension`] picks
+//! among the plugins that match; the page applies the same rules to offer a plugin, so they must agree. An archive plugin
+//! declares extensions in the same way and is picked by the same rule.
 
 use std::fs;
 use std::io::{self, Read};
@@ -205,18 +206,58 @@ pub fn clean_refs(refs: impl IntoIterator<Item = PluginRef>) -> Vec<PluginRef> {
     kept
 }
 
-/// Whether a viewer plugin that declares `extensions` is for a file called `name`: the name, in lowercase, ends with a
-/// dot and one of the extensions, and something comes before that dot. So `A.PNG` is a `png`, `x.tar.gz` is a `tar.gz`
-/// and a `gz`, and `.png` (a hidden file with no name before the dot) is not a `png`. Only the end of the name counts,
-/// never the middle, and an empty extension matches nothing.
-pub fn views_name(name: &str, extensions: &[String]) -> bool {
+/// How many bytes long the longest of `extensions` is that a file called `name` ends with, or 0 when it is none of them:
+/// the name, in lowercase, ends with a dot and the extension, and something comes before that dot. So `A.PNG` has `png`,
+/// `x.tar.gz` has `tar.gz` and `gz`, `..png` has `png`, but `.png` (a hidden file with no name before the dot) has none,
+/// and an empty extension matches nothing. The page applies the same rule (`matchLength`), so the two must agree.
+pub fn match_length(name: &str, extensions: &[String]) -> usize {
     let name = name.to_lowercase();
 
-    extensions.iter().any(|extension| {
-        !extension.is_empty()
-            && name
-                .strip_suffix(extension.as_str())
-                .and_then(|stem| stem.strip_suffix('.'))
-                .is_some_and(|stem| !stem.is_empty())
-    })
+    extensions
+        .iter()
+        .filter(|extension| {
+            !extension.is_empty()
+                && name
+                    .strip_suffix(extension.as_str())
+                    .and_then(|stem| stem.strip_suffix('.'))
+                    .is_some_and(|stem| !stem.is_empty())
+        })
+        .map(|extension| extension.len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether a plugin that declares `extensions` is for a file called `name` (see [`match_length`]).
+pub fn views_name(name: &str, extensions: &[String]) -> bool {
+    match_length(name, extensions) > 0
+}
+
+/// The candidate for a file called `name`: the one with the longest matching extension, and of equal matches the one with
+/// the lowest id (in byte order, so `B` comes before `a`). `of` says a candidate's id and extensions. `None` when no
+/// candidate matches. The page picks a viewer by the same rule (`pickViewer`).
+pub fn pick_by_extension<T>(
+    candidates: impl IntoIterator<Item = T>,
+    name: &str,
+    of: impl for<'t> Fn(&'t T) -> (&'t str, &'t [String]),
+) -> Option<T> {
+    let mut best: Option<(T, usize)> = None;
+
+    for candidate in candidates {
+        let (id, extensions) = of(&candidate);
+        let matched = match_length(name, extensions);
+
+        if matched == 0 {
+            continue;
+        }
+
+        let better = best
+            .as_ref()
+            .is_none_or(|(held, length)| matched > *length || (matched == *length && id < of(held).0));
+
+        if better {
+            best = Some((candidate, matched));
+        }
+    }
+
+    best.map(|(candidate, _)| candidate)
 }

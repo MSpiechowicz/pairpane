@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pairpane_core::archive::{
-    self, ArchiveIndex, Fingerprint, HEAD_BYTES, IndexCache, Input, MAX_NAME_BYTES, Password, PasswordFault, ReadAt,
+    self, ArchiveIndex, ArchivePlugin, Fingerprint, HEAD_BYTES, IndexCache, Input, MAX_NAME_BYTES, Password,
+    PasswordFault, ReadAt,
 };
 use pairpane_core::listing::platform;
 use pairpane_core::model::{ArchiveFormat, IpcError, IpcErrorCode};
@@ -32,10 +33,14 @@ use super::items::{begin, blocking};
 use super::limit::ThreadCap;
 use super::ops::{check_name, failed, names_too_large};
 use super::panes::resolve;
+use super::plugins::Plugins;
+use super::plugins::archive::ArchiveReader;
 use crate::error::{CommandError, CommandResult};
 
 #[cfg(test)]
 pub(super) mod fixtures;
+#[cfg(test)]
+mod plugin_tests;
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +61,8 @@ pub struct Archives {
     cache: Arc<IndexCache>,
     passwords: Arc<Mutex<HashMap<PathBuf, Arc<Password>>>>,
     work: ThreadCap,
+    /// Where the archive plugins are looked for: `None` where there are none (the tests of the other commands).
+    plugins: Option<Plugins>,
     /// Raised once, when the app exits: the reads that have no cancel flag of their own (a password check, the checks
     /// before an extraction, a file opened in the viewer) stop with it.
     shutdown: Arc<AtomicBool>,
@@ -104,6 +111,10 @@ pub(super) struct Opened {
     pub(super) fingerprint: Fingerprint,
     /// Where it is read at: the path that [`platform::local_path`] resolved (holding no link) for the folder, and the name.
     pub(super) at: PathBuf,
+    /// The path the archive is kept by (the cache and the passwords): [`Target::path`].
+    path: PathBuf,
+    /// The archive plugin that reads an archive of this name, if one is turned on now (chosen when the archive is opened).
+    pub(super) plugin: Option<Arc<ArchiveReader>>,
 }
 
 impl Opened {
@@ -112,11 +123,20 @@ impl Opened {
         Input {
             file: &self.file,
             path: Some(&self.at),
+            plugin: self.plugin.as_deref().map(|reader| reader as &dyn ArchivePlugin),
         }
     }
 }
 
 impl Archives {
+    /// The archives of an app whose archive plugins are those of `plugins`.
+    pub fn with_plugins(plugins: Plugins) -> Self {
+        Self {
+            plugins: Some(plugins),
+            ..Self::default()
+        }
+    }
+
     /// Takes a place of the cap on archive reading, or refuses as busy.
     pub(super) fn begin(&self) -> CommandResult<super::limit::Permit> {
         begin(&self.work, ARCHIVE_THREADS)
@@ -204,6 +224,11 @@ impl Archives {
             fingerprint: Fingerprint::of(&target.path, &metadata),
             file,
             at,
+            path: target.path.clone(),
+            plugin: self
+                .plugins
+                .as_ref()
+                .and_then(|plugins| plugins.archive_for(&target.name)),
         })
     }
 
@@ -211,12 +236,24 @@ impl Archives {
     pub(super) fn format(&self, target: &Target, opened: &Opened) -> io::Result<ArchiveFormat> {
         let head = opened.file.read_chunk(0, HEAD_BYTES)?;
 
-        archive::detect(&target.name, &head).ok_or_else(not_an_archive)
+        archive::detect(&target.name, &head)
+            .or_else(|| opened.plugin.as_ref().map(|_| ArchiveFormat::Plugin))
+            .ok_or_else(not_an_archive)
     }
 
-    /// The index of the archive if it was kept for this state of the file.
+    /// The index of the archive if it was kept for this state of the file, and, for an archive a plugin reads, for the
+    /// plugin that is chosen now: an index made by another plugin (or one that is no longer turned on) is dropped, so the
+    /// archive is read again, or refused.
     pub(super) fn cached(&self, opened: &Opened) -> Option<Arc<ArchiveIndex>> {
-        self.cache.get(&opened.fingerprint)
+        let index = self.cache.get(&opened.fingerprint)?;
+        let chosen = opened.plugin.as_ref().map(|reader| reader.plugin());
+
+        if index.format() == ArchiveFormat::Plugin && index.plugin() != chosen {
+            self.cache.forget(&opened.path);
+            return None;
+        }
+
+        Some(index)
     }
 
     /// The index of the archive: the one kept for this state of the file, or one built now (and kept). `candidate` is
@@ -265,6 +302,8 @@ pub(super) fn archive_error(error: &io::Error) -> IpcError {
     let (code, message) = match error.kind() {
         io::ErrorKind::NotFound => (IpcErrorCode::NotFound, "This archive does not exist.".to_owned()),
         io::ErrorKind::Interrupted => (IpcErrorCode::Io, "the read was cancelled".to_owned()),
+        // Our own (a plugin that may not run any more) keeps its text; the system's is only "no permission".
+        io::ErrorKind::PermissionDenied if own => (IpcErrorCode::InvalidInput, error.to_string()),
         io::ErrorKind::PermissionDenied => (
             IpcErrorCode::Io,
             "You do not have permission to open this archive.".to_owned(),

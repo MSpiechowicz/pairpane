@@ -22,7 +22,11 @@ pub fn archive(file: &ViewFile, format: ArchiveFormat, cancel: &AtomicBool) -> i
     }
 
     let mut listed = Listed::default();
-    let input = Input { file, path: None };
+    let input = Input {
+        file,
+        path: None,
+        plugin: None,
+    };
     let cut = records(format, &input, cancel, MAX_GZ_SCAN, None, &mut |record| {
         listed.push(record)
     })?;

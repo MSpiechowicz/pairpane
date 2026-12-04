@@ -1,5 +1,5 @@
 //! The plain data of the public API: what a plugin says about itself, what it answers with, and the limits it runs under.
-//! A plugin is a content column or a viewer; the two share the identity fields and differ in [`Kind`].
+//! A plugin is a content column, a viewer or an archive reader; they share the identity fields and differ in [`Kind`].
 
 use std::time::Duration;
 
@@ -12,6 +12,15 @@ pub const MAX_HEAD_BYTES: u32 = 64 * 1024 * 1024;
 
 /// The most bytes of a file a viewer plugin is handed (the whole file), 64 MiB. A bigger file is not shown by a plugin.
 pub const MAX_VIEW_INPUT: usize = 64 * 1024 * 1024;
+
+/// The most bytes of an archive a plugin is handed (the whole archive), 64 MiB. A bigger archive is not read by a plugin.
+pub const MAX_ARCHIVE_INPUT: usize = 64 * 1024 * 1024;
+
+/// The most entries an archive plugin may list.
+pub const MAX_ARCHIVE_ENTRIES: usize = 20_000;
+
+/// The largest entry of an archive a plugin may list or return, 64 MiB.
+pub const MAX_ARCHIVE_ENTRY: u64 = 64 * 1024 * 1024;
 
 /// The most pixels of a picture a viewer plugin may return, 16 Mpx (a 4096 by 4096 picture).
 pub const MAX_VIEW_PIXELS: u64 = 16 * 1024 * 1024;
@@ -48,6 +57,16 @@ pub struct Limits {
     pub max_view_text: usize,
     /// The most pixels a viewer may return (default [`MAX_VIEW_PIXELS`]).
     pub max_view_pixels: u64,
+    /// How long one `entries` call and each `read` call of an archive plugin may run (default 10 s).
+    pub archive_time: Duration,
+    /// The most bytes of an archive an `entries` call is handed (default [`MAX_ARCHIVE_INPUT`]); a bigger archive is
+    /// refused with `RunError::InputTooBig` before the plugin runs. The memory of an archive session reuses
+    /// `view_memory` and `max_view_memory`.
+    pub max_archive_input: usize,
+    /// The most entries an archive plugin may list (default [`MAX_ARCHIVE_ENTRIES`]).
+    pub max_archive_entries: usize,
+    /// The largest file, in bytes, a listing may declare and a `read` may return (default [`MAX_ARCHIVE_ENTRY`]).
+    pub max_archive_entry: u64,
 }
 
 impl Default for Limits {
@@ -64,6 +83,10 @@ impl Default for Limits {
             max_view_memory: 192 * 1024 * 1024,
             max_view_text: 8 * 1024 * 1024,
             max_view_pixels: MAX_VIEW_PIXELS,
+            archive_time: Duration::from_secs(10),
+            max_archive_input: MAX_ARCHIVE_INPUT,
+            max_archive_entries: MAX_ARCHIVE_ENTRIES,
+            max_archive_entry: MAX_ARCHIVE_ENTRY,
         }
     }
 }
@@ -113,6 +136,26 @@ pub enum Kind {
         /// with inner `.`, `-` or `_`, no duplicates.
         extensions: Vec<String>,
     },
+    /// A read-only archive format.
+    Archive {
+        /// The file name endings it reads, with the same rules as a viewer's.
+        extensions: Vec<String>,
+    },
+}
+
+/// One entry of an archive, as the plugin listed it and checked: the path is 1 to 4096 bytes (otherwise as the plugin
+/// gave it: the host does not judge what it means, so a caller must not trust it as a safe path), a folder has size 0 and
+/// a file at most [`Limits::max_archive_entry`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveEntry {
+    /// The path inside the archive, with `/` between the parts.
+    pub path: String,
+    /// The entry is a folder.
+    pub dir: bool,
+    /// The size of a file in bytes; 0 for a folder.
+    pub size: u64,
+    /// The modification time in milliseconds since 1970-01-01 UTC, when the archive has one.
+    pub modified: Option<i64>,
 }
 
 /// What a viewer shows for one file, checked.

@@ -4,10 +4,11 @@ import type { PluginInfo } from '$lib/ipc/bindings/PluginInfo';
 import type { PluginList } from '$lib/ipc/bindings/PluginList';
 import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
+import { isArchiveName } from '$lib/panes/archiveNames';
 import type { PluginColumn } from '$lib/panes/order';
 import { type Preferences, preferences } from '$lib/shell/preferences.svelte';
 
-import { MAX_VIEW_BYTES, pickViewer } from './extensions';
+import { MAX_PLUGIN_FILE_BYTES, pickPlugin } from './extensions';
 
 /** One plugin that is turned on, with what its column needs: the title and the width it asked for, and its name for the tooltip of the header. */
 export interface PluginColumnSpec {
@@ -24,6 +25,18 @@ export interface PluginColumnSpec {
 export interface PluginViewerSpec {
   id: string;
   /** The name of the view, for the toolbar. */
+  label: string;
+  /** The name the plugin gives itself. */
+  name: string;
+  /** Lowercase, without the dot. */
+  extensions: readonly string[];
+  plugin: PluginRef;
+}
+
+/** One archive plugin that is turned on: the extensions of the archives it reads (read only) and what is needed to ask the backend to run it. */
+export interface PluginArchiveSpec {
+  id: string;
+  /** The name of the archive format. */
   label: string;
   /** The name the plugin gives itself. */
   name: string;
@@ -63,7 +76,7 @@ export class PluginCatalog {
     });
   });
 
-  /** The columns of the plugins that are turned on, in the order they were turned on. A plugin that cannot run, and a viewer, is not among them. */
+  /** The columns of the plugins that are turned on, in the order they were turned on. A plugin that cannot run, a viewer and an archive plugin are not among them. */
   columns = $derived.by<readonly PluginColumnSpec[]>(() =>
     this.#runnable.flatMap(({ ref, info }) =>
       info.kind === 'column' ? [{ column: `plugin:${ref.id}` as const, label: info.label, width: info.width, plugin: ref, name: info.name }] : [],
@@ -74,6 +87,13 @@ export class PluginCatalog {
   viewers = $derived.by<readonly PluginViewerSpec[]>(() =>
     this.#runnable.flatMap(({ ref, info }) =>
       info.kind === 'viewer' ? [{ id: ref.id, label: info.label, name: info.name, extensions: info.extensions, plugin: ref }] : [],
+    ),
+  );
+
+  /** The archive plugins that are turned on and can run, in the order they were turned on. */
+  archives = $derived.by<readonly PluginArchiveSpec[]>(() =>
+    this.#runnable.flatMap(({ ref, info }) =>
+      info.kind === 'archive' ? [{ id: ref.id, label: info.label, name: info.name, extensions: info.extensions, plugin: ref }] : [],
     ),
   );
 
@@ -99,7 +119,15 @@ export class PluginCatalog {
    * the backend would not give a plugin (over 64 MiB).
    */
   viewerFor(name: string, size: number): PluginViewerSpec | undefined {
-    return size > MAX_VIEW_BYTES ? undefined : pickViewer(this.viewers, name);
+    return size > MAX_PLUGIN_FILE_BYTES ? undefined : pickPlugin(this.viewers, name);
+  }
+
+  /**
+   * The archive plugin that reads a file called `name` of `size` bytes: the one whose extension matches longest, then the one with the lowest id. None for an
+   * archive the backend would not give a plugin (over 64 MiB), and none for a name a built-in archive kind has (that kind reads it).
+   */
+  archiveFor(name: string, size: number): PluginArchiveSpec | undefined {
+    return size > MAX_PLUGIN_FILE_BYTES || isArchiveName(name) ? undefined : pickPlugin(this.archives, name);
   }
 
   /** Lists the plugins folder (the backend reads the files, so it can take a moment); a request already out is the answer. Whether it worked. */

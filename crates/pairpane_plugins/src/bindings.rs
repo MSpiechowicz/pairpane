@@ -1,5 +1,5 @@
-//! The typed views of the two worlds of `wit/plugin.wit`: the types a plugin describes itself and answers with, and the
-//! calls into it. Each world gets a module of its own, because both name a `describe` and an `info` of their own.
+//! The typed views of the three worlds of `wit/plugin.wit`: the types a plugin describes itself and answers with, and the
+//! calls into it. Each world gets a module of its own, because all name a `describe` and an `info` of their own.
 //!
 //! Neither world has imports, so the generated code never reaches the host: there is nothing a plugin can call. Everything
 //! here is crate-private; `validate` turns these raw types into the public, checked ones.
@@ -17,5 +17,13 @@ pub(crate) mod viewer {
     wasmtime::component::bindgen!({
         path: "wit/plugin.wit",
         world: "viewer",
+    });
+}
+
+/// The `archive` world: a read-only archive, listed and read an entry at a time by one instance.
+pub(crate) mod archive {
+    wasmtime::component::bindgen!({
+        path: "wit/plugin.wit",
+        world: "archive",
     });
 }

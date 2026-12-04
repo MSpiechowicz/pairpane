@@ -33,6 +33,9 @@ const NOT_A_COLUMN: &str = "the plugin does not add a column";
 /// The text of the refusal of a column plugin asked to show a file.
 const NOT_A_VIEWER: &str = "the plugin does not show files";
 
+/// The text of the refusal of a column or viewer plugin asked to read an archive.
+const NOT_AN_ARCHIVE_READER: &str = "the plugin does not read archives";
+
 /// A plugin that is wanted, listed and compiled, ready to be turned on.
 type Prepared = (PluginRef, Arc<Plugin>);
 
@@ -111,31 +114,33 @@ impl Shared {
 
     /// The plugin that is turned on as `plugin` and compiled, and is of the kind `want`, or why it is not (fixed texts).
     pub(super) fn running(&self, plugin: &PluginRef, want: PluginKind) -> CommandResult<Arc<Plugin>> {
+        self.running_text(plugin, want)
+            .map_err(|text| CommandError::new(IpcErrorCode::InvalidInput, text))
+    }
+
+    /// [`Shared::running`] with the text of the refusal alone (every refusal is `invalidInput`), for what answers in
+    /// `io::Error`s.
+    pub(super) fn running_text(&self, plugin: &PluginRef, want: PluginKind) -> Result<Arc<Plugin>, &'static str> {
         let choice = lock(&self.choice);
 
         let listed_and_on = choice.enabled.contains(plugin) && choice.lists(plugin);
 
         if listed_and_on && let Some(found) = choice.compiled.get(&plugin.hash) {
             return match (&found.info().kind, want) {
-                (Kind::Column { .. }, PluginKind::Column) | (Kind::Viewer { .. }, PluginKind::Viewer) => {
-                    Ok(Arc::clone(found))
-                }
-                (Kind::Viewer { .. }, PluginKind::Column) => {
-                    Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_A_COLUMN))
-                }
-                (Kind::Column { .. }, PluginKind::Viewer) => {
-                    Err(CommandError::new(IpcErrorCode::InvalidInput, NOT_A_VIEWER))
-                }
+                (Kind::Column { .. }, PluginKind::Column)
+                | (Kind::Viewer { .. }, PluginKind::Viewer)
+                | (Kind::Archive { .. }, PluginKind::Archive) => Ok(Arc::clone(found)),
+                (Kind::Viewer { .. } | Kind::Archive { .. }, PluginKind::Column) => Err(NOT_A_COLUMN),
+                (Kind::Column { .. } | Kind::Archive { .. }, PluginKind::Viewer) => Err(NOT_A_VIEWER),
+                (Kind::Column { .. } | Kind::Viewer { .. }, PluginKind::Archive) => Err(NOT_AN_ARCHIVE_READER),
             };
         }
 
         // Another file is turned on under this id: the one the page means has changed.
-        let text = if choice.enabled.iter().any(|other| other.id == plugin.id) {
-            CHANGED
+        if choice.enabled.iter().any(|other| other.id == plugin.id) {
+            Err(CHANGED)
         } else {
-            NOT_ENABLED
-        };
-
-        Err(CommandError::new(IpcErrorCode::InvalidInput, text))
+            Err(NOT_ENABLED)
+        }
     }
 }

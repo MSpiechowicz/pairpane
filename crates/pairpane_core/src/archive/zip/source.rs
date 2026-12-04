@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 
 use crate::archive::Password;
-use crate::archive::entries::{Cancellable, Declared, EntrySource, EntryType, Flow, Place, Visit};
+use crate::archive::entries::{Cancellable, Declared, EntrySource, EntryType, Failing, Flow, Place, Visit};
 use crate::archive::error::{PasswordFault, check, password_error, password_fault, unreadable, unsupported};
 use crate::archive::file::{FileReader, ReadAt};
 use crate::archive::index::{ArchiveIndex, IndexEntry};
@@ -173,15 +173,6 @@ impl Read for EntryReader<'_> {
         }
 
         Ok(count)
-    }
-}
-
-/// The reader of an entry that cannot be read: it says why on the first read.
-struct Failing(Option<io::Error>);
-
-impl Read for Failing {
-    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-        Err(self.0.take().unwrap_or_else(unreadable))
     }
 }
 

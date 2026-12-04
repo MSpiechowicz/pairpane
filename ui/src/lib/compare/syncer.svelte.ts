@@ -6,11 +6,11 @@ import type { CompareStatus } from '$lib/ipc/bindings/CompareStatus';
 import type { SyncItem } from '$lib/ipc/bindings/SyncItem';
 import type { SyncRemoval } from '$lib/ipc/bindings/SyncRemoval';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
-import { isWritableArchive } from '$lib/panes/archive';
 import { parseMask } from '$lib/panes/mask';
 
 import {
   type Archives,
+  archivesOf,
   baseName,
   defaultAction,
   itemCount,
@@ -95,7 +95,7 @@ export class Syncer {
   #rows: SyncRow[] = [];
   #revision = $state(0);
   #counts = noCounts();
-  #archives: Archives = { left: false, right: false, leftReadOnly: false, rightReadOnly: false };
+  #archives: Archives = archivesOf({ kind: 'folder', path: '' }, { kind: 'folder', path: '' });
   /** The options the rows on the table were scanned with; `undefined` before the first scan. */
   #scanned = $state.raw<ScanOptions | undefined>();
   #id: CompareId | undefined;
@@ -258,13 +258,7 @@ export class Syncer {
       this.#clear();
       this.roots = roots;
       this.hidden = hidden;
-      const readOnly = (root: CompareRoot) => root.kind === 'archive' && !isWritableArchive(root.archive);
-      this.#archives = {
-        left: roots.left.kind === 'archive',
-        right: roots.right.kind === 'archive',
-        leftReadOnly: readOnly(roots.left),
-        rightReadOnly: readOnly(roots.right),
-      };
+      this.#archives = archivesOf(roots.left, roots.right);
       this.content = this.content && this.contentAllowed;
     }
   }

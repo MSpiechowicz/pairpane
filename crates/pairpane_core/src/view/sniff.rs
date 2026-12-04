@@ -84,7 +84,7 @@ fn by_magic(head: &[u8], name: &str) -> Option<ViewKind> {
 /// a tar. Any other gzip file (and a RAR, which is read by a program of the system and so only a pane opens) is bytes.
 fn archive(head: &[u8], name: &str) -> Option<ViewKind> {
     match kind::by_magic(head, name) {
-        Some(ArchiveFormat::Gz | ArchiveFormat::Rar) => Some(ViewKind::Binary),
+        Some(ArchiveFormat::Gz | ArchiveFormat::Rar | ArchiveFormat::Plugin) => Some(ViewKind::Binary),
         Some(format) => Some(ViewKind::Archive { format }),
         None if head.starts_with(&[0x1F, 0x8B]) => Some(ViewKind::Binary),
         None => None,

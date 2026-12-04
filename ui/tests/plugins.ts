@@ -33,6 +33,11 @@ export function viewerInfo(id: string, extensions: string[], over: Partial<Plugi
   return pluginInfo(id, { kind: 'viewer', width: 0, extensions, ...over });
 }
 
+/** An archive plugin file the backend lists: it reads the archives with one of `extensions`, read only, and adds the format `label`. */
+export function archiveInfo(id: string, extensions: string[], over: Partial<PluginInfo> = {}): PluginInfo {
+  return pluginInfo(id, { kind: 'archive', width: 0, extensions, ...over });
+}
+
 /** The session the backend opens for what a viewer plugin made: a text file of `size` bytes, UTF-8. */
 export const derivedOpened = (session: number, size = 0): ViewOpened => ({
   session,

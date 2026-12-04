@@ -18,7 +18,8 @@ use super::{ARCHIVE_SCAN, Compiled, MAX_ARCHIVE_RECORDS};
 
 /// The format of the archive file called `name`, when its entries are read here.
 pub(crate) fn format(name: &str) -> Option<ArchiveFormat> {
-    by_extension(name).filter(|format| !matches!(format, ArchiveFormat::Rar | ArchiveFormat::Gz))
+    by_extension(name)
+        .filter(|format| !matches!(format, ArchiveFormat::Rar | ArchiveFormat::Gz | ArchiveFormat::Plugin))
 }
 
 /// Reads the archive at `path` (below `root`, opened without following a link) and calls `found` with each entry that
@@ -38,6 +39,7 @@ pub(crate) fn scan(
     let input = Input {
         file: &file,
         path: None,
+        plugin: None,
     };
     let (mut seen, mut skipped) = (0_usize, 0_u64);
 

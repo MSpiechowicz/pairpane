@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use crate::archive::{self, ArchiveIndex, Fingerprint, Flow, HEAD_BYTES, IndexEntry, Input, PasswordFault, Selected};
+use crate::archive::{
+    self, ArchiveIndex, ArchivePlugin, Fingerprint, Flow, HEAD_BYTES, IndexEntry, Input, PasswordFault, Selected,
+};
 use crate::model::JobPhase;
 
 use super::control::Control;
@@ -67,19 +69,23 @@ pub struct ArchiveJob {
     /// (see [`Fingerprint::of`]). An index without it is not trusted: the job asks to open the archive again.
     pub fingerprint: Option<Fingerprint>,
     pub password: Option<Arc<archive::Password>>,
+    /// The plugin that reads the archive when `index` is of a format a plugin reads ([`ArchiveFormat::Plugin`]): the
+    /// engine never looks for one itself, so a job for such an archive without it cannot read the data.
+    pub plugin: Option<Arc<dyn ArchivePlugin>>,
 }
 
 impl PartialEq for ArchiveJob {
     fn eq(&self, other: &Self) -> bool {
         same(self.index.as_ref(), other.index.as_ref())
             && same(self.password.as_ref(), other.password.as_ref())
+            && same(self.plugin.as_ref(), other.plugin.as_ref())
             && self.fingerprint == other.fingerprint
     }
 }
 
 impl Eq for ArchiveJob {}
 
-fn same<T>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
+fn same<T: ?Sized>(a: Option<&Arc<T>>, b: Option<&Arc<T>>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -93,6 +99,7 @@ impl fmt::Debug for ArchiveJob {
             .field("index", &self.index.is_some())
             .field("fingerprint", &self.fingerprint.is_some())
             .field("password", &self.password.is_some())
+            .field("plugin", &self.plugin.is_some())
             .finish()
     }
 }
@@ -117,6 +124,7 @@ impl Run<'_> {
         let input = Input {
             file: &file,
             path: Some(&found.path),
+            plugin: source.plugin.as_deref(),
         };
         let password = source.password.as_deref();
 

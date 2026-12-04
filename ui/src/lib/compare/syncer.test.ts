@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { IpcFailure } from '$lib/ipc/transport';
 
 import { compareBackend, facts, finished, folder, MODIFIED, row, rows } from '../../../tests/compare';
-import { actions, ARCHIVE, paths, planned, RAR, ROOTS, setup, started } from '../../../tests/syncer';
+import { actions, ARCHIVE, paths, PLUGIN_ARCHIVE, planned, RAR, ROOTS, setup, started } from '../../../tests/syncer';
+import { whyNot } from './plan';
 import { Syncer } from './syncer.svelte';
 
 describe('Syncer scan', () => {
@@ -241,6 +242,26 @@ describe('Syncer actions', () => {
     expect(actions(s.syncer)).toEqual(['skip', 'toLeft', 'skip']);
     expect(s.syncer.choose(s.syncer.at(2)!, 'toRight')).toBe(false);
     expect(s.syncer.choose(s.syncer.at(2)!, 'toLeft')).toBe(true);
+  });
+
+  it.each(['left', 'right'] as const)('cannot point either way with an archive read by a plugin on the %s: every row is skipped', async (side) => {
+    const roots = { left: folder('/left'), right: folder('/right'), [side]: PLUGIN_ARCHIVE };
+    const s = setup({}, roots);
+    const scan = await started(s);
+    scan.emit(rows(row('lo', 'leftOnly', facts(), null), row('ro', 'rightOnly', null, facts()), row('ln', 'leftNewer')));
+    s.syncer.pickAll(true);
+
+    expect(actions(s.syncer)).toEqual(['skip', 'skip', 'skip']);
+    for (const index of [0, 1, 2]) {
+      expect(s.syncer.choose(s.syncer.at(index)!, 'toRight')).toBe(false);
+      expect(s.syncer.choose(s.syncer.at(index)!, 'toLeft')).toBe(false);
+      expect(s.syncer.choose(s.syncer.at(index)!, 'remove')).toBe(false);
+    }
+
+    s.syncer.chooseAll('toLeft');
+
+    expect(actions(s.syncer)).toEqual(['skip', 'skip', 'skip']);
+    expect(whyNot(row('ln', 'leftNewer'), 'toRight', s.syncer.archives)).toBe('Archives read by a plugin can be compared, not synchronized.');
   });
 
   it('are set for the picked rows that are shown; the rows that cannot go that way keep theirs', async () => {

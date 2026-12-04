@@ -37,6 +37,8 @@ pub enum PluginKind {
     Column,
     /// A view of the files the plugin declares extensions for, in the viewer and in Quick View.
     Viewer,
+    /// An archive format: the files the plugin declares extensions for open as read-only archives.
+    Archive,
 }
 
 /// One plugin file of the plugins folder, as the settings page lists it. Only fixed words and what the plugin says about
@@ -176,12 +178,12 @@ mod tests {
 
     #[test]
     fn the_kinds_are_the_words_of_the_page() {
-        let wire: Vec<_> = [PluginKind::Column, PluginKind::Viewer]
+        let wire: Vec<_> = [PluginKind::Column, PluginKind::Viewer, PluginKind::Archive]
             .into_iter()
             .map(|kind| serde_json::to_value(kind).expect("serializable"))
             .collect();
 
-        assert_eq!(wire, [json!("column"), json!("viewer")]);
+        assert_eq!(wire, [json!("column"), json!("viewer"), json!("archive")]);
     }
 
     #[test]

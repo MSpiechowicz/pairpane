@@ -32,6 +32,9 @@ pub enum Place {
     /// The one entry of a gzip file. Its size is only the `ISIZE` hint of the gzip trailer (the length modulo 4 GiB), so
     /// a reader must not insist on it.
     Gz,
+    /// An entry of an archive that a plugin reads: the position the plugin gave it in its own list, which is what its
+    /// `read` is asked for.
+    Plugin(u32),
 }
 
 /// One entry as its archive states it, before any rule is applied to it. The walkers of the formats make these and
@@ -158,6 +161,15 @@ impl<R: Read> Read for Declared<R> {
         self.left -= count as u64;
 
         Ok(count)
+    }
+}
+
+/// The reader of an entry that cannot be read: it says why on the first read.
+pub struct Failing(pub Option<io::Error>);
+
+impl Read for Failing {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(self.0.take().unwrap_or_else(unreadable))
     }
 }
 

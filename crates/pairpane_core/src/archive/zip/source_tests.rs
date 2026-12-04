@@ -54,6 +54,7 @@ fn only_the_wanted_entries_are_read_in_the_order_asked_and_a_stop_ends_it() {
         &Input {
             file: &bytes,
             path: None,
+            plugin: None,
         },
         &AtomicBool::new(false),
         None,
@@ -79,6 +80,7 @@ fn a_raised_cancel_flag_stops_the_source() {
         &Input {
             file: &bytes,
             path: None,
+            plugin: None,
         },
         &cancel,
         None,

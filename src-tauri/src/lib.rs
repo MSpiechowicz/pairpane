@@ -111,14 +111,16 @@ pub fn run() -> ExitCode {
             app.manage(commands::view::Viewer::default());
             app.manage(commands::thumbs::Thumbs::default());
             app.manage(commands::columns::Columns::default());
-            app.manage(commands::archives::Archives::default());
             // The plugins folder is in the config folder too. It is not read, and no plugin is compiled, until the page asks.
-            app.manage(commands::plugins::Plugins::new(
+            // Made before the archives, which look for the archive plugins in it.
+            let plugins = commands::plugins::Plugins::new(
                 app.path()
                     .app_config_dir()
                     .ok()
                     .map(|dir| dir.join(pairpane_core::plugins::PLUGINS_FOLDER)),
-            ));
+            );
+            app.manage(commands::archives::Archives::with_plugins(plugins.clone()));
+            app.manage(plugins);
             // Starts the runtime of the SFTP sites; without one the app runs and the remote commands refuse.
             app.manage(commands::remote::Remotes::start());
             app.manage(commands::find::Finder::default());

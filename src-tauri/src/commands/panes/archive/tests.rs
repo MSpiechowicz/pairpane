@@ -16,7 +16,7 @@ use crate::commands::archives::fixtures::{
 use crate::error::CommandError;
 
 /// Opens `dir` of `archive` in the left pane. The command answers once the listing is sent, so the events are all there.
-fn opened(
+pub(super) fn opened(
     panes: &Panes,
     archives: &Archives,
     archive: &str,
@@ -39,7 +39,13 @@ fn opened(
 }
 
 /// The events of a listing that succeeded.
-fn listed(panes: &Panes, archives: &Archives, archive: &str, dir: &str, show_hidden: bool) -> Vec<ListEvent> {
+pub(super) fn listed(
+    panes: &Panes,
+    archives: &Archives,
+    archive: &str,
+    dir: &str,
+    show_hidden: bool,
+) -> Vec<ListEvent> {
     let (result, events) = opened(panes, archives, archive, dir, show_hidden);
     result.expect("listed");
     assert!(matches!(events.last(), Some(ListEvent::Done { .. })), "{events:?}");
@@ -55,13 +61,13 @@ fn rejected(archives: &Archives, archive: &str, dir: &str) -> CommandError {
     result.expect_err("rejected")
 }
 
-fn message_of(error: &CommandError) -> String {
+pub(super) fn message_of(error: &CommandError) -> String {
     let value = serde_json::to_value(error).expect("serializable");
 
     value["message"].as_str().expect("a message").to_owned()
 }
 
-fn names_of(events: &[ListEvent]) -> Vec<(String, EntryKind)> {
+pub(super) fn names_of(events: &[ListEvent]) -> Vec<(String, EntryKind)> {
     events
         .iter()
         .flat_map(|event| match event {

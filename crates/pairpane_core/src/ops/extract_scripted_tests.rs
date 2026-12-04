@@ -99,6 +99,7 @@ fn listed(root: &std::path::Path, files: &[(&str, u64, bool)]) -> ArchiveJob {
         index: Some(Arc::new(builder.finish(false))),
         fingerprint: Some(Fingerprint::of(&path, &fs::metadata(&path).expect("the archive"))),
         password: None,
+        plugin: None,
     }
 }
 

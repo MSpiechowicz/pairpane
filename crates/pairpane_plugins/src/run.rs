@@ -1,8 +1,9 @@
 //! One bounded call into a plugin: a fresh store and instance, a memory budget, a deadline and a cancel flag.
 //!
 //! Every call gets its own store, so nothing a plugin leaves behind (memory, globals) reaches the next call or the next
-//! file. The ways a call can be stopped are decided from this module's own flags, never from the text of the error
-//! Wasmtime returns: a plugin or a Wasmtime message must not decide what the app says.
+//! file. The one exception is an archive session, which keeps one store for its calls on purpose (see [`call_in`]). The ways a call
+//! can be stopped are decided from this module's own flags, never from the text of the error Wasmtime returns: a plugin or a
+//! Wasmtime message must not decide what the app says.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -78,6 +79,8 @@ impl ResourceLimiter for Budget {
 pub(crate) struct CallState {
     budget: Budget,
     cancel: Arc<AtomicBool>,
+    /// The host-wide stop ([`crate::Host::stop`]), watched like `cancel`.
+    stop: Arc<AtomicBool>,
     deadline: Instant,
     timed_out: bool,
     cancelled: bool,
@@ -92,16 +95,10 @@ pub(crate) struct Call {
     pub fuel: usize,
 }
 
-/// Runs `run` with a fresh store under the limits of `call`; `run` instantiates a plugin in it (whichever world it is of)
-/// and calls into it. `cancel` is checked at every epoch tick, so a cancel stops a running plugin within about 10 ms.
-pub(crate) fn invoke<R>(
-    shared: &Shared,
-    call: &Call,
-    cancel: &Arc<AtomicBool>,
-    run: impl FnOnce(&mut Store<CallState>) -> wasmtime::Result<R>,
-) -> Result<R, Stop> {
-    let _running = shared.ticker.begin().ok_or(Stop::Failed)?;
-
+/// A store under the limits of `call` (its memory budget and its cancel flag, and the stop of the host). Nothing runs in
+/// it yet: [`call_in`] runs a call, and a session may run several in the one store, which is why the memory budget is for
+/// the store and not for a call. The deadline and the fuel are set by each [`call_in`], not here.
+pub(crate) fn new_store(shared: &Shared, call: &Call, cancel: &Arc<AtomicBool>) -> Store<CallState> {
     let mut store = Store::new(
         shared.engine(),
         CallState {
@@ -110,27 +107,61 @@ pub(crate) fn invoke<R>(
                 exceeded: false,
             },
             cancel: Arc::clone(cancel),
+            stop: Arc::clone(shared.stop()),
             deadline: Instant::now() + call.time,
             timed_out: false,
             cancelled: false,
         },
     );
     store.limiter(|state| &mut state.budget);
-    store.set_hostcall_fuel(call.fuel);
-    store.set_epoch_deadline(1);
     store.epoch_deadline_callback(on_tick);
 
-    match run(&mut store) {
+    store
+}
+
+/// Runs `run` in `store` under the time and fuel of `call` (its memory is not used here): the deadline is `call.time` from
+/// now and the host-call fuel is set anew, so each call of a store has limits of its own. `run` instantiates a plugin
+/// (whichever world it is of) or calls into an instance made earlier. `cancel` and the host's stop are checked at every
+/// epoch tick, so either stops a running plugin within about 10 ms.
+pub(crate) fn call_in<R>(
+    shared: &Shared,
+    store: &mut Store<CallState>,
+    call: &Call,
+    run: impl FnOnce(&mut Store<CallState>) -> wasmtime::Result<R>,
+) -> Result<R, Stop> {
+    let _running = shared.ticker.begin().ok_or(Stop::Failed)?;
+
+    let state = store.data_mut();
+    state.deadline = Instant::now() + call.time;
+    // A refusal of memory that an earlier call of the store coped with is not why this call fails.
+    state.budget.exceeded = false;
+    store.set_hostcall_fuel(call.fuel);
+    store.set_epoch_deadline(1);
+
+    match run(store) {
         Ok(value) => Ok(value),
         Err(_) => Err(why_stopped(store.data())),
     }
 }
 
-/// Called at each epoch tick while the plugin runs: stop it when the caller cancelled or its time is up.
+/// Runs `run` with a fresh store under the limits of `call`: [`new_store`] and one [`call_in`].
+pub(crate) fn invoke<R>(
+    shared: &Shared,
+    call: &Call,
+    cancel: &Arc<AtomicBool>,
+    run: impl FnOnce(&mut Store<CallState>) -> wasmtime::Result<R>,
+) -> Result<R, Stop> {
+    let mut store = new_store(shared, call, cancel);
+
+    call_in(shared, &mut store, call, run)
+}
+
+/// Called at each epoch tick while the plugin runs: stop it when the caller cancelled (or the host was stopped) or its
+/// time is up.
 fn on_tick(mut context: StoreContextMut<'_, CallState>) -> wasmtime::Result<UpdateDeadline> {
     let state = context.data_mut();
 
-    if state.cancel.load(Ordering::Relaxed) {
+    if state.cancel.load(Ordering::Relaxed) || state.stop.load(Ordering::Relaxed) {
         state.cancelled = true;
         return Ok(UpdateDeadline::Interrupt);
     }

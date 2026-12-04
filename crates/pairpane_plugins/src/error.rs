@@ -23,7 +23,7 @@ pub enum LoadError {
     /// The file is larger than [`crate::MAX_PLUGIN_BYTES`]; it was not compiled.
     TooBig,
     /// The file is not a WebAssembly component (garbage, text, or a plain core module), or it is not one of the
-    /// `pairpane:plugin/column` and `pairpane:plugin/viewer` worlds (it lacks their calls).
+    /// `pairpane:plugin/column`, `pairpane:plugin/viewer` and `pairpane:plugin/archive` worlds (it lacks their calls).
     NotAPlugin,
     /// The component imports something. Plugins get no imports: no file system, no clock, no network, no WASI.
     HasImports,
@@ -63,17 +63,26 @@ pub enum RunError {
     /// The text the plugin returned is longer than allowed (it is refused, not cut).
     TooLong,
     /// The plugin trapped, could not be set up, or was asked for something its kind does not do (a value from a viewer, a
-    /// view from a column).
+    /// view from a column, or a read from a plugin that is not an archive).
     Failed,
     /// The caller asked to stop (the app is shutting down); the call was interrupted at the next epoch tick.
     Cancelled,
-    /// The file is bigger than a viewer is handed (`Limits::max_view_input`); the plugin did not run.
+    /// The file is bigger than a viewer is handed (`Limits::max_view_input`), or the archive bigger than an archive plugin
+    /// is (`Limits::max_archive_input`); the plugin did not run.
     InputTooBig,
     /// What a viewer returned is bigger than allowed: a text over `Limits::max_view_text`, or a picture with a side over
     /// 16384 or more than `Limits::max_view_pixels` pixels. It is refused, not cut.
     OutputTooBig,
     /// The picture a viewer returned cannot be used: a side of 0, or pixels that are not `width * height * 4` bytes.
     BadPicture,
+    /// An archive plugin listed more entries than `Limits::max_archive_entries`.
+    TooManyEntries,
+    /// An archive plugin's list of entries cannot be used: a path that is empty or over 4096 bytes, or a file over
+    /// `Limits::max_archive_entry`.
+    BadListing,
+    /// An archive plugin returned an entry bigger than `Limits::max_archive_entry`. Only that read fails: the session is
+    /// still usable.
+    EntryTooBig,
 }
 
 impl fmt::Display for RunError {
@@ -87,6 +96,9 @@ impl fmt::Display for RunError {
             Self::InputTooBig => "the file is too big for the plugin",
             Self::OutputTooBig => "the plugin's view is too big",
             Self::BadPicture => "the plugin's picture is not usable",
+            Self::TooManyEntries => "the archive has too many entries for the plugin",
+            Self::BadListing => "the plugin's list of entries is not usable",
+            Self::EntryTooBig => "an entry is too big for the plugin",
         })
     }
 }

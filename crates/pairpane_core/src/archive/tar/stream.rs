@@ -216,7 +216,7 @@ fn open_as<'a>(
             reached,
             cancel,
         )),
-        ArchiveFormat::Zip | ArchiveFormat::Gz | ArchiveFormat::SevenZ | ArchiveFormat::Rar => {
+        ArchiveFormat::Zip | ArchiveFormat::Gz | ArchiveFormat::SevenZ | ArchiveFormat::Rar | ArchiveFormat::Plugin => {
             Err(unsupported("this is not a tar"))
         }
     }

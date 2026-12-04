@@ -39,7 +39,7 @@ use crate::archive::{
     unverified_password_error,
 };
 use crate::listing::platform;
-use crate::model::{ArchiveFormat, FileFacts, JobPhase};
+use crate::model::{FileFacts, JobPhase};
 
 use super::conflict::{Decision, free_entry_name};
 use super::extract::{ArchiveJob, changed, open_archive, watched};
@@ -150,6 +150,7 @@ impl Run<'_> {
         let input = Input {
             file: &archive,
             path: Some(&opened.path),
+            plugin: None,
         };
         let index = self.indexed(opened.name, source, &opened.print, &input, cancel)?;
         check_changeable(&index, inner)?;
@@ -410,7 +411,7 @@ impl Run<'_> {
 
 /// Refuses the archive of `index` when it cannot be rewritten (see the module's text) or has no folder `inner`.
 pub(super) fn check_changeable(index: &ArchiveIndex, inner: &str) -> Result<(), Stop> {
-    if matches!(index.format(), ArchiveFormat::Gz | ArchiveFormat::Rar) {
+    if !index.format().is_written() {
         return Err(refusal(io::ErrorKind::Unsupported, "this archive cannot be changed").into());
     }
     if index.truncated() {

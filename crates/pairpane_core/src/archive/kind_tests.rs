@@ -111,3 +111,21 @@ fn the_bytes_come_first_and_the_name_only_tells_a_tar_from_a_lone_compressed_fil
         assert_eq!(by_magic(head, name), format, "{name}");
     }
 }
+
+#[test]
+fn only_the_formats_that_are_written_are_written() {
+    for format in [Zip, Tar, TarGz, TarXz, TarZst, TarBz2, SevenZ] {
+        assert!(format.is_written(), "{format:?}");
+    }
+
+    for format in [Gz, Rar, Plugin] {
+        assert!(!format.is_written(), "{format:?}");
+    }
+}
+
+#[test]
+fn a_name_is_never_a_plugin_archive_and_no_bytes_make_it_one() {
+    assert_eq!(by_extension("a.fake"), None);
+    assert_eq!(detect("a.fake", b"PK\x03\x04"), None);
+    assert_eq!(by_magic(b"PK\x03\x04", "a.fake"), Some(Zip));
+}

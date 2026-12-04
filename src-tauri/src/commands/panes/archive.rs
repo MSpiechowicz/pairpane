@@ -25,6 +25,8 @@ use crate::commands::ops::failed;
 use crate::error::CommandResult;
 
 #[cfg(test)]
+mod plugin_tests;
+#[cfg(test)]
 mod tests;
 
 /// One `archive_open`, ready to run on a blocking thread.

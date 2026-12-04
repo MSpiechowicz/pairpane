@@ -27,7 +27,11 @@ fn listed(file: &dyn super::ReadAt, secret: Option<&Password>) -> io::Result<Vec
 
     records(
         ArchiveFormat::SevenZ,
-        &Input { file, path: None },
+        &Input {
+            file,
+            path: None,
+            plugin: None,
+        },
         &idle(),
         u64::MAX,
         secret,
@@ -231,6 +235,7 @@ fn an_entry_read_short_is_fine_and_a_stop_or_a_failing_visitor_ends_the_extracti
         &Input {
             file: &bytes,
             path: None,
+            plugin: None,
         },
         &idle(),
         None,
@@ -278,6 +283,7 @@ fn a_raised_cancel_flag_stops_indexing_and_one_raised_midway_stops_the_extractio
         &Input {
             file: &bytes,
             path: None,
+            plugin: None,
         },
         &raised,
         None,
@@ -292,6 +298,7 @@ fn a_raised_cancel_flag_stops_indexing_and_one_raised_midway_stops_the_extractio
         &Input {
             file: &bytes,
             path: None,
+            plugin: None,
         },
         &cancel,
         None,
@@ -335,6 +342,7 @@ fn encrypted_content_is_listed_and_needs_the_password_to_extract() {
             &Input {
                 file: &bytes,
                 path: None,
+                plugin: None,
             },
             &cancel,
             secret,
@@ -377,7 +385,8 @@ fn encrypted_headers_need_the_password_even_to_list() {
                 ArchiveFormat::SevenZ,
                 &Input {
                     file: &bytes,
-                    path: None
+                    path: None,
+                    plugin: None,
                 },
                 &idle(),
                 None

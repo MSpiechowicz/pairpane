@@ -1,8 +1,10 @@
-//! WebAssembly plugins for Pairpane: content columns and viewers.
+//! WebAssembly plugins for Pairpane: content columns, viewers and archive readers.
 //!
-//! A plugin is a WebAssembly component of one of two worlds in `wit/plugin.wit`. A `pairpane:plugin/column` plugin
+//! A plugin is a WebAssembly component of one of three worlds in `wit/plugin.wit`. A `pairpane:plugin/column` plugin
 //! describes one column and, for a file, gives the text of its cell. A `pairpane:plugin/viewer` plugin describes a view
-//! and the file name endings it shows, and for a whole file gives a text or a picture (RGBA pixels), or nothing. Which one
+//! and the file name endings it shows, and for a whole file gives a text or a picture (RGBA pixels), or nothing. A
+//! `pairpane:plugin/archive` plugin names the file endings it reads, lists a whole archive and then reads its entries one by
+//! one ([`Plugin::open_archive`], [`ArchiveSession::read`]). Which one
 //! a file is, is found when it is loaded ([`Info::kind`]). Loading and running is done by Wasmtime, in the app's own
 //! process.
 //!
@@ -24,6 +26,10 @@
 //!   cut) and kept as it is, because it is shown as the content of a file; its picture must have sides of 1 to 16384
 //!   pixels, at most 16 Mpx, and exactly as many bytes as its size says. The names, labels and file name endings it
 //!   describes itself with are checked and cleaned.
+//! - An archive session is the one case of an instance that lives for more than a call: one store for the listing and
+//!   the reads of one archive, each call with its own 10 s and host-call allowance and one memory budget for all of them
+//!   (the archive plus 96 MiB, at most 192 MiB). A failed call ends the session. An archive over 64 MiB is not handed
+//!   over, a listing is at most 20,000 entries, and an entry at most 64 MiB.
 //! - Failures are reported with the fixed texts of [`LoadError`] and [`RunError`]; nothing a plugin or Wasmtime says is
 //!   passed on.
 //!
@@ -31,6 +37,7 @@
 //! on a thread that may block. Compiled code is never cached on disk and never loaded from disk, so nothing here is
 //! `unsafe`.
 
+mod archive;
 mod bindings;
 mod engine;
 mod error;
@@ -46,9 +53,10 @@ mod tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 
+pub use archive::ArchiveSession;
 pub use engine::{Host, Plugin};
 pub use error::{LoadError, RunError, Unavailable};
 pub use types::{
-    Cell, Info, Kind, Limits, MAX_HEAD_BYTES, MAX_PLUGIN_BYTES, MAX_VIEW_INPUT, MAX_VIEW_PIXELS, MAX_VIEW_SIDE,
-    SortKey, SortKind, View,
+    ArchiveEntry, Cell, Info, Kind, Limits, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_ENTRY, MAX_ARCHIVE_INPUT, MAX_HEAD_BYTES,
+    MAX_PLUGIN_BYTES, MAX_VIEW_INPUT, MAX_VIEW_PIXELS, MAX_VIEW_SIDE, SortKey, SortKind, View,
 };

@@ -6,7 +6,7 @@ import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 import { Preferences } from '$lib/shell/preferences.svelte';
 
 import { fakeBackend } from '../../../tests/panes';
-import { hashOf, pluginAnswers, type PluginWorld, pluginInfo, viewerInfo } from '../../../tests/plugins';
+import { archiveInfo, hashOf, pluginAnswers, type PluginWorld, pluginInfo, viewerInfo } from '../../../tests/plugins';
 import WatchHost from '../../../tests/WatchHost.svelte';
 import { followPlugins, PluginCatalog } from './catalog.svelte';
 
@@ -347,6 +347,69 @@ describe('PluginCatalog: viewers', () => {
 
     expect(catalog.viewerFor('x.tar.gz', 1)?.id).toBe('archives');
     expect(catalog.viewerFor('x.gz', 1)?.id).toBe('aaa');
+  });
+});
+
+describe('PluginCatalog: archives', () => {
+  const ar = archiveInfo('ar', ['a', 'lib.a'], { label: 'Unix archive', name: 'Ar' });
+  const MIB = 1024 * 1024;
+
+  async function turnedOn(...plugins: ReturnType<typeof pluginInfo>[]) {
+    const { ipc } = backend({ plugins });
+    const catalog = new PluginCatalog();
+    await catalog.load(ipc);
+    await catalog.follow(ipc, plugins.map(refOf));
+
+    return catalog;
+  }
+
+  it('an archive plugin that is turned on is an archive plugin, and never a column or a viewer', async () => {
+    const catalog = await turnedOn(age, ar);
+
+    expect(catalog.columns.map((column) => column.column)).toEqual(['plugin:age']);
+    expect(catalog.viewers).toEqual([]);
+    expect(catalog.archives).toEqual([{ id: 'ar', label: 'Unix archive', name: 'Ar', extensions: ['a', 'lib.a'], plugin: refOf(ar) }]);
+  });
+
+  it('has none for one that is off or changed since it was turned on', async () => {
+    const { ipc } = backend({ plugins: [ar] });
+    const catalog = new PluginCatalog();
+    await catalog.load(ipc);
+
+    expect(catalog.archives).toEqual([]);
+    expect(catalog.archiveFor('x.a', 1)).toBeUndefined();
+    await catalog.follow(ipc, [{ id: 'ar', hash: hashOf('9') }]);
+    expect(catalog.archives).toEqual([]);
+  });
+
+  it('offers the plugin whose extension matches the name, and none for another name', async () => {
+    const catalog = await turnedOn(ar);
+
+    expect(catalog.archiveFor('Libc.A', 10)?.plugin).toEqual(refOf(ar));
+    expect(catalog.archiveFor('libc.b', 10)).toBeUndefined();
+    expect(catalog.archiveFor('.a', 10)).toBeUndefined();
+  });
+
+  it('offers none for an archive over 64 MiB, and one of exactly 64 MiB', async () => {
+    const catalog = await turnedOn(ar);
+
+    expect(catalog.archiveFor('x.a', 64 * MIB)).toBeDefined();
+    expect(catalog.archiveFor('x.a', 64 * MIB + 1)).toBeUndefined();
+  });
+
+  it('chooses by the longest extension, then by the lowest id', async () => {
+    const catalog = await turnedOn(ar, archiveInfo('aaa', ['a']));
+
+    expect(catalog.archiveFor('x.lib.a', 1)?.id).toBe('ar');
+    expect(catalog.archiveFor('x.a', 1)?.id).toBe('aaa');
+  });
+
+  it('never offers a name a built-in archive kind has', async () => {
+    const catalog = await turnedOn(archiveInfo('zippy', ['zip', 'tar.gz', 'x']));
+
+    expect(catalog.archiveFor('a.zip', 1)).toBeUndefined();
+    expect(catalog.archiveFor('a.TAR.GZ', 1)).toBeUndefined();
+    expect(catalog.archiveFor('a.x', 1)?.id).toBe('zippy');
   });
 });
 

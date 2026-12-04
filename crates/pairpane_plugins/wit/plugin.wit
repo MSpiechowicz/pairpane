@@ -16,3 +16,11 @@ world viewer {
   export describe: func() -> viewer-info;
   export view: func(name: string, data: list<u8>) -> option<output>;
 }
+
+world archive {
+  record archive-info { id: string, name: string, version: string, label: string, extensions: list<string> }
+  record archive-entry { path: string, is-dir: bool, size: u64, modified: option<s64> }
+  export describe: func() -> archive-info;
+  export entries: func(name: string, data: list<u8>) -> option<list<archive-entry>>;
+  export read: func(index: u32) -> option<list<u8>>;
+}

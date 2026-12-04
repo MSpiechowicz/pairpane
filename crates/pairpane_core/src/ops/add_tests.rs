@@ -73,6 +73,7 @@ pub(super) fn knows(text: Option<&str>) -> ArchiveJob {
         index: None,
         fingerprint: None,
         password: password(text),
+        plugin: None,
     }
 }
 

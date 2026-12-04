@@ -1,8 +1,9 @@
 # Plugins
 
-A plugin adds one column to the detailed view of the panes, or one view to the file viewer. It is a WebAssembly
-component. A **column** plugin gets, for a file, the name, the size and, if it asks for them, the first bytes, and it
-answers with a short text. A **viewer** plugin gets the name and the whole file, and answers with a text or a picture.
+A plugin adds one column to the detailed view of the panes, one view to the file viewer, or a read-only archive format. It
+is a WebAssembly component. A **column** plugin gets, for a file, the name, the size and, if it asks for them, the first bytes, and it
+answers with a short text. A **viewer** plugin gets the name and the whole file, and answers with a text or a picture. An **archive** plugin gets a whole archive and lists what is in it, and then gives the
+bytes of the entries that are asked for.
 This page is for people who write plugins, and ends with why plugins run inside the app.
 
 Plugins are off until you turn them on in **Settings > Plugins**, and a plugin file you did not choose is never run.
@@ -25,7 +26,7 @@ placeholders and links get an empty cell, and a file that cannot be read gets on
 
 ## The interface
 
-The interface is this WIT, `wit/plugin.wit` in the `pairpane_plugins` crate. It has two worlds, one for each kind of
+The interface is this WIT, `wit/plugin.wit` in the `pairpane_plugins` crate. It has three worlds, one for each kind of
 plugin. A plugin is built for exactly one of them:
 
 ```wit
@@ -47,6 +48,14 @@ world viewer {
   export describe: func() -> viewer-info;
   export view: func(name: string, data: list<u8>) -> option<output>;
 }
+
+world archive {
+  record archive-info { id: string, name: string, version: string, label: string, extensions: list<string> }
+  record archive-entry { path: string, is-dir: bool, size: u64, modified: option<s64> }
+  export describe: func() -> archive-info;
+  export entries: func(name: string, data: list<u8>) -> option<list<archive-entry>>;
+  export read: func(index: u32) -> option<list<u8>>;
+}
 ```
 
 - `describe` says who the plugin is. It runs once for each version of the file while the app runs.
@@ -58,7 +67,7 @@ world viewer {
   error. A cell with no key sorts last.
 - **Versioning.** The package is `pairpane:plugin@0.1.0`. A change that an existing plugin could not live with gets a
   new version number, and the app then refuses a plugin built for another one ("this file is not a Pairpane plugin")
-  rather than guess. A component that is neither the `column` nor the `viewer` world is refused the same way. While the major number is 0, a change of the minor number counts as such a change.
+  rather than guess. A component that is none of the `column`, `viewer` and `archive` worlds is refused the same way. While the major number is 0, a change of the minor number counts as such a change.
 
 ### Rules for what a plugin says
 
@@ -128,6 +137,106 @@ in all; if the first still runs by then, the file opens as hex (the plugin's own
 Nothing in the plugin's output can be searched, shown as hex or read in another encoding: it is the plugin's view of the
 file, and the file itself is still one button away.
 
+## Archive plugins
+
+An archive plugin teaches the app to open one more kind of archive, **read only**. A file with one of its extensions
+opens in a pane as a folder (Enter), and you can then:
+
+- browse it, with folders, sizes and times,
+- view an entry (F3),
+- copy or extract entries, or the whole archive, out of it (F5),
+- compare it against a folder.
+
+It does not do the rest. There is **no add, no pack, no rewrite, no password and no sync**, in either direction, and
+the UI offers none of them. **Search does not look inside** it. The file viewer and Quick View show the archive file
+itself as hex, as for any file the app takes for binary.
+
+**Input.** `entries` gets the archive's **name** (never the folder) and the **whole archive**, at most 64 MiB. A bigger
+archive is refused before a byte of it is read ("the archive is too big for the plugin"). The plugin has no imports, so
+it works on those bytes alone.
+
+**How it works.**
+
+- `entries` lists the archive: for each entry a `path` (with `/` between the parts), `is-dir`, `size` and `modified`
+  (milliseconds since 1970-01-01 UTC, or `none`). It answers `none` when it cannot read this archive. The size of a folder
+  is taken as 0.
+- `read(index)` gives the whole content of one entry. `index` is the place of the entry in the list that `entries`
+  returned, counting from 0. It reads the data `entries` was handed, so the plugin has to keep it (or what it needs of it)
+  between the two calls. It answers `none` when it cannot read that entry; only that entry then fails.
+- **One instance for each operation.** The app makes one instance for a listing, an extraction or a view, calls `entries`
+  and then `read` as often as needed on that same instance, and drops it at the end. Nothing is kept from one operation
+  to the next, so a plugin cannot count on any state it left. Each operation lists the archive again: the app compares
+  the new list with the one it showed, and the number of entries and the kind (folder or file) and size of each wanted
+  entry must be the same. If not, it refuses ("the plugin listed the archive differently; open it again"). A plugin must
+  therefore list a given archive the same way every time.
+- A call that fails (a trap, over time, over memory, stopped) ends the instance: the reads that follow fail without
+  entering the plugin. A `read` answer over 64 MiB fails that read only.
+
+**Extensions.** As for a viewer: the plugin lists the file name endings it reads in `extensions`, without the dot (1 to
+16 of them, by the rules in the table above). A name matches when its lowercase form ends with a dot and one of them, with
+something before the dot. Then:
+
+- Only plugins that are **turned on** count. With none on, nothing is built and an unknown name is just not an archive.
+- A name that a **built-in** format owns (`.zip`, `.jar`, `.tar`, `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`, `.tar.bz2`, `.7z`, `.rar` and `.gz`, with their short forms) always goes to the built-in
+  reader. An extension of a plugin that a built-in format owns is ignored.
+- When more than one plugin matches, the **longest matching extension** wins, and a tie goes to the **lowest id**.
+- If a plugin of the viewer kind has the same extension, Enter opens the archive and F3 shows the viewer.
+
+**Rules for the list.**
+
+| What | Rule |
+| --- | --- |
+| Entries | At most 20 000. More is refused, not cut. |
+| `path` | 1 to 4096 bytes. |
+| `size` of a file | At most 64 MiB. A folder's size is taken as 0. |
+| Names | The app checks and cleans every path as for any archive: a path that goes up (`..`), is absolute or is otherwise unsafe is not shown, and nothing is written outside the folder you extract to. |
+
+**Limits.**
+
+| What | Value |
+| --- | --- |
+| Input | The whole archive, at most 64 MiB, refused before it is read |
+| Time | 10 s for `entries`, 10 s for each `read`, 1 s for `describe` |
+| Entries | At most 20 000; a path 1 to 4096 bytes; a file at most 64 MiB |
+| Memory | min(archive + 96 MiB, 192 MiB) for the whole instance, counting what every call grows (it never shrinks) |
+| Data handed back to the app | 16 MiB for `entries`, 65 MiB for each `read`, 4 MiB for `describe` |
+| Calls at the same time | One plugin archive operation. A second one is refused ("a plugin is reading another archive; try again"). |
+
+An operation holds that place until it ends, so a long extraction makes the other plugin archives wait: they report
+busy for as long as it runs, also while it waits for your answer to a conflict question or is paused. Moreover, each
+operation lists the archive again (up to 10 s), so viewing many entries one by one from a big archive can be slow.
+
+**What the user sees when it goes wrong.** A failure is shown with a fixed text, as for the other kinds. The texts of
+the table above also apply (too long, too much memory, failed, stopped). These are the ones of this kind:
+
+| Text | When |
+| --- | --- |
+| the plugin cannot read this archive | `entries` answered `none`, or trapped, or the plugin failed in the listing. |
+| the plugin cannot read this entry | `read` answered `none`, or the plugin failed in it. Only that entry fails. |
+| the archive is too big for the plugin | The archive is over 64 MiB; the plugin did not run. |
+| the archive has too many entries for the plugin | `entries` listed more than 20 000. |
+| the plugin's list of entries is not usable | A path of 0 bytes or over 4096, or a file over 64 MiB. |
+| an entry is too big for the plugin | `read` returned over 64 MiB. Only that read fails. |
+| the plugin listed the archive differently; open it again | The second listing differs from the first (see above). |
+| a plugin is reading another archive; try again | Another plugin archive operation is running. |
+| the plugin is not enabled | The plugin was turned off after the archive was listed. |
+| the plugin has changed; enable it again | The plugin's file is not the one that was turned on. |
+| the plugin does not read archives | The plugin is not an archive plugin (a column or viewer plugin was asked to open an archive). |
+| this archive cannot be read here | Something that needs more than reading (a rewrite, a sync, a search inside) was asked of a plugin archive. |
+
+A plugin that is turned off, or whose file changed, is not run for an archive: the next open, view or extraction is
+refused, and an archive listed before is not shown from a cache. The text is "the plugin is not enabled" for one that
+is off and "the plugin has changed; enable it again" for one whose file changed. Turning a plugin off (or replacing
+its file) also stops an extraction that is running: the entry being read finishes, then the extraction ends with the
+same text, and the plugin is not entered again.
+
+**Trust.** The same sandbox and the same binding to the file's SHA-256 as for the other kinds. In addition, what a plugin
+lists is not believed: every path goes through the same checks as the paths of a zip or a tar, and the sizes and kinds
+of the list are compared with the second listing, as above. The data of each entry must be exactly the size the list
+declared for it: the app checks that, and an entry with fewer or more bytes fails. The plugin sees the whole archive, so
+turn on only plugins you trust with the files you open with them. The data of an entry is held in memory while it is copied, so one
+extraction can use about 192 MiB for the plugin plus up to 64 MiB for an entry.
+
 ## Limits
 
 | What | Column | Viewer |
@@ -148,7 +257,7 @@ file, and the file itself is still one button away.
 
 A batch of files for one plugin is at most 64 names, and the app stops a batch before the next file once it has used
 2 s or read 64 MiB (the first file always runs). Two column calls run at the same time at most, and one viewer call.
-Each viewer call has a fresh instance, as a column call has.
+Each viewer call has a fresh instance, as a column call has. The limits of an archive plugin are in its own section above.
 
 ## What the user sees when it goes wrong
 
@@ -157,7 +266,7 @@ A failure is shown with one of these fixed texts. Nothing the plugin or the engi
 | Text | When |
 | --- | --- |
 | the plugin file is too big | The file is over 16 MiB. It is not compiled. |
-| this file is not a Pairpane plugin | Not a WebAssembly component (garbage, text, a plain core module) or neither the `column` nor the `viewer` world. |
+| this file is not a Pairpane plugin | Not a WebAssembly component (garbage, text, a plain core module) or none of the `column`, `viewer` and `archive` worlds. |
 | the plugin asks for access the app does not give | The component has imports. |
 | the plugin describes itself in a way the app cannot use | `describe` broke a rule above. |
 | the plugin took too long | Over 500 ms for a value, over 2 s for a view, over 1 s for `describe`. |
@@ -355,6 +464,134 @@ wasm-tools component new target/wasm32-unknown-unknown/release/ppm_view.wasm -o 
 
 A `.ppm` file is binary to the app, so with the plugin on it opens as a picture by default. Do not build for
 `wasm32-wasip2` here either.
+
+## An example archive plugin (Rust)
+
+This plugin reads the Unix `ar` format (`.a` files, which are also the inside of a `.deb`). It is an example, **not built
+by CI**; check the `wit-bindgen` version against the current release. `Cargo.toml` is the same as for the column plugin
+(with another name, such as `ar-reader`). `wit/plugin.wit` is the WIT above, and `world: "archive"` selects the archive
+world. `src/lib.rs`:
+
+```rust
+wit_bindgen::generate!({ path: "wit/plugin.wit", world: "archive" });
+
+use std::cell::RefCell;
+
+const MAGIC: &[u8] = b"!<arch>\n";
+const HEADER: usize = 60;
+
+/// Where the data of one member is in the archive.
+struct Member {
+    start: usize,
+    len: usize,
+}
+
+thread_local! {
+    // What `entries` was handed, and the place of each member it listed: `read(index)` indexes the second.
+    static KEPT: RefCell<(Vec<u8>, Vec<Member>)> = RefCell::new((Vec::new(), Vec::new()));
+}
+
+struct ArReader;
+
+impl Guest for ArReader {
+    fn describe() -> ArchiveInfo {
+        ArchiveInfo {
+            id: "ar-reader".into(),
+            name: "Unix ar archive".into(),
+            version: "0.1.0".into(),
+            label: "ar".into(),
+            extensions: vec!["a".into()],
+        }
+    }
+
+    fn entries(_name: String, data: Vec<u8>) -> Option<Vec<ArchiveEntry>> {
+        let members = parse(&data)?;
+        let list = members
+            .iter()
+            .map(|(path, modified, member)| ArchiveEntry {
+                path: path.clone(),
+                is_dir: false,
+                size: member.len as u64,
+                modified: modified.map(|seconds| seconds.saturating_mul(1000)),
+            })
+            .collect();
+        let places = members.into_iter().map(|(_, _, member)| member).collect();
+
+        KEPT.with(|kept| *kept.borrow_mut() = (data, places));
+
+        Some(list)
+    }
+
+    fn read(index: u32) -> Option<Vec<u8>> {
+        KEPT.with(|kept| {
+            let kept = kept.borrow();
+            let member = kept.1.get(index as usize)?;
+
+            kept.0.get(member.start..member.start + member.len).map(<[u8]>::to_vec)
+        })
+    }
+}
+
+/// A fixed-width header field, without its trailing spaces.
+fn field(header: &[u8], from: usize, to: usize) -> &str {
+    std::str::from_utf8(&header[from..to]).unwrap_or("").trim_end()
+}
+
+/// The members of an `ar` archive: name, modification time in seconds and place. The symbol table (`/`) and the table of
+/// long names (`//`) are left out. The long-name forms are not decoded here.
+fn parse(data: &[u8]) -> Option<Vec<(String, Option<i64>, Member)>> {
+    if !data.starts_with(MAGIC) {
+        return None;
+    }
+
+    let mut members = Vec::new();
+    let mut at = MAGIC.len();
+
+    while at < data.len() {
+        let header = data.get(at..at + HEADER)?;
+        if &header[58..60] != b"`\n" {
+            return None;
+        }
+
+        let len = field(header, 48, 58).parse::<usize>().ok()?;
+        let start = at + HEADER;
+        let end = start.checked_add(len)?;
+        data.get(start..end)?;
+
+        let name = field(header, 0, 16);
+        if name != "/" && name != "//" {
+            let name = name.trim_end_matches('/');
+
+            if name.is_empty() {
+                return None;
+            }
+
+            let modified = field(header, 16, 28).parse::<i64>().ok();
+            members.push((name.to_string(), modified, Member { start, len }));
+        }
+
+        // A member starts on an even byte.
+        at = end + len % 2;
+    }
+
+    Some(members)
+}
+
+export!(ArReader);
+```
+
+Build it the same way as the column plugin, then copy `ar-reader.wasm` into the plugins folder (or use **Add plugin…**) and
+tick it:
+
+```sh
+cargo build --release --target wasm32-unknown-unknown
+wasm-tools component new target/wasm32-unknown-unknown/release/ar_reader.wasm -o ar-reader.wasm
+```
+
+With the plugin on, a `.a` file opens in a pane as a folder of its members. Do not build for `wasm32-wasip2` here either.
+It keeps the archive in a `thread_local`: the app makes one instance for each operation, so nothing is left over from
+another archive. Members whose names are stored in the `//` table (`/123`) or after the header (`#1/N`) show the stored form
+of the name: a full reader would look those names up.
 
 ## Why plugins run in the app's process
 

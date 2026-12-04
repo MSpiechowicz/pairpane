@@ -3,4 +3,4 @@
 /**
  * The archive formats whose entries are listed (by the viewer and by a pane that opens an archive).
  */
-export type ArchiveFormat = "zip" | "tar" | "tarGz" | "tarXz" | "tarZst" | "tarBz2" | "sevenZ" | "rar" | "gz";
+export type ArchiveFormat = "zip" | "tar" | "tarGz" | "tarXz" | "tarZst" | "tarBz2" | "sevenZ" | "rar" | "gz" | "plugin";
