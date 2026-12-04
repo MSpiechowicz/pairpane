@@ -222,11 +222,14 @@ fn an_opener_that_fails_is_told_with_a_fixed_text_that_holds_no_path() {
     assert_eq!(text, "the plugins folder could not be opened");
 }
 
+/// A named pipe at `path`, through the `mkfifo` tool: rustix has no `mknodat` on Apple systems.
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
-    use rustix::fs::{CWD, FileType, Mode};
-
-    rustix::fs::mknodat(CWD, path, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).expect("a pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "a pipe");
 }
 
 #[cfg(unix)]
