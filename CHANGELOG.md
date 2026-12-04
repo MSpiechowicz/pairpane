@@ -1,3 +1,10 @@
+# [0.50.0](https://github.com/MSpiechowicz/pairpane/compare/v0.49.0...v0.50.0) (2026-12-04)
+
+
+### Features
+
+* **plugins:** content columns from WebAssembly plugins (#30 part 1) (#110) ([48d161e](https://github.com/MSpiechowicz/pairpane/commit/48d161e655d6dac06671c9ad998d347d87be83f2)), closes [#30](https://github.com/MSpiechowicz/pairpane/issues/30) [#30](https://github.com/MSpiechowicz/pairpane/issues/30) [#30](https://github.com/MSpiechowicz/pairpane/issues/30)
+
 # [0.49.0](https://github.com/MSpiechowicz/pairpane/compare/v0.48.0...v0.49.0) (2026-12-04)
 
 
