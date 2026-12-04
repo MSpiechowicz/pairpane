@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Entry } from '$lib/ipc/bindings/Entry';
 
-import { viewOrder, type ViewOptions } from './order';
+import { isExtra, isPluginColumn, savedSort, viewOrder, type ViewOptions } from './order';
 import { entry } from '../../../tests/panes';
 
 const options = (extra: Partial<ViewOptions> = {}): ViewOptions => ({
@@ -145,5 +145,23 @@ describe('viewOrder by an extra column', () => {
       'c.jpg',
       undefined,
     ]);
+  });
+});
+
+describe('viewOrder by the column of a plugin', () => {
+  const entries = [entry('docs', 'dir'), entry('a'), entry('b'), entry('c'), entry('d')];
+  const keys: Record<string, number | string> = { a: 'pear', b: 'apple', d: 'zebra' };
+  const extraOf = (e: Entry) => keys[e.name];
+
+  it('sorts by the text or the number the plugin gave, the files it gave none for last whichever way it runs', () => {
+    expect(names(entries, viewOrder(entries, options({ column: 'plugin:fruit', extraOf })))).toEqual(['docs', 'b', 'a', 'd', 'c']);
+    expect(names(entries, viewOrder(entries, options({ column: 'plugin:fruit', desc: true, extraOf })))).toEqual(['docs', 'd', 'a', 'b', 'c']);
+  });
+
+  it('is an extra column that is not saved with the tab, so a restored tab is sorted by name', () => {
+    expect(isPluginColumn('plugin:fruit')).toBe(true);
+    expect(isPluginColumn('git')).toBe(false);
+    expect(isExtra('plugin:fruit')).toBe(true);
+    expect(savedSort('plugin:fruit', true)).toEqual({ sort: 'name', desc: false });
   });
 });

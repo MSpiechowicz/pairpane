@@ -1,0 +1,23 @@
+;; Answers "k" with a sort key chosen by the size: 1 NaN, 2 infinity, 3 the number 5, 4 a text of 300 bytes, 5 the text "abc".
+(data (i32.const 1500) "kabc")
+(func (export "value") (param $np i32) (param $nl i32) (param $size i64) (param $hp i32) (param $hl i32) (result i32)
+  (i32.store8 (i32.const 2048) (i32.const 1))
+  (i32.store (i32.const 2056) (i32.const 1500))
+  (i32.store (i32.const 2060) (i32.const 1))
+  (i32.store8 (i32.const 2064) (i32.const 1))
+  (i32.store8 (i32.const 2072) (i32.const 0))
+  (if (i64.eq (local.get $size) (i64.const 1)) (then (f64.store (i32.const 2080) (f64.div (f64.const 0) (f64.const 0)))))
+  (if (i64.eq (local.get $size) (i64.const 2)) (then (f64.store (i32.const 2080) (f64.div (f64.const 1) (f64.const 0)))))
+  (if (i64.eq (local.get $size) (i64.const 3)) (then (f64.store (i32.const 2080) (f64.const 5))))
+  (if (i64.eq (local.get $size) (i64.const 4))
+    (then
+      (memory.fill (i32.const 4096) (i32.const 97) (i32.const 300))
+      (i32.store8 (i32.const 2072) (i32.const 1))
+      (i32.store (i32.const 2080) (i32.const 4096))
+      (i32.store (i32.const 2084) (i32.const 300))))
+  (if (i64.eq (local.get $size) (i64.const 5))
+    (then
+      (i32.store8 (i32.const 2072) (i32.const 1))
+      (i32.store (i32.const 2080) (i32.const 1501))
+      (i32.store (i32.const 2084) (i32.const 3))))
+  (i32.const 2048))

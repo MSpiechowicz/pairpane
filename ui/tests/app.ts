@@ -10,11 +10,14 @@ import type { OpsEvent } from '$lib/ipc/bindings/OpsEvent';
 
 import App from '../src/App.svelte';
 import { archiveStart, entry, folderStart, remoteStart } from './panes';
+import { pluginAnswers } from './plugins';
 
 export type Answers = Record<string, (args: never) => unknown>;
 
 /** The test sends the listings of the panes and the job events; `invoke` is the mocked transport's. */
-export function appWorld(invoke: Mock, answers: Answers = {}) {
+export function appWorld(invoke: Mock, given: Answers = {}) {
+  // The plugins folder is empty unless a test says so.
+  const answers: Answers = { ...pluginAnswers(), ...given };
   const opens: { pane: string; emit: (event: ListEvent) => void }[] = [];
   let ops: (event: OpsEvent) => void = () => {};
   invoke.mockImplementation(async (name: string, args: { pane?: string; onEvent?: never }) => {

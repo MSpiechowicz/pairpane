@@ -42,6 +42,10 @@ import type { PairingShown } from './bindings/PairingShown';
 import type { PackFormat } from './bindings/PackFormat';
 import type { PackLevel } from './bindings/PackLevel';
 import type { PaneId } from './bindings/PaneId';
+import type { PluginInfo } from './bindings/PluginInfo';
+import type { PluginList } from './bindings/PluginList';
+import type { PluginOutcome } from './bindings/PluginOutcome';
+import type { PluginRef } from './bindings/PluginRef';
 import type { RenamePreview } from './bindings/RenamePreview';
 import type { RenameRule } from './bindings/RenameRule';
 import type { SavedConnectOutcome } from './bindings/SavedConnectOutcome';
@@ -171,6 +175,11 @@ export const commands = {
   columns_dimensions: cmd<{ path: string; names: string[] }, (Dimensions | null)[]>(),
   columns_checksum: cmd<{ path: string; name: string }, string>(),
   columns_git: cmd<{ path: string }, GitStatus>(),
+  columns_plugin: cmd<{ path: string; names: string[]; plugin: PluginRef }, (PluginOutcome | null)[]>(),
+  plugins_list: cmd<undefined, PluginList>(),
+  plugins_enable: cmd<{ enabled: PluginRef[] }, PluginRef[]>(),
+  plugins_add: cmd<undefined, PluginInfo | null>(),
+  plugins_open_folder: cmd<undefined, null>(),
   view_text: cmd<{ session: number; query: TextQuery }, TextWindow>(),
   view_search: cmd<{ session: number; query: SearchQuery; onProgress: EventSink<number> }, SearchHit | null>(),
   view_search_cancel: cmd<{ session: number }, null>(),

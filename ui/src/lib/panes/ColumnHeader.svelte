@@ -1,23 +1,27 @@
 <script lang="ts">
+  import { pluginCatalog } from '$lib/plugins/catalog.svelte';
   import { preferences } from '$lib/shell/preferences.svelte';
 
   import { COLUMNS, shows } from './columns';
+  import { displayName } from './format';
   import type { SortColumn } from './order';
   import type { PaneView } from './view.svelte';
 
   let { view }: { view: PaneView } = $props();
 
   /** `cell` names the column in the narrow layout, which keeps the name and the size only. */
-  const columns: { column: SortColumn; label: string; cell: string }[] = [{ column: 'name', label: 'Name', cell: 'nm' }, ...COLUMNS];
+  const columns: { column: SortColumn; label: string; cell: string; tip?: string }[] = [{ column: 'name', label: 'Name', cell: 'nm' }, ...COLUMNS];
 
-  const shown = $derived(columns.filter(({ column }) => shows(column, preferences.value)));
+  /** The columns the plugins that are turned on add, after the others; the tooltip says where the column comes from. */
+  const added = $derived(pluginCatalog.columns.map(({ column, label, name }) => ({ column, label: displayName(label), cell: 'pl', tip: `From plugin ${displayName(name)}` })));
+  const shown = $derived([...columns.filter(({ column }) => shows(column, preferences.value)), ...added]);
 </script>
 
 <div class="head" role="group" aria-label="Sort by">
   <span></span>
-  {#each shown as { column, label, cell } (column)}
+  {#each shown as { column, label, cell, tip } (column)}
     <div class={cell}>
-      <button type="button" onclick={() => view.sortBy(column)}>
+      <button type="button" title={tip} onclick={() => view.sortBy(column)}>
         {label}
         {#if column === view.column}
           <span class="arrow" aria-hidden="true">{view.desc ? '▼' : '▲'}</span>
@@ -78,7 +82,8 @@
     .dt,
     .dm,
     .ck,
-    .gt {
+    .gt,
+    .pl {
       display: none;
     }
   }

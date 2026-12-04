@@ -1,7 +1,11 @@
+import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 import type { Preferences as Saved } from '$lib/ipc/bindings/Preferences';
 import type { ThemeChoice } from '$lib/ipc/bindings/ThemeChoice';
 
 const THEMES: readonly ThemeChoice[] = ['system', 'light', 'dark'];
+
+/** The preferences that are an on or an off: all but the theme, which is a choice, and the plugins, which are a list. */
+export type Flag = Exclude<keyof Saved, 'theme' | 'plugins'>;
 
 /** What a user who never opened the settings has (the same as the backend's defaults). */
 export const DEFAULT_PREFERENCES: Readonly<Saved> = {
@@ -17,16 +21,30 @@ export const DEFAULT_PREFERENCES: Readonly<Saved> = {
   confirmTransfer: true,
   confirmQuitWithTransfers: true,
   checkUpdatesAtStart: true,
+  plugins: [],
 };
+
+/** The entries of a saved list of plugins that are an id and a hash, each a text; the backend checks the rest of their form. */
+function pluginRefs(value: unknown): PluginRef[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((item: unknown) => {
+    const { id, hash } = (item ?? {}) as Partial<Record<keyof PluginRef, unknown>>;
+
+    return typeof id === 'string' && typeof hash === 'string' ? [{ id, hash }] : [];
+  });
+}
 
 /** The saved preferences with whatever is not usable (a value of another type, an unknown theme) given its default. */
 function usable(saved: Partial<Record<keyof Saved, unknown>>): Saved {
   const theme = THEMES.find((choice) => choice === saved.theme) ?? DEFAULT_PREFERENCES.theme;
-  const preferences = { ...DEFAULT_PREFERENCES, theme };
+  const preferences = { ...DEFAULT_PREFERENCES, theme, plugins: pluginRefs(saved.plugins) };
 
   for (const key of Object.keys(DEFAULT_PREFERENCES) as (keyof Saved)[]) {
     const value = saved[key];
-    if (key !== 'theme' && typeof value === 'boolean') {
+    if (key !== 'theme' && key !== 'plugins' && typeof value === 'boolean') {
       Object.assign(preferences, { [key]: value });
     }
   }

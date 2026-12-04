@@ -21,7 +21,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::listing::platform::check_folder;
-use crate::model::{SavedPane, SavedState, SavedTab};
+use crate::model::{Preferences, SavedPane, SavedState, SavedTab};
 
 mod keys;
 mod named;
@@ -61,7 +61,8 @@ struct Header {
 /// `state` with everything unusable removed: tabs and favourites whose path is not a plain local absolute folder
 /// path, tabs beyond [`MAX_TABS`], favourites beyond [`MAX_HOTLIST`] and repeated favourites. The active tab of a pane
 /// stays active when it survives, else the next surviving tab (the last one when none follows) is. Saved searches are
-/// cleaned by [`searches::clean_searches`] and saved rename rules by [`renames::clean_renames`].
+/// cleaned by [`searches::clean_searches`], saved rename rules by [`renames::clean_renames`] and the turned-on plugins
+/// by `plugins::clean_refs`.
 pub fn clean(state: SavedState) -> SavedState {
     let mut seen = HashSet::new();
     let hotlist = state
@@ -79,8 +80,11 @@ pub fn clean(state: SavedState) -> SavedState {
         searches: searches::clean_searches(state.searches),
         renames: renames::clean_renames(state.renames),
         keys: keys::clean_keys(state.keys),
-        // Flags and a choice of three: nothing to clean.
-        preferences: state.preferences,
+        // Flags and a choice of three are nothing to clean; the turned-on plugins are.
+        preferences: state.preferences.map(|preferences| Preferences {
+            plugins: crate::plugins::clean_refs(preferences.plugins),
+            ..preferences
+        }),
     }
 }
 
@@ -255,5 +259,7 @@ mod searches_tests;
 
 #[cfg(test)]
 mod keys_tests;
+#[cfg(test)]
+mod plugins_tests;
 #[cfg(test)]
 mod renames_tests;

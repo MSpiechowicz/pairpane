@@ -1,4 +1,4 @@
-//! `dimensions` and `checksum` on files of a folder: what is read, what is refused and that nothing is followed.
+//! `dimensions`, `checksum` and `head` on files of a folder: what is read, what is refused and that nothing is followed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -7,7 +7,7 @@ use pretty_assertions::assert_eq;
 use crate::model::Dimensions;
 
 use super::fixtures::{jpeg_of, png, segment};
-use super::{HEAD_BYTES, MAX_CHECKSUM_BYTES, checksum, dimensions};
+use super::{HEAD_BYTES, MAX_CHECKSUM_BYTES, checksum, dimensions, head};
 
 fn folder_with(files: &[(&str, &[u8])]) -> tempfile::TempDir {
     let folder = tempfile::tempdir().expect("folder");
@@ -147,4 +147,61 @@ fn a_raised_cancel_flag_stops_the_checksum_and_a_folder_or_missing_name_is_refus
             "{error}"
         );
     }
+}
+
+#[test]
+fn a_head_is_the_whole_size_and_no_more_than_the_asked_first_bytes() {
+    let folder = folder_with(&[("ten", b"0123456789"), ("empty", b"")]);
+    let read = |name: &str, limit: usize| head(folder.path(), name, limit).expect("head");
+
+    assert_eq!(
+        read("ten", 4),
+        (10, b"0123".to_vec()),
+        "cut at the limit, the size is the file's"
+    );
+    assert_eq!(read("ten", 10), (10, b"0123456789".to_vec()));
+    assert_eq!(
+        read("ten", usize::MAX),
+        (10, b"0123456789".to_vec()),
+        "a limit past the end reads what there is"
+    );
+    assert_eq!(
+        read("ten", 0),
+        (10, Vec::new()),
+        "a limit of zero reads nothing but still says the size"
+    );
+    assert_eq!(read("empty", 8), (0, Vec::new()));
+}
+
+#[test]
+fn a_head_refuses_what_is_not_a_regular_file_with_a_text_that_holds_no_path() {
+    use crate::view::is_refusal;
+
+    let folder = folder_with(&[("a.txt", b"abc")]);
+    std::fs::create_dir(folder.path().join("dir")).expect("folder");
+
+    for name in ["dir", "../a.txt", "sub/a.txt", ""] {
+        let error = head(folder.path(), name, 8).expect_err(name);
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{name:?}");
+        assert!(is_refusal(&error), "{error}");
+        assert!(
+            !error.to_string().contains(&*folder.path().to_string_lossy()),
+            "{error}"
+        );
+    }
+
+    let missing = head(folder.path(), "missing", 8).expect_err("missing");
+    assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_head_does_not_follow_a_link() {
+    let folder = folder_with(&[("a.txt", b"abc")]);
+    std::os::unix::fs::symlink("a.txt", folder.path().join("link.txt")).expect("link");
+
+    let error = head(folder.path(), "link.txt", 8).expect_err("a link");
+
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
 }

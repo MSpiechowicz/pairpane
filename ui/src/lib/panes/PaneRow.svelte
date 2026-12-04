@@ -1,6 +1,7 @@
 <script lang="ts">
   import { type Mark, MARK_TEXT } from '$lib/compare/quick';
   import type { Entry } from '$lib/ipc/bindings/Entry';
+  import { pluginCatalog } from '$lib/plugins/catalog.svelte';
   import { preferences } from '$lib/shell/preferences.svelte';
   import { type Decoded, drawDecoded } from '$lib/viewer/decoded';
 
@@ -45,8 +46,8 @@
     tile?: boolean;
     /** The thumbnail to show in a tile in place of the icon. */
     thumb?: Decoded;
-    /** The Dimensions, Checksum and Git columns, as far as the settings show them; empty until the value arrives. */
-    extra?: { dimensions: Cell; checksum: Cell; git: Cell };
+    /** The Dimensions, Checksum and Git columns, as far as the settings show them, and a cell for each plugin column (in the order of the columns); empty until the value arrives. */
+    extra?: { dimensions: Cell; checksum: Cell; git: Cell; plugins?: readonly Cell[] };
   } = $props();
 
   const parts = $derived(entry ? splitName(entry) : undefined);
@@ -60,6 +61,7 @@
     dimensions: !plain && preferences.value.showDimensions,
     checksum: !plain && preferences.value.showChecksum,
     git: !plain && shows('git', preferences.value),
+    plugins: !plain,
   });
 
   /** The tooltip of a name: where a link points; in the brief and thumbnails layouts the whole name, which may be cut short. */
@@ -135,6 +137,11 @@
     {/if}
     {#if columns.git}
       <span class="gt {extra?.git.tone ?? ''}" title={extra?.git.tip}>{extra?.git.text}</span>
+    {/if}
+    {#if columns.plugins}
+      {#each pluginCatalog.columns as spec, at (spec.column)}
+        <span class="pl" title={extra?.plugins?.[at]?.tip}>{extra?.plugins?.[at]?.text}</span>
+      {/each}
     {/if}
   {/if}
 </div>
@@ -231,7 +238,7 @@
     background: var(--cursor-bg);
   }
 
-  .row.selected :is(.nm, .ex, .sz, .dt, .dm, .ck) {
+  .row.selected :is(.nm, .ex, .sz, .dt, .dm, .ck, .pl) {
     color: var(--accent);
   }
 
@@ -248,7 +255,8 @@
   .dt,
   .dm,
   .ck,
-  .gt {
+  .gt,
+  .pl {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -256,7 +264,8 @@
 
   .ex,
   .dt,
-  .dm {
+  .dm,
+  .pl {
     font-size: 12px;
     color: var(--dim);
   }
@@ -376,7 +385,8 @@
     .dt,
     .dm,
     .ck,
-    .gt {
+    .gt,
+    .pl {
       display: none;
     }
 

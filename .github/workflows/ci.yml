@@ -47,6 +47,8 @@ jobs:
       - run: cargo clippy -p pairpane_link --all-targets -- -D warnings
       # Remote sites (SSH and SFTP browsing), its own crate so the SSH stack stays out of the core.
       - run: cargo clippy -p pairpane_remote --all-targets -- -D warnings
+      # Content-column plugins (WebAssembly in the app's process), its own crate so Wasmtime stays out of the core.
+      - run: cargo clippy -p pairpane_plugins --all-targets -- -D warnings
 
   rust-test:
     name: Rust tests (${{ matrix.os }})
@@ -80,6 +82,8 @@ jobs:
       - run: cargo test -p pairpane_core
       # Pairs two endpoints on localhost; never the OS keychain, never the internet.
       - run: cargo test -p pairpane_link
+      # Builds test plugins from WebAssembly text and runs them under Wasmtime (native code: Cranelift on all three systems).
+      - run: cargo test -p pairpane_plugins
       # The real OpenSSH `sftp-server` for the upload tests (crates/pairpane_remote/src/tests/real_sftp.rs): the ubuntu runners
       # have no `/usr/lib/openssh/sftp-server` until this package is installed; macOS has `/usr/libexec/sftp-server`.
       - name: Install the OpenSSH SFTP server for the tests

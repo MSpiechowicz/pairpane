@@ -32,6 +32,7 @@
   import { followPreferences } from '$lib/panes/hidden.svelte';
   import { Hotlist } from '$lib/panes/hotlist.svelte';
   import { PaneTabs } from '$lib/panes/tabs.svelte';
+  import { followPlugins } from '$lib/plugins/catalog.svelte';
   import { Volumes } from '$lib/panes/volumes.svelte';
   import { Remote } from '$lib/remote/remote.svelte';
   import { reloadRemote } from '$lib/remote/transfer';
@@ -97,6 +98,7 @@
   });
   session.watch();
   followPreferences(panes);
+  followPlugins(ipc);
 
   const palette = new PaletteModel({
     folders: () => recentFolders([panes[active], panes[active === 'left' ? 'right' : 'left']]),

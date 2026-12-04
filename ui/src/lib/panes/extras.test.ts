@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { GitMark } from '$lib/ipc/bindings/GitMark';
 
 import { archiveStart, arrive, entry, fakeBackend, resultsStart } from '../../../tests/panes';
-import { extraTargetOf, gitCell, gitPlaceOf, NOTHING, severityOf, wantedExtras } from './extras';
+import { extraTargetOf, gitCell, gitPlaceOf, NOTHING, pluginCell, pluginSortKey, severityOf, wantedExtras } from './extras';
 import { Listing } from './listing.svelte';
 import { PaneTabs } from './tabs.svelte';
 import { THUMB_SIZE, targetOf } from './thumbs';
@@ -184,5 +184,58 @@ describe('the Git cell', () => {
     expect(severityOf(place, { marks: new Map() })).toBeUndefined();
     expect(severityOf(place, null)).toBeUndefined();
     expect(severityOf(place, { problem: 'x' })).toBeUndefined();
+  });
+});
+
+describe('wantedExtras: plugins', () => {
+  const age = { id: 'age', hash: 'a'.repeat(64) };
+  const words = { id: 'words', hash: 'b'.repeat(64) };
+  const none = { dimensions: false, checksum: false, git: false };
+
+  it('wants every file in view and near it for each plugin that is turned on, not folders and `..`, the rows in view first', async () => {
+    const view = await shown([entry('a'), entry('sub', 'dir'), entry('c'), entry('d')]); // rows 1 to 4 after `..`, row 2 is the folder
+
+    const wants = wantedExtras(view, { first: 3, last: 4 }, { first: 0, last: 5 }, { ...none, plugins: [age, words] });
+
+    expect(wants.plugins?.map(({ plugin }) => plugin)).toEqual([age, words]);
+    expect(wants.plugins?.map(({ targets }) => targets.map((target) => target.name))).toEqual([
+      ['c', 'a', 'd'],
+      ['c', 'a', 'd'],
+    ]);
+    expect(wants.dimensions).toEqual([]);
+  });
+
+  it('is nothing when no plugin is turned on and no column is shown', async () => {
+    const view = await shown();
+
+    expect(wantedExtras(view, { first: 0, last: 5 }, { first: 0, last: 5 }, { ...none, plugins: [] })).toBe(NOTHING);
+  });
+});
+
+describe('the cell of a plugin', () => {
+  const target = { key: 'k', folder: '/pics', name: 'a.jpg', picture: true };
+
+  it('is empty until the plugin has answered, and for a file it has no value for', () => {
+    expect(pluginCell(target, undefined)).toEqual({ text: '' });
+    expect(pluginCell(target, null)).toEqual({ text: '' });
+    expect(pluginCell(undefined, { text: '3 days' })).toEqual({ text: '' });
+  });
+
+  it('shows the text with the whole of it as the tooltip, written out where it holds a character that misleads', () => {
+    expect(pluginCell(target, { text: '3 days', sort: 3 })).toEqual({ text: '3 days', tip: '3 days' });
+    expect(pluginCell(target, { text: 'a\u202Eb' })).toEqual({ text: 'a⟨U+202E⟩b', tip: 'a⟨U+202E⟩b' });
+  });
+
+  it('is a dash with the reason when the plugin failed for the file', () => {
+    expect(pluginCell(target, { problem: 'the plugin took too long' })).toEqual({ text: '–', tip: 'the plugin took too long' });
+  });
+
+  it('sorts by what the plugin gave, and by nothing for a file with no value or a problem', () => {
+    expect(pluginSortKey({ text: 'x', sort: 7 })).toBe(7);
+    expect(pluginSortKey({ text: 'x', sort: 'pear' })).toBe('pear');
+    expect(pluginSortKey({ text: 'x' })).toBeUndefined();
+    expect(pluginSortKey({ problem: 'the plugin failed' })).toBeUndefined();
+    expect(pluginSortKey(null)).toBeUndefined();
+    expect(pluginSortKey(undefined)).toBeUndefined();
   });
 });

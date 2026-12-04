@@ -1,16 +1,16 @@
 <script lang="ts">
   import type { EditorSetting } from '$lib/ipc/bindings/EditorSetting';
-  import type { Preferences as Saved } from '$lib/ipc/bindings/Preferences';
   import { IpcFailure, type Transport } from '$lib/ipc/transport';
   import { displayName } from '$lib/panes/format';
   import { GIT_UNAVAILABLE } from '$lib/panes/git.svelte';
   import { isWindowsPlatform } from '$lib/panes/keys';
+  import PluginSettings from '$lib/plugins/PluginSettings.svelte';
   import type { ThemeChoice } from '$lib/ipc/bindings/ThemeChoice';
   import '$lib/ops/fields.css';
 
   import InboxSetting from './InboxSetting.svelte';
   import Modal from './Modal.svelte';
-  import { type Preferences } from './preferences.svelte';
+  import { type Flag, type Preferences } from './preferences.svelte';
 
   let {
     preferences,
@@ -54,9 +54,6 @@
 
     return () => (current = false);
   });
-
-  /** The preferences that are an on or an off (the theme is the one that is not). */
-  type Flag = Exclude<keyof Saved, 'theme'>;
 
   interface Toggle {
     flag: Flag;
@@ -122,6 +119,13 @@
       <legend>Columns</legend>
       {@render toggles(COLUMNS)}
     </fieldset>
+
+    {#if ipc !== undefined}
+      <fieldset class="group">
+        <legend>Plugins</legend>
+        <PluginSettings {preferences} {ipc} />
+      </fieldset>
+    {/if}
 
     <fieldset class="group">
       <legend>Files</legend>

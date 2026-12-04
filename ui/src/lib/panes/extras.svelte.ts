@@ -1,5 +1,7 @@
 import type { Dimensions } from '$lib/ipc/bindings/Dimensions';
+import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
+import { pluginCatalog } from '$lib/plugins/catalog.svelte';
 
 import {
   type Cell,
@@ -11,10 +13,11 @@ import {
   type GitPlace,
   pixelsOf,
 } from './extras';
-import { Lane, Wake } from './extrasLane';
+import { FAILED_WAIT_MS, Lane, runBatch, Wake } from './extrasLane';
 import { GitFolders } from './git.svelte';
 import { Kept } from './kept.svelte';
-import type { ExtraColumn } from './order';
+import { type ExtraColumn, isPluginColumn, type PluginColumn } from './order';
+import { PluginValues } from './pluginValues.svelte';
 
 /** How many names one request for dimensions holds at the most (the backend refuses more). */
 export const MAX_NAMES = 512;
@@ -23,18 +26,18 @@ const MAX_KEPT = 2000;
 /** How many requests of a kind are out at once. The backend has four threads for them all, and the checksum of a big file takes a while. */
 const DIMENSION_BATCHES = 2;
 const CHECKSUMS = 2;
-/** How long a file that could not be read for a passing reason waits before it is asked about again (if it is still wanted). */
-const FAILED_WAIT_MS = 10_000;
 
 export interface ExtraOptions {
   max?: number;
   checksums?: number;
   /** How long what git said about a folder holds, in milliseconds. */
   gitTtl?: number;
+  /** The plugin a plugin column belongs to (`undefined`: it is not turned on); the plugins the app has turned on, by default. */
+  pluginOf?: (column: PluginColumn) => PluginRef | undefined;
 }
 
 /**
- * The values of the extra columns of one pane: the size of the pictures in pixels, and the SHA-256 of the files. The pane
+ * The values of the extra columns of one pane: the size of the pictures in pixels, and the SHA-256 of the files, and what the plugins say of the files. The pane
  * says what it wants ({@link want}, the rows in view first, only for the columns that are shown); the sizes of the
  * pictures of a folder are asked for in one request (up to {@link MAX_NAMES} names), the checksums one file at a time and
  * two at once at the most, which waits when the backend is busy, longer each time, and stops asking after too many busy
@@ -42,7 +45,8 @@ export interface ExtraOptions {
  * answer is kept in a bounded cache until it is the least recently wanted. A file that has no checksum (too big, not on
  * this computer) or no dimensions is kept as such, so it is not asked for again until it changes. A request that fails
  * for a passing reason is not kept: its files wait a while and are asked for again if still wanted. Nothing is asked for
- * inside an archive. The git status of the folders in view is {@link git}'s (it asks a folder at a time).
+ * inside an archive. The git status of the folders in view is {@link git}'s (it asks a folder at a time); the plugins'
+ * values are {@link PluginValues}'.
  */
 export class Extras {
   /** The git status of the folders the pane shows items of. */
@@ -52,6 +56,8 @@ export class Extras {
   readonly #checksums: Kept<Checksum>;
   readonly #dimensionLane = new Lane(DIMENSION_BATCHES);
   readonly #checksumLane: Lane;
+  readonly #plugins: PluginValues;
+  readonly #pluginOf: (column: PluginColumn) => PluginRef | undefined;
   /** What is asked for, in the order to ask: what the pane wants that is not kept yet. */
   #dimensionQueue: readonly ExtraTarget[] = [];
   #checksumQueue: readonly ExtraTarget[] = [];
@@ -60,8 +66,10 @@ export class Extras {
 
   readonly #ipc: Transport;
 
-  constructor(ipc: Transport, { max = MAX_KEPT, checksums = CHECKSUMS, gitTtl }: ExtraOptions = {}) {
+  constructor(ipc: Transport, { max = MAX_KEPT, checksums = CHECKSUMS, gitTtl, pluginOf = (column) => pluginCatalog.refOf(column) }: ExtraOptions = {}) {
     this.#ipc = ipc;
+    this.#plugins = new PluginValues(ipc, () => this.#pump());
+    this.#pluginOf = pluginOf;
     this.git = new GitFolders(ipc, { ttl: gitTtl });
     this.#dimensions = new Kept(max);
     this.#checksums = new Kept(max);
@@ -70,13 +78,15 @@ export class Extras {
 
   /**
    * What the cells of an item show: nothing for a value that has not arrived (or does not exist for it). `target` is the
-   * item as a file, `place` as anything that has a git status.
+   * item as a file, `place` as anything that has a git status; `plugins` are the plugins whose columns are shown, and
+   * `plugins` of the answer has a cell for each, in that order.
    */
-  cells(target: ExtraTarget | undefined, place?: GitPlace): Record<ExtraColumn, Cell> {
+  cells(target: ExtraTarget | undefined, place?: GitPlace, plugins: readonly PluginRef[] = []): { dimensions: Cell; checksum: Cell; git: Cell; plugins: Cell[] } {
     return {
       dimensions: dimensionsCell(target, target && this.#dimensions.get(target.key)),
       checksum: checksumCell(target, target && this.#checksums.get(target.key)),
       git: this.git.cell(place),
+      plugins: plugins.map((plugin) => this.#plugins.cell(plugin, target)),
     };
   }
 
@@ -88,6 +98,11 @@ export class Extras {
 
     if (target === undefined) {
       return undefined;
+    }
+
+    if (isPluginColumn(column)) {
+      const plugin = this.#pluginOf(column);
+      return plugin && this.#plugins.sortKey(plugin, target);
     }
 
     if (column === 'dimensions') {
@@ -102,7 +117,7 @@ export class Extras {
    * Sets what the pane wants now, the most wanted first. What it wanted before and has not been asked for yet is
    * dropped; a request already out is let be, and its answer kept. What is kept already is not asked for again.
    */
-  want({ dimensions, checksums, git, reloads }: ExtraWants) {
+  want({ dimensions, checksums, plugins = [], git, reloads }: ExtraWants) {
     const now = Date.now();
 
     this.git.want(git, reloads);
@@ -110,12 +125,13 @@ export class Extras {
     this.#checksumQueue = checksums.filter((target) => !this.#checksums.wanted(target.key));
     this.#dimensionLane.retarget(this.#dimensionQueue, now);
     this.#checksumLane.retarget(this.#checksumQueue, now);
+    this.#plugins.want(plugins, now);
     this.#pump();
   }
 
   #pump() {
     const now = Date.now();
-    const next = [this.#askDimensions(now), this.#askChecksums(now)].filter((time) => time !== undefined);
+    const next = [this.#askDimensions(now), this.#askChecksums(now), this.#plugins.drain(now)].filter((time) => time !== undefined);
 
     // A lane that waits for its time: the queues are looked at again then.
     if (next.length > 0) {
@@ -143,33 +159,17 @@ export class Extras {
    * backend says `null` for a name it has none of); a call that failed keeps nothing, and the names wait a while.
    */
   async #loadDimensions(batch: readonly ExtraTarget[]) {
-    const lane = this.#dimensionLane;
-    lane.start(batch);
-
-    let answer: (Dimensions | null)[] | 'busy' | 'failed';
-    try {
-      const found: unknown = await this.#ipc.invoke('columns_dimensions', { path: batch[0].folder, names: batch.map((target) => target.name) });
-      answer = Array.isArray(found) ? (found as (Dimensions | null)[]) : 'failed';
-    } catch (error) {
-      answer = IpcFailure.from(error).code === 'busy' ? 'busy' : 'failed';
-    }
-
-    lane.finish(batch);
-
-    const now = Date.now();
-    if (answer === 'busy') {
-      lane.busy(now, this.#dimensionQueue);
-    } else if (answer === 'failed') {
-      lane.answered(now);
-      batch.forEach((target) => lane.delay(target.key, now + FAILED_WAIT_MS));
-    } else {
-      lane.answered(now);
-      batch.forEach((target, index) => this.#dimensions.set(target.key, answer[index] ?? null));
+    const names = batch.map((target) => target.name);
+    const keep = (found: (Dimensions | null)[]) => {
+      batch.forEach((target, index) => this.#dimensions.set(target.key, found[index] ?? null));
       // Answered: they leave the queue, so that a value the cache has to drop again is not asked for in a loop.
       const done = new Set(batch.map((target) => target.key));
       this.#dimensionQueue = this.#dimensionQueue.filter((target) => !done.has(target.key));
-    }
+    };
 
+    const call = () => this.#ipc.invoke('columns_dimensions', { path: batch[0].folder, names });
+
+    await runBatch(this.#dimensionLane, batch, () => this.#dimensionQueue, FAILED_WAIT_MS, call, keep);
     this.#pump();
   }
 

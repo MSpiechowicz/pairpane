@@ -25,6 +25,8 @@ pairpane_core = { path = "../crates/pairpane_core" }
 pairpane_link = { path = "../crates/pairpane_link" }
 # SFTP sites (commands/remote); it owns its own async runtime, and every call blocks.
 pairpane_remote = { path = "../crates/pairpane_remote" }
+# Content-column plugins (commands/plugins): WebAssembly components run in the app's own process, inside Wasmtime's sandbox.
+pairpane_plugins = { path = "../crates/pairpane_plugins" }
 tokio.workspace = true
 qrcodegen.workspace = true
 # `generate_context!` embeds the `plugins` section of `tauri.conf.json` as `serde_json` values.
@@ -71,6 +73,8 @@ objc2-foundation.workspace = true
 [dev-dependencies]
 # An SSH server in this process for the tests of the remote commands.
 pairpane_remote = { path = "../crates/pairpane_remote", features = ["test-server"] }
+# Plugins made from WebAssembly text for the tests of the plugin commands.
+pairpane_plugins = { path = "../crates/pairpane_plugins", features = ["test-support"] }
 # Pictures to make thumbnails of (tests/thumb_helper.rs), encoded by the same crate that decodes them.
 image.workspace = true
 tempfile.workspace = true

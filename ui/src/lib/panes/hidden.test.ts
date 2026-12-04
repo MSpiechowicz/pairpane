@@ -2,9 +2,11 @@ import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { describe, expect, it } from 'vitest';
 
+import { PluginCatalog } from '$lib/plugins/catalog.svelte';
 import { Preferences } from '$lib/shell/preferences.svelte';
 
 import { arrive, fakeBackend } from '../../../tests/panes';
+import { hashOf, pluginAnswers, pluginInfo } from '../../../tests/plugins';
 import WatchHost from '../../../tests/WatchHost.svelte';
 import { followPreferences } from './hidden.svelte';
 import { PaneTabs } from './tabs.svelte';
@@ -91,5 +93,56 @@ describe('followPreferences', () => {
 
     expect([panes.left.view.column, panes.left.view.desc]).toEqual(['size', true]);
     expect(panes.right.view.column).toBe('ext');
+  });
+});
+
+describe('followPreferences: the columns of plugins', () => {
+  it('sorts a pane by name once the plugin of the column it was sorted by is turned off, and brings the sort back when it is turned on again', () => {
+    const backend = fakeBackend();
+    const preferences = new Preferences();
+    const catalog = new PluginCatalog();
+    const plugin = { id: 'age', hash: 'a'.repeat(64) };
+    catalog.list = { available: true, plugins: [{ ...plugin, file: 'age.wasm', name: 'Age', version: '1', label: 'Age', width: 90, headBytes: 0, sort: 'number' }] };
+    catalog.enabled = [plugin];
+    const panes = { left: new PaneTabs(backend.ipc, 'left'), right: new PaneTabs(backend.ipc, 'right') };
+    panes.left.view.restoreSort('plugin:age', true);
+    render(WatchHost, { start: () => followPreferences(panes, preferences, () => catalog.columns) });
+    flushSync();
+    expect([panes.left.view.column, panes.left.view.desc]).toEqual(['plugin:age', true]);
+
+    catalog.enabled = [];
+    flushSync();
+    expect(panes.left.view.column).toBe('name');
+
+    catalog.enabled = [plugin];
+    flushSync();
+    expect([panes.left.view.column, panes.left.view.desc]).toEqual(['plugin:age', true]);
+  });
+
+  it('keeps the column and the sort by it when listing the plugins folder again fails', async () => {
+    const backend = fakeBackend(pluginAnswers({ plugins: [pluginInfo('age', { sort: 'number' })] }));
+    const catalog = new PluginCatalog();
+    await catalog.follow(backend.ipc, [{ id: 'age', hash: hashOf('a') }]);
+    const panes = { left: new PaneTabs(backend.ipc, 'left'), right: new PaneTabs(backend.ipc, 'right') };
+    panes.left.view.restoreSort('plugin:age', true);
+    render(WatchHost, { start: () => followPreferences(panes, new Preferences(), () => catalog.columns) });
+    flushSync();
+
+    await catalog.load({ invoke: () => Promise.reject({ code: 'busy', message: 'busy' }) } as never);
+    flushSync();
+
+    expect(catalog.failure).toBe('busy');
+    expect(catalog.columns).toHaveLength(1);
+    expect([panes.left.view.column, panes.left.view.desc]).toEqual(['plugin:age', true]);
+  });
+
+  it('sorts by name a pane sorted by the column of a plugin that is not turned on (a restored tab)', () => {
+    const backend = fakeBackend();
+    const panes = { left: new PaneTabs(backend.ipc, 'left'), right: new PaneTabs(backend.ipc, 'right') };
+    panes.right.view.restoreSort('plugin:gone', false);
+    render(WatchHost, { start: () => followPreferences(panes, new Preferences(), () => []) });
+    flushSync();
+
+    expect(panes.right.view.column).toBe('name');
   });
 });

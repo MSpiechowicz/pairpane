@@ -1,0 +1,10 @@
+package pairpane:plugin@0.1.0;
+
+world column {
+  enum sort-kind { none, number, text }
+  record info { id: string, name: string, version: string, label: string, width: u16, head-bytes: u32, sort: sort-kind }
+  variant sort-key { number(f64), text(string) }
+  record cell { text: string, sort: option<sort-key> }
+  export describe: func() -> info;
+  export value: func(name: string, size: u64, head: list<u8>) -> option<cell>;
+}

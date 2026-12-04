@@ -4,11 +4,15 @@ import { vi } from 'vitest';
 import type { CommandName } from '$lib/ipc/commands';
 import type { Transport } from '$lib/ipc/transport';
 
+import { pluginAnswers } from './plugins';
+
 /**
  * A transport that remembers the channel of every call of `start` (`started`; `emit` sends an event on it). The calls get the
- * ids 1, 2, ...; `answers` decides what the other commands do (`null` by default); `calls` has the arguments of every call of a command.
+ * ids 1, 2, ...; `given` decides what the other commands do (`null` by default, but for the plugins folder, which is empty); `calls` has the arguments of every call of a command.
  */
-export function channelBackend<Args, Event>(start: CommandName, answers: Partial<Record<CommandName, (args: never) => unknown>> = {}) {
+export function channelBackend<Args, Event>(start: CommandName, given: Partial<Record<CommandName, (args: never) => unknown>> = {}) {
+  // The plugins folder is empty unless a test says so.
+  const answers: Partial<Record<CommandName, (args: never) => unknown>> = { ...pluginAnswers(), ...given };
   const started: { args: Args; emit: (event: Event) => void }[] = [];
   const invoke = vi.fn(async (name: CommandName, args: { onEvent?: (event: Event) => void }) => {
     if (name === start) {

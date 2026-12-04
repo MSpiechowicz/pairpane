@@ -31,6 +31,14 @@
 //! A cloud placeholder (OneDrive, iCloud "dataless") is neither read nor hashed, since reading it downloads the whole file
 //! (`placeholder.rs`): it has no dimensions, and its checksum is refused. The check is on the attributes, before the open
 //! and again on the open handle.
+//!
+//! # Heads for plugins
+//!
+//! [`head`] is the one read that serves a plugin column (`pairpane_plugins`): the size of a file and its first bytes, as
+//! many as the plugin declared. It is the exception to the rule above that the app's own process does only bounded work
+//! on a small prefix: the plugin runs inside the app, in a sandbox that has no access to anything but these bytes, and
+//! what it is given is bounded by the cap the caller passes. The file is opened by the same checks as the rest here
+//! (a regular file that is on this computer, no link followed).
 
 mod header;
 mod heif;
@@ -93,6 +101,22 @@ pub fn dimensions(folder: &Path, name: &str) -> Option<Dimensions> {
     let head = file.read_at(0, wanted).ok()?;
 
     header::from_head(&head)
+}
+
+/// The size of the regular file `name` of `folder`, and its first `limit` bytes (fewer for a smaller file, none for a
+/// `limit` of zero), for a plugin column (see the module). A name that is not a regular file on this computer is refused
+/// (`InvalidInput`, with a fixed text), as are the others that [`open_local`] refuses. The size is the whole file's, not
+/// the head's.
+pub fn head(folder: &Path, name: &str, limit: usize) -> io::Result<(u64, Vec<u8>)> {
+    let (file, meta) = open_local(folder, name)?;
+    let size = meta.len();
+
+    // Only as much as the file has is made room for, whatever the limit is.
+    let wanted = usize::try_from(size).map_or(limit, |size| size.min(limit));
+    let mut bytes = Vec::with_capacity(wanted);
+    file.take(wanted as u64).read_to_end(&mut bytes)?;
+
+    Ok((size, bytes))
 }
 
 /// The SHA-256 of the regular file `name` of `folder` as lowercase hex. A file over [`MAX_CHECKSUM_BYTES`] is refused

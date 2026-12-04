@@ -11,7 +11,7 @@ const script = join(repoRoot, 'scripts', 'set-version.ts');
 
 const TOML = `# Workspace root
 [workspace]
-members = ["crates/pairpane_core", "crates/pairpane_link", "crates/pairpane_remote", "src-tauri"]
+members = ["crates/pairpane_core", "crates/pairpane_link", "crates/pairpane_remote", "crates/pairpane_plugins", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"   # keep me
@@ -37,6 +37,10 @@ version = "0.1.0"
 
 [[package]]
 name = "pairpane_remote"
+version = "0.1.0"
+
+[[package]]
+name = "pairpane_plugins"
 version = "0.1.0"
 
 [[package]]
@@ -75,6 +79,7 @@ describe('set-version', () => {
       LOCK.replace('"pairpane_core"\nversion = "0.1.0"', '"pairpane_core"\nversion = "1.2.3"')
         .replace('"pairpane_link"\nversion = "0.1.0"', '"pairpane_link"\nversion = "1.2.3"')
         .replace('"pairpane_remote"\nversion = "0.1.0"', '"pairpane_remote"\nversion = "1.2.3"')
+        .replace('"pairpane_plugins"\nversion = "0.1.0"', '"pairpane_plugins"\nversion = "1.2.3"')
         .replace('"pairpane_app"\nversion = "0.1.0"', '"pairpane_app"\nversion = "1.2.3"'),
     );
     expect(lock).toContain('name = "serde"\nversion = "0.1.0"');
@@ -82,6 +87,7 @@ describe('set-version', () => {
     expect(out).toContain('Cargo.lock pairpane_core: 0.1.0 -> 1.2.3');
     expect(out).toContain('Cargo.lock pairpane_link: 0.1.0 -> 1.2.3');
     expect(out).toContain('Cargo.lock pairpane_remote: 0.1.0 -> 1.2.3');
+    expect(out).toContain('Cargo.lock pairpane_plugins: 0.1.0 -> 1.2.3');
     expect(out).toContain('Cargo.lock pairpane_app: 0.1.0 -> 1.2.3');
   });
 

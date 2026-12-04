@@ -1,0 +1,27 @@
+[package]
+name = "pairpane_plugins"
+description = "WebAssembly content-column plugins for Pairpane: loads a component with no imports and runs it under memory, time and output limits (no Tauri dependency)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Test plugins made from WebAssembly text (`pairpane_plugins::testing`), for the tests of the app.
+test-support = ["dep:wat", "dep:wit-component", "dep:wit-parser"]
+
+[dependencies]
+wasmtime.workspace = true
+wat = { workspace = true, optional = true }
+wit-component = { workspace = true, optional = true }
+wit-parser = { workspace = true, optional = true }
+
+[dev-dependencies]
+wat.workspace = true
+wit-component.workspace = true
+wit-parser.workspace = true
+
+[lints]
+workspace = true

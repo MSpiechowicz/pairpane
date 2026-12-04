@@ -193,7 +193,7 @@ impl Columns {
 }
 
 /// A name is one plain name that fits, inside `folder`.
-fn checked(folder: &std::path::Path, name: &str) -> CommandResult<()> {
+pub(super) fn checked(folder: &std::path::Path, name: &str) -> CommandResult<()> {
     if !name_fits(name) {
         return Err(names_too_large());
     }

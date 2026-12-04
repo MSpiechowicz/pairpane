@@ -3,14 +3,22 @@ import type { SortColumn as SavedColumn } from '$lib/ipc/bindings/SortColumn';
 
 import { splitName } from './format';
 
+/** The column a plugin adds, named by the id of the plugin. */
+export type PluginColumn = `plugin:${string}`;
+
 /** The columns whose values the listing does not have: they are asked for the rows in view, one at a time, in batches or a folder at a time. */
-export type ExtraColumn = 'dimensions' | 'checksum' | 'git';
+export type ExtraColumn = 'dimensions' | 'checksum' | 'git' | PluginColumn;
 
 /** What a pane can be sorted by: the columns of a listing, and the extra ones. */
 export type SortColumn = SavedColumn | ExtraColumn;
 
+/** Whether `column` is the one a plugin adds. */
+export function isPluginColumn(column: SortColumn): column is PluginColumn {
+  return column.startsWith('plugin:');
+}
+
 export function isExtra(column: SortColumn): column is ExtraColumn {
-  return column === 'dimensions' || column === 'checksum' || column === 'git';
+  return column === 'dimensions' || column === 'checksum' || column === 'git' || isPluginColumn(column);
 }
 
 /**
