@@ -100,7 +100,7 @@ impl ArchivePlugin for ArchiveReader {
         let shared = &self.plugins.shared;
 
         stopped(&shared.cancel)?;
-        let found = shared
+        shared
             .running_text(&self.plugin, PluginKind::Archive)
             .map_err(|text| refusal(io::ErrorKind::InvalidInput, text))?;
         let permit = shared
@@ -112,7 +112,7 @@ impl ArchivePlugin for ArchiveReader {
         // plugin may still run is asked again before it is given the data: one turned off meanwhile is not entered.
         let data = data()?;
         stopped(&shared.cancel)?;
-        shared
+        let found = shared
             .running_text(&self.plugin, PluginKind::Archive)
             .map_err(|text| refusal(io::ErrorKind::InvalidInput, text))?;
         let opened = found.open_archive(name, &data, cancel);

@@ -203,3 +203,25 @@ fn a_session_ended_because_its_plugin_may_not_run_keeps_its_text_for_the_page() 
     let system = archive_error(&io::Error::from(io::ErrorKind::PermissionDenied));
     assert_eq!(system.message, "You do not have permission to open this archive.");
 }
+
+#[test]
+fn the_app_exiting_while_the_archive_is_read_stops_the_session_before_the_plugin_runs() {
+    use pairpane_core::archive::ArchivePlugin;
+
+    let (rig, _plugin, _archives) = rig_with_reader();
+    let found = rig.plugins.archive_for("pack.ark").expect("chosen");
+
+    // `l` would loop in `entries` until its time ran out if the plugin were entered after the exit.
+    let mut read = || {
+        rig.plugins.shut_down();
+
+        Ok(b"l".to_vec())
+    };
+    let error = found
+        .open("pack.ark", &mut read, &std::sync::Arc::default())
+        .err()
+        .expect("stopped");
+
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!rig.plugins.archive_running(), "a stopped session holds no place");
+}

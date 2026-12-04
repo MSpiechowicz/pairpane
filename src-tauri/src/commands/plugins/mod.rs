@@ -47,7 +47,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering, fence};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use pairpane_core::model::{IpcErrorCode, PluginInfo, PluginKind, PluginList, PluginRef, PluginSortKind};
@@ -176,7 +176,10 @@ impl Plugins {
     /// calls that run (whatever started them, an archive session's reads too); the flag is what the commands ask before they
     /// start one. With no engine there is no call to stop.
     pub fn shut_down(&self) {
-        self.shared.cancel.store(true, Ordering::Relaxed);
+        // SeqCst with the load in `host()`: of a shut-down and an engine made at the same time, at least one sees the
+        // other, so the engine is stopped either here or there.
+        self.shared.cancel.store(true, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
 
         if let Some(Ok(host)) = self.shared.host.get() {
             host.stop();
@@ -213,7 +216,8 @@ impl Shared {
     fn host(&self) -> Result<&Host, Unavailable> {
         let host = self.host.get_or_init(Host::new).as_ref().map_err(|error| *error)?;
 
-        if self.cancel.load(Ordering::Relaxed) {
+        fence(Ordering::SeqCst);
+        if self.cancel.load(Ordering::SeqCst) {
             host.stop();
         }
 
