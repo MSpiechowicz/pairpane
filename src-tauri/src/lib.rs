@@ -238,6 +238,7 @@ pub fn run() -> ExitCode {
             commands::view::search::view_search,
             commands::view::search::view_search_cancel,
             commands::view::diff::diff_next_difference,
+            commands::view::plugin::view_plugin,
             commands::view::media::view_media,
             commands::thumbs::thumb_get,
             commands::columns::columns_dimensions,

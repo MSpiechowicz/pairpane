@@ -1,10 +1,13 @@
 import { untrack } from 'svelte';
 
+import type { PluginInfo } from '$lib/ipc/bindings/PluginInfo';
 import type { PluginList } from '$lib/ipc/bindings/PluginList';
 import type { PluginRef } from '$lib/ipc/bindings/PluginRef';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
 import type { PluginColumn } from '$lib/panes/order';
 import { type Preferences, preferences } from '$lib/shell/preferences.svelte';
+
+import { MAX_VIEW_BYTES, pickViewer } from './extensions';
 
 /** One plugin that is turned on, with what its column needs: the title and the width it asked for, and its name for the tooltip of the header. */
 export interface PluginColumnSpec {
@@ -15,6 +18,18 @@ export interface PluginColumnSpec {
   plugin: PluginRef;
   /** The name the plugin gives itself. */
   name: string;
+}
+
+/** One viewer plugin that is turned on: the name of the view it adds, the extensions it shows and what is needed to ask the backend to run it. */
+export interface PluginViewerSpec {
+  id: string;
+  /** The name of the view, for the toolbar. */
+  label: string;
+  /** The name the plugin gives itself. */
+  name: string;
+  /** Lowercase, without the dot. */
+  extensions: readonly string[];
+  plugin: PluginRef;
 }
 
 /** How long to wait before asking again after a failure, the first time and at most. */
@@ -38,19 +53,29 @@ export class PluginCatalog {
   /** The plugins the backend agreed to run. */
   enabled = $state.raw<readonly PluginRef[]>([]);
 
-  /** The columns of the plugins that are turned on, in the order they were turned on. A plugin that cannot run is not among them. */
-  columns = $derived.by<readonly PluginColumnSpec[]>(() => {
+  /** The plugins that are turned on and can run: the ones the backend agreed to, found in the list with the hash that was turned on. */
+  #runnable = $derived.by<readonly { ref: PluginRef; info: PluginInfo }[]>(() => {
     const plugins = this.list?.available ? this.list.plugins : [];
 
     return this.enabled.flatMap((ref) => {
       const info = plugins.find((found) => found.id === ref.id && found.hash === ref.hash);
-      if (info === undefined || info.problem !== undefined) {
-        return [];
-      }
-
-      return [{ column: `plugin:${ref.id}` as const, label: info.label, width: info.width, plugin: ref, name: info.name }];
+      return info === undefined || info.problem !== undefined ? [] : [{ ref, info }];
     });
   });
+
+  /** The columns of the plugins that are turned on, in the order they were turned on. A plugin that cannot run, and a viewer, is not among them. */
+  columns = $derived.by<readonly PluginColumnSpec[]>(() =>
+    this.#runnable.flatMap(({ ref, info }) =>
+      info.kind === 'column' ? [{ column: `plugin:${ref.id}` as const, label: info.label, width: info.width, plugin: ref, name: info.name }] : [],
+    ),
+  );
+
+  /** The viewers of the plugins that are turned on and can run, in the order they were turned on. */
+  viewers = $derived.by<readonly PluginViewerSpec[]>(() =>
+    this.#runnable.flatMap(({ ref, info }) =>
+      info.kind === 'viewer' ? [{ id: ref.id, label: info.label, name: info.name, extensions: info.extensions, plugin: ref }] : [],
+    ),
+  );
 
   #loading: Promise<boolean> | undefined;
   /** A listing that waits for the one in flight, so that it starts after something that was done meanwhile. */
@@ -67,6 +92,14 @@ export class PluginCatalog {
   /** The plugin whose column is `column`, if it is turned on. */
   refOf(column: PluginColumn): PluginRef | undefined {
     return this.columns.find((spec) => spec.column === column)?.plugin;
+  }
+
+  /**
+   * The viewer to offer for a file called `name` of `size` bytes: the one whose extension matches longest, then the one with the lowest id. None for a file
+   * the backend would not give a plugin (over 64 MiB).
+   */
+  viewerFor(name: string, size: number): PluginViewerSpec | undefined {
+    return size > MAX_VIEW_BYTES ? undefined : pickViewer(this.viewers, name);
   }
 
   /** Lists the plugins folder (the backend reads the files, so it can take a moment); a request already out is the answer. Whether it worked. */

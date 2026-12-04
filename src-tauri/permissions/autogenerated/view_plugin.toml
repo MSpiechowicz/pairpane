@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-view-plugin"
+description = "Enables the view_plugin command without any pre-configured scope."
+commands.allow = ["view_plugin"]
+
+[[permission]]
+identifier = "deny-view-plugin"
+description = "Denies the view_plugin command without any pre-configured scope."
+commands.deny = ["view_plugin"]

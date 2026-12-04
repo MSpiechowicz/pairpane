@@ -203,3 +203,54 @@ fn a_hash_is_sixty_four_lowercase_hex_digits() {
         assert!(!is_hash(bad), "{bad:?}");
     }
 }
+
+fn views(name: &str, extensions: &[&str]) -> bool {
+    let extensions: Vec<String> = extensions.iter().map(|extension| (*extension).to_owned()).collect();
+
+    views_name(name, &extensions)
+}
+
+#[test]
+fn a_viewer_is_for_a_name_that_ends_with_a_dot_and_one_of_its_extensions() {
+    assert!(views("photo.png", &["png"]));
+    assert!(views("photo.png", &["jpg", "png"]));
+    assert!(views("a.b.png", &["png"]));
+    assert!(!views("photo.png", &["jpg"]));
+    assert!(!views("photo.png", &[]));
+}
+
+#[test]
+fn the_case_of_the_name_does_not_matter() {
+    assert!(views("PHOTO.PNG", &["png"]));
+    assert!(views("Photo.Png", &["png"]));
+}
+
+#[test]
+fn only_the_end_of_the_name_counts_and_a_whole_extension() {
+    assert!(!views("png", &["png"]));
+    assert!(!views("photo.png.bak", &["png"]));
+    assert!(!views("photo.xpng", &["png"]));
+    assert!(!views("photopng", &["png"]));
+    assert!(!views("photo.png.", &["png"]));
+}
+
+#[test]
+fn a_name_with_nothing_before_the_dot_is_not_matched() {
+    assert!(!views(".png", &["png"]));
+    assert!(views("..png", &["png"]));
+}
+
+#[test]
+fn an_extension_with_inner_dots_matches_as_a_whole() {
+    assert!(views("backup.tar.gz", &["tar.gz"]));
+    assert!(views("backup.tar.gz", &["gz"]));
+    assert!(!views("backup.tgz", &["tar.gz"]));
+    assert!(!views("tar.gz", &["tar.gz"]));
+    assert!(!views("backup.tar.xz", &["tar.gz"]));
+}
+
+#[test]
+fn an_empty_extension_matches_nothing() {
+    assert!(!views("photo.", &[""]));
+    assert!(!views("photo", &[""]));
+}

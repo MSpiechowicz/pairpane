@@ -1,11 +1,12 @@
 //! Asking a plugin for a value: what it is handed, what comes back, and how a call that misbehaves is stopped.
 
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use crate::{Cell, Host, Limits, RunError, SortKey};
 
-use super::{Desc, ECHO, GROW, HEADLEN, KEYS, LONG, LOOP, TRAP, load, load_with, not_cancelled, plugin_bytes};
+use super::{
+    Desc, ECHO, GROW, HEADLEN, KEYS, LONG, LOOP, TRAP, cancelled_soon, load, load_with, not_cancelled, plugin_bytes,
+};
 
 /// Far longer than any call here should take; a bound for "quickly", not a measurement.
 const GENEROUS: Duration = Duration::from_secs(10);
@@ -129,16 +130,9 @@ fn a_call_that_is_cancelled_stops_at_once() {
         ..super::quick()
     };
     let plugin = load_with(&Desc::default(), LOOP, &limits).unwrap();
-    let cancel = not_cancelled();
     let started = Instant::now();
 
-    let outcome = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
-            cancel.store(true, Ordering::Relaxed);
-        });
-        plugin.value("a", 1, b"", &cancel)
-    });
+    let outcome = cancelled_soon(|cancel| plugin.value("a", 1, b"", cancel));
 
     assert_eq!(outcome.unwrap_err(), RunError::Cancelled);
     assert!(started.elapsed() < GENEROUS);

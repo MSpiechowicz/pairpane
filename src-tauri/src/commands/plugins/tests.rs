@@ -14,40 +14,40 @@ use super::*;
 use crate::commands::limit::Permit;
 
 /// A config folder with a plugins folder in it that tests fill.
-pub(super) struct Rig {
-    pub(super) dir: TempDir,
-    pub(super) plugins: Plugins,
+pub(in crate::commands) struct Rig {
+    pub(in crate::commands) dir: TempDir,
+    pub(in crate::commands) plugins: Plugins,
 }
 
 impl Rig {
-    pub(super) fn new() -> Self {
+    pub(in crate::commands) fn new() -> Self {
         let dir = tempfile::tempdir().expect("folder");
         let plugins = Plugins::new(Some(dir.path().join(PLUGINS_FOLDER)));
 
         Self { dir, plugins }
     }
 
-    pub(super) fn folder(&self) -> PathBuf {
+    pub(in crate::commands) fn folder(&self) -> PathBuf {
         self.dir.path().join(PLUGINS_FOLDER)
     }
 
     /// Puts the file `file` with `bytes` in the plugins folder.
-    pub(super) fn put(&self, file: &str, bytes: &[u8]) {
+    pub(in crate::commands) fn put(&self, file: &str, bytes: &[u8]) {
         fs::create_dir_all(self.folder()).expect("folder");
         fs::write(self.folder().join(file), bytes).expect("file");
     }
 
     /// Turns on `wanted` (see `Shared::enable`).
-    pub(super) fn enable(&self, wanted: Vec<PluginRef>) -> Vec<PluginRef> {
+    pub(in crate::commands) fn enable(&self, wanted: Vec<PluginRef>) -> Vec<PluginRef> {
         self.plugins.shared.enable(wanted)
     }
 
-    pub(super) fn list(&self) -> PluginList {
+    pub(in crate::commands) fn list(&self) -> PluginList {
         block_on(self.plugins.list()).expect("a list")
     }
 
     /// Lists the folder and turns on the plugin `id` with the hash that was listed.
-    pub(super) fn turn_on(&self, id: &str) -> PluginRef {
+    pub(in crate::commands) fn turn_on(&self, id: &str) -> PluginRef {
         let listed = self.list();
         let found = listed
             .plugins
@@ -66,7 +66,7 @@ impl Rig {
 }
 
 /// The bytes of a test plugin with `id`, reading `head_bytes` of each file, that shows what it was handed.
-pub(super) fn echo(id: &str, head_bytes: u32) -> Vec<u8> {
+pub(in crate::commands) fn echo(id: &str, head_bytes: u32) -> Vec<u8> {
     plugin_bytes(
         &Desc {
             id: id.to_owned(),
@@ -78,12 +78,12 @@ pub(super) fn echo(id: &str, head_bytes: u32) -> Vec<u8> {
 }
 
 /// The places of `cap` all taken.
-pub(super) fn fill(cap: &ThreadCap, max: usize) -> Vec<Permit> {
+pub(in crate::commands) fn fill(cap: &ThreadCap, max: usize) -> Vec<Permit> {
     (0..max).map(|_| cap.acquire(max).expect("a place")).collect()
 }
 
 /// The code and the text the page is told of a refusal.
-pub(super) fn shown<T>(result: CommandResult<T>) -> (IpcErrorCode, String) {
+pub(in crate::commands) fn shown<T>(result: CommandResult<T>) -> (IpcErrorCode, String) {
     let error = result.err().expect("a refusal");
     let json = serde_json::to_value(&error).expect("json");
 
@@ -161,10 +161,12 @@ fn the_plugins_are_listed_in_the_order_of_their_files_with_what_they_say_about_t
                 file: "a.wasm".into(),
                 name: "First one".into(),
                 version: "2.1".into(),
+                kind: Some(PluginKind::Column),
                 label: "First".into(),
                 width: 120,
                 head_bytes: 0,
                 sort: PluginSortKind::Text,
+                extensions: Vec::new(),
                 problem: None,
             },
             PluginInfo {
@@ -173,10 +175,12 @@ fn the_plugins_are_listed_in_the_order_of_their_files_with_what_they_say_about_t
                 file: "b.wasm".into(),
                 name: "Echo plugin".into(),
                 version: "1.0".into(),
+                kind: Some(PluginKind::Column),
                 label: "Echo".into(),
                 width: 100,
                 head_bytes: 64,
                 sort: PluginSortKind::Number,
+                extensions: Vec::new(),
                 problem: None,
             },
         ]

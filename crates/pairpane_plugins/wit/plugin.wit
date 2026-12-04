@@ -8,3 +8,11 @@ world column {
   export describe: func() -> info;
   export value: func(name: string, size: u64, head: list<u8>) -> option<cell>;
 }
+
+world viewer {
+  record viewer-info { id: string, name: string, version: string, label: string, extensions: list<string> }
+  record image { width: u32, height: u32, rgba: list<u8> }
+  variant output { text(string), image(image) }
+  export describe: func() -> viewer-info;
+  export view: func(name: string, data: list<u8>) -> option<output>;
+}

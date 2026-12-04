@@ -38,7 +38,8 @@
 //! many as the plugin declared. It is the exception to the rule above that the app's own process does only bounded work
 //! on a small prefix: the plugin runs inside the app, in a sandbox that has no access to anything but these bytes, and
 //! what it is given is bounded by the cap the caller passes. The file is opened by the same checks as the rest here
-//! (a regular file that is on this computer, no link followed).
+//! (a regular file that is on this computer, no link followed). A viewer plugin is the same exception, with the whole
+//! file it shows (up to 64 MiB, from any source of the viewer) as its input and no use of [`head`].
 
 mod header;
 mod heif;

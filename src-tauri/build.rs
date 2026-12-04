@@ -79,6 +79,7 @@ const COMMANDS: &[&str] = &[
     "view_markdown",
     "view_archive",
     "view_image_decode",
+    "view_plugin",
     "view_media",
     "thumb_get",
     "columns_dimensions",

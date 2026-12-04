@@ -1,15 +1,20 @@
+import { untrack } from 'svelte';
+
 import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import type { ViewKind } from '$lib/ipc/bindings/ViewKind';
 import type { ViewOpened } from '$lib/ipc/bindings/ViewOpened';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
 
+import { type PluginViewerSpec, pluginCatalog } from '$lib/plugins/catalog.svelte';
+
 import { DEFAULT_ENCODING } from './encodings';
+import { PluginOutput } from './pluginView.svelte';
 
-/** What the toolbar asks to see: the file's own view (`auto`), its text or its bytes. */
-export type ViewMode = 'auto' | 'text' | 'hex';
+/** What the toolbar asks to see: the file's own view (`auto`), its text, its bytes or what a viewer plugin makes of it. */
+export type ViewMode = 'auto' | 'text' | 'hex' | 'plugin';
 
-/** What is drawn: text, bytes, or the preview that belongs to the kind (an image, a page, a rendering, a listing). */
-export type Shown = 'text' | 'hex' | 'preview';
+/** What is drawn: text, bytes, what a plugin made, or the preview that belongs to the kind (an image, a page, a rendering, a listing). */
+export type Shown = 'text' | 'hex' | 'plugin' | 'preview';
 
 /** The kinds that have a preview of their own; text and anything unknown are shown as text or bytes. */
 const PREVIEWED: readonly ViewKind['kind'][] = ['markdown', 'image', 'pdf', 'audio', 'video', 'archive'];
@@ -17,7 +22,9 @@ const PREVIEWED: readonly ViewKind['kind'][] = ['markdown', 'image', 'pdf', 'aud
 /**
  * One viewer session on one file: the backend session it holds open, what the file is, and the choices the user
  * made for it (mode, encoding, wrapping). It opens at once and closes exactly once, also when it is closed before
- * the backend has answered. Every kind can be seen as text and as bytes, whatever its own view is.
+ * the backend has answered. Every kind can be seen as text and as bytes, whatever its own view is, and a file a viewer
+ * plugin is for can be seen as that plugin makes it (what the plugin made is the session's, and goes with it). A session
+ * can also adopt a session the backend opened by itself (`given`): the output of a plugin, which is not offered a plugin.
  */
 export class ViewSession {
   readonly name: string;
@@ -41,16 +48,27 @@ export class ViewSession {
   /** The byte offset at the top of the text or hex view; the other one starts from it, and so does a search. */
   position = $state(0);
 
-  #closed = false;
+  /** What the viewer plugin made of the file; it is there once the plugin view has been drawn. */
+  plugin = $state.raw<PluginOutput | undefined>();
 
-  constructor(ipc: Transport, path: string, name: string, notice?: string, inside?: string, site?: SiteId) {
+  #closed = false;
+  /** The session is the output of a plugin: it is read as it is, never given to a plugin again. */
+  readonly #derived: boolean;
+
+  constructor(ipc: Transport, path: string, name: string, notice?: string, inside?: string, site?: SiteId, given?: ViewOpened) {
     this.ipc = ipc;
     this.path = path;
     this.name = name;
     this.notice = notice;
     this.inside = inside;
     this.site = site;
-    void this.#open();
+    this.#derived = given !== undefined;
+
+    if (given === undefined) {
+      void this.#open();
+    } else {
+      this.#ready(given);
+    }
   }
 
   async #open() {
@@ -61,15 +79,19 @@ export class ViewSession {
         return;
       }
 
-      this.opened = opened;
-      this.encoding = opened.encoding === '' ? DEFAULT_ENCODING : opened.encoding;
-      this.status = 'ready';
+      this.#ready(opened);
     } catch (error) {
       if (!this.#closed) {
         this.error = IpcFailure.from(error).message;
         this.status = 'failed';
       }
     }
+  }
+
+  #ready(opened: ViewOpened) {
+    this.opened = opened;
+    this.encoding = opened.encoding === '' ? DEFAULT_ENCODING : opened.encoding;
+    this.status = 'ready';
   }
 
   /** Opens the file, the archive's entry (the backend reads it out of the archive for the session) or the file on the server (it reads it into a private copy). */
@@ -96,6 +118,7 @@ export class ViewSession {
     }
 
     this.#closed = true;
+    this.plugin?.close();
     if (this.opened !== undefined) {
       this.#release(this.opened.session);
     }
@@ -118,22 +141,62 @@ export class ViewSession {
     return this.kind !== undefined && PREVIEWED.includes(this.kind);
   }
 
-  /** The modes the toolbar offers: the preview only where there is one. */
-  get modes(): readonly ViewMode[] {
-    return this.previewed ? ['auto', 'text', 'hex'] : ['text', 'hex'];
+  /** The viewer plugin to offer for this file, if there is one: it is turned on, it is for the name and the file is not too big. Never for the output of a plugin. */
+  get offer(): PluginViewerSpec | undefined {
+    if (this.#derived || this.status !== 'ready') {
+      return undefined;
+    }
+
+    return pluginCatalog.viewerFor(this.name, this.size);
   }
 
-  /** What is drawn: `auto` is the preview, the text of a text file and the bytes of anything binary. */
+  /**
+   * Starts the plugin on the file (once) and gives what it makes; the plugin view calls this when it is drawn. Nothing
+   * when the file has no plugin to offer or the session is closed.
+   */
+  openPlugin(): PluginOutput | undefined {
+    const offer = untrack(() => this.offer);
+    const id = untrack(() => this.id);
+
+    if (this.plugin === undefined && !this.#closed && offer !== undefined && id !== undefined) {
+      const adopt = (opened: ViewOpened) => new ViewSession(this.ipc, this.path, this.name, undefined, this.inside, this.site, opened);
+      this.plugin = new PluginOutput(this.ipc, id, offer.plugin, adopt);
+      this.plugin.start();
+    }
+
+    return this.plugin;
+  }
+
+  /** The modes the toolbar offers: the preview only where there is one, the plugin's view only where there is an offer. */
+  get modes(): readonly ViewMode[] {
+    const own: readonly ViewMode[] = this.previewed ? ['auto', 'text', 'hex'] : ['text', 'hex'];
+
+    return this.offer === undefined ? own : [...own, 'plugin'];
+  }
+
+  /**
+   * What is drawn: `auto` is the preview, else what the plugin makes of a binary file it is offered for (and the bytes
+   * where it makes nothing), the text of a text file and the bytes of anything binary.
+   */
   get shown(): Shown {
     if (this.mode === 'text' || this.mode === 'hex') {
       return this.mode;
+    }
+
+    if (this.mode === 'plugin' && this.offer !== undefined) {
+      return 'plugin';
     }
 
     if (this.previewed) {
       return 'preview';
     }
 
-    return this.kind === 'binary' ? 'hex' : 'text';
+    if (this.kind !== 'binary') {
+      return 'text';
+    }
+
+    // Only the plugin view the user asked for says why a plugin made nothing; the default falls back to the bytes.
+    return this.offer !== undefined && this.plugin?.state !== 'failed' ? 'plugin' : 'hex';
   }
 
   /** The mode the toolbar marks: what is drawn, where there is no preview to name. */
@@ -144,5 +207,10 @@ export class ViewSession {
   /** Whether the file's bytes are read as text in the encoding the user can change. */
   get decoded(): boolean {
     return this.shown === 'text' || (this.shown === 'preview' && this.kind === 'markdown');
+  }
+
+  /** Whether what is drawn is text that can be wrapped: a text, or a text a plugin made. */
+  get wrappable(): boolean {
+    return this.shown === 'text' || (this.shown === 'plugin' && this.plugin?.state === 'text');
   }
 }

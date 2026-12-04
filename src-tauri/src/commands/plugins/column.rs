@@ -26,9 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use pairpane_core::listing::platform;
-use pairpane_core::model::{IpcErrorCode, PluginCell, PluginOutcome, PluginRef, PluginSortKey};
+use pairpane_core::model::{IpcErrorCode, PluginCell, PluginKind, PluginOutcome, PluginRef, PluginSortKey};
 use pairpane_core::view::columns::head;
-use pairpane_plugins::{Cell, Plugin, RunError, SortKey};
+use pairpane_plugins::{Cell, Kind, Plugin, RunError, SortKey};
 use tauri::State;
 
 use super::Plugins;
@@ -74,7 +74,7 @@ impl Plugins {
         }
 
         let folder = resolve(Some(path), None)?;
-        let running = self.shared.running(&plugin)?;
+        let running = self.shared.running(&plugin, PluginKind::Column)?;
         // A name that fails the check is read as no file: `None` in its place, and nothing is opened for it.
         let names: Vec<Option<String>> = names
             .into_iter()
@@ -106,7 +106,12 @@ pub(super) fn run(
     still_on: impl Fn() -> bool,
 ) -> io::Result<Vec<Option<PluginOutcome>>> {
     let started = Instant::now();
-    let declared = usize::try_from(plugin.info().head_bytes).unwrap_or(usize::MAX);
+    // A viewer is never asked here (`running` refuses it), so it has nothing to read.
+    let head_bytes = match plugin.info().kind {
+        Kind::Column { head_bytes, .. } => head_bytes,
+        Kind::Viewer { .. } => 0,
+    };
+    let declared = usize::try_from(head_bytes).unwrap_or(usize::MAX);
     let mut read = 0_u64;
     let mut outcomes = Vec::with_capacity(names.len());
 

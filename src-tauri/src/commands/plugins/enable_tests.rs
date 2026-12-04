@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pairpane_core::model::PluginRef;
+use pairpane_core::model::{PluginKind, PluginRef};
 use pairpane_core::plugins::hash_of;
 use pairpane_plugins::testing::{Desc, ECHO, component, module, plugin_bytes};
 
@@ -63,7 +63,15 @@ fn a_listing_keeps_the_compiled_plugin_of_what_is_on_and_does_not_compile_it_aga
         .cloned()
         .expect("compiled");
     assert!(Arc::ptr_eq(&before, &after));
-    assert_eq!(rig.plugins.shared.running(&one).expect("runs").info().id, "one");
+    assert_eq!(
+        rig.plugins
+            .shared
+            .running(&one, PluginKind::Column)
+            .expect("runs")
+            .info()
+            .id,
+        "one"
+    );
 }
 
 #[test]
@@ -134,12 +142,12 @@ fn a_plugin_that_is_not_listed_does_not_run_even_if_it_is_somehow_turned_on_and_
     let rig = Rig::new();
     rig.put("one.wasm", &echo("one", 0));
     let one = rig.turn_on("one");
-    assert!(rig.plugins.shared.running(&one).is_ok());
+    assert!(rig.plugins.shared.running(&one, PluginKind::Column).is_ok());
 
     // Whatever got it here, the listing does not hold it: it does not run.
     lock(&rig.plugins.shared.choice).listed.clear();
 
-    assert!(rig.plugins.shared.running(&one).is_err());
+    assert!(rig.plugins.shared.running(&one, PluginKind::Column).is_err());
     assert!(!rig.plugins.shared.is_on(&one));
 }
 

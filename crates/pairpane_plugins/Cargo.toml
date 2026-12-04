@@ -1,6 +1,6 @@
 [package]
 name = "pairpane_plugins"
-description = "WebAssembly content-column plugins for Pairpane: loads a component with no imports and runs it under memory, time and output limits (no Tauri dependency)"
+description = "WebAssembly plugins for Pairpane (content columns and viewers): loads a component with no imports and runs it under memory, time and output limits (no Tauri dependency)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

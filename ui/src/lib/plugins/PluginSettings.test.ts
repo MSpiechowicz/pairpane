@@ -5,7 +5,7 @@ import { Preferences } from '$lib/shell/preferences.svelte';
 import SettingsDialog from '$lib/shell/SettingsDialog.svelte';
 
 import { fakeBackend } from '../../../tests/panes';
-import { hashOf, pluginAnswers, pluginInfo, type PluginWorld } from '../../../tests/plugins';
+import { hashOf, pluginAnswers, pluginInfo, type PluginWorld, viewerInfo } from '../../../tests/plugins';
 import { pluginCatalog } from './catalog.svelte';
 import PluginSettings from './PluginSettings.svelte';
 
@@ -40,6 +40,18 @@ describe('PluginSettings', () => {
     expect(within(item).getByText('Reads the first 4.0 KB of each file')).toBeInTheDocument();
     expect(within(item).getByText(`SHA-256 ${'a'.repeat(12)}`)).toHaveAttribute('title', hashOf('a'));
     expect(within(box('Sizes').closest('li') as HTMLElement).getByText('Reads only the name and size')).toBeInTheDocument();
+  });
+
+  it('lists a viewer with the view it adds, the files it is for and how much of a file it reads, and a column with neither', async () => {
+    const pictures = viewerInfo('pictures', ['ppm', 'pgm'], { name: 'Netpbm', label: 'Picture' });
+    await open({ plugins: [pictures, age] });
+
+    const item = box('Netpbm').closest('li') as HTMLElement;
+    expect(within(item).getByText('Adds the view Picture for .ppm, .pgm files')).toBeInTheDocument();
+    expect(within(item).getByText('Reads the whole file it shows, up to 64 MiB')).toBeInTheDocument();
+    expect(within(item).queryByText(/column/)).not.toBeInTheDocument();
+    expect(within(box('File age').closest('li') as HTMLElement).queryByText(/view/)).not.toBeInTheDocument();
+    expect(screen.getByText(/adds a column or a view/)).toBeInTheDocument();
   });
 
   it('keeps every plugin off until it is ticked, then turns it on with the hash of the file, and off again', async () => {

@@ -19,6 +19,7 @@
 //! - `read.rs`: raw bytes, text windows, Markdown and archive listings (the last two stop when the session ends) and
 //!   HEIC pictures decoded to pixels by the system's own codecs (`view_image_decode`).
 //! - `diff.rs`: `diff_next_difference`, where the files of two sessions next differ (the hex diff), on the search cap.
+//! - `plugin.rs`: `view_plugin`, what a viewer plugin makes of the whole file of a session, held by a derived session.
 //! - `search.rs`: the search of a session, cancelled by the next search, by `view_search_cancel` and by closing.
 //! - `media.rs`: the tokens `view_media` hands out; `serve.rs`: the `pairpane-media` scheme that answers them.
 
@@ -42,6 +43,7 @@ use crate::error::{CommandError, CommandResult};
 pub mod archive_entry;
 pub mod diff;
 pub mod media;
+pub mod plugin;
 pub mod private_temp;
 pub mod read;
 pub mod remote_file;
@@ -52,6 +54,8 @@ pub mod serve;
 mod diff_tests;
 #[cfg(test)]
 mod heic_tests;
+#[cfg(test)]
+mod plugin_tests;
 #[cfg(test)]
 mod private_temp_tests;
 #[cfg(test)]
@@ -100,6 +104,11 @@ struct Session {
     id: u32,
     file: Arc<ViewFile>,
     kind: ViewKind,
+    /// The name of the file, as the page opened it: what a viewer plugin is chosen by.
+    name: String,
+    /// The session this one is the output of a viewer plugin for. It ends with that session, and there is at most one
+    /// such session for a session.
+    parent: Option<u32>,
     /// The flag of the search that runs now, which the next search (or closing the session) raises.
     search: Option<Arc<AtomicBool>>,
     /// Raised when the session ends (closed, or the oldest of too many); the reads that run on it stop.
@@ -114,6 +123,9 @@ type Released = Vec<Arc<ViewFile>>;
 struct Handle {
     file: Arc<ViewFile>,
     kind: ViewKind,
+    name: String,
+    /// Whether the session is a plugin's output (made from another session) and not a file of its own.
+    derived: bool,
     cancel: Arc<AtomicBool>,
 }
 
@@ -141,7 +153,7 @@ impl Viewer {
 
     /// Starts a session on the file that was opened and tells what the page needs to show it.
     fn start(&self, opened: Opened) -> ViewOpened {
-        let (session, released) = self.lock().add(opened.file, opened.kind.clone());
+        let (session, released) = self.lock().add(opened.file, opened.kind.clone(), opened.name.clone());
         drop(released);
 
         ViewOpened {
@@ -182,6 +194,8 @@ impl Viewer {
             .map(|found| Handle {
                 file: Arc::clone(&found.file),
                 kind: found.kind.clone(),
+                name: found.name.clone(),
+                derived: found.parent.is_some(),
                 cancel: Arc::clone(&found.cancel),
             })
             .ok_or_else(no_session)
@@ -189,11 +203,47 @@ impl Viewer {
 }
 
 impl Sessions {
-    /// Starts a session on `file`, closing the oldest ones while there are too many.
-    fn add(&mut self, file: ViewFile, kind: ViewKind) -> (u32, Released) {
+    /// Starts a session on `file` called `name`, closing the oldest ones while there are too many.
+    fn add(&mut self, file: ViewFile, kind: ViewKind, name: String) -> (u32, Released) {
+        self.push(file, kind, name, None)
+    }
+
+    /// Starts the session that is what a plugin made of the session `parent`, replacing the one it made before; `None`
+    /// when `parent` is not there (any more). The parent is never the oldest one that is closed to make room.
+    fn derive(&mut self, parent: u32, file: ViewFile, kind: ViewKind, name: String) -> Option<(u32, Released)> {
+        if self.sessions.iter().all(|session| session.id != parent) {
+            return None;
+        }
+
+        let mut released = Released::new();
+        let earlier: Vec<u32> = self
+            .sessions
+            .iter()
+            .filter(|session| session.parent == Some(parent))
+            .map(|session| session.id)
+            .collect();
+        for id in earlier {
+            released.extend(self.remove(id));
+        }
+
+        let (id, more) = self.push(file, kind, name, Some(parent));
+        released.extend(more);
+
+        Some((id, released))
+    }
+
+    /// Starts a session, closing the oldest ones while there are too many, except the one that is `parent`.
+    fn push(&mut self, file: ViewFile, kind: ViewKind, name: String, parent: Option<u32>) -> (u32, Released) {
         let mut released = Released::new();
         while self.sessions.len() >= MAX_SESSIONS {
-            let oldest = self.sessions[0].id;
+            let Some(oldest) = self
+                .sessions
+                .iter()
+                .map(|session| session.id)
+                .find(|id| Some(*id) != parent)
+            else {
+                break;
+            };
             released.extend(self.remove(oldest));
         }
 
@@ -210,6 +260,8 @@ impl Sessions {
             id,
             file: Arc::new(file),
             kind,
+            name,
+            parent,
             search: None,
             cancel: Arc::default(),
         });
@@ -217,9 +269,18 @@ impl Sessions {
         (id, released)
     }
 
-    /// Removes the session and its tokens and cancels its search and its reads.
+    /// Removes the session, its tokens and what a plugin made of it, and cancels its search and its reads.
     fn remove(&mut self, id: u32) -> Released {
         let mut released = Released::new();
+        let made: Vec<u32> = self
+            .sessions
+            .iter()
+            .filter(|session| session.parent == Some(id))
+            .map(|session| session.id)
+            .collect();
+        for child in made {
+            released.extend(self.remove(child));
+        }
 
         if let Some(at) = self.sessions.iter().position(|session| session.id == id) {
             let session = self.sessions.remove(at);

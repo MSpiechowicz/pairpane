@@ -21,6 +21,12 @@
 //! The hash is the SHA-256 of the file ([`is_hash`]) and the id is the one the plugin gives itself ([`is_id`]). What the
 //! user turned on is a list of [`PluginRef`]s, an id and the hash that was turned on, and [`clean_refs`] is what keeps
 //! that list well formed whether it comes from the state file or from the page.
+//!
+//! # What a viewer plugin is for
+//!
+//! A viewer plugin declares the extensions of the files it shows (lowercase, without the dot, possibly with inner dots
+//! as `tar.gz`). [`views_name`] is the rule that says whether a file name is one of them; the page applies the same rule
+//! to pick the plugin it offers, so the two must agree.
 
 use std::fs;
 use std::io::{self, Read};
@@ -197,4 +203,20 @@ pub fn clean_refs(refs: impl IntoIterator<Item = PluginRef>) -> Vec<PluginRef> {
     }
 
     kept
+}
+
+/// Whether a viewer plugin that declares `extensions` is for a file called `name`: the name, in lowercase, ends with a
+/// dot and one of the extensions, and something comes before that dot. So `A.PNG` is a `png`, `x.tar.gz` is a `tar.gz`
+/// and a `gz`, and `.png` (a hidden file with no name before the dot) is not a `png`. Only the end of the name counts,
+/// never the middle, and an empty extension matches nothing.
+pub fn views_name(name: &str, extensions: &[String]) -> bool {
+    let name = name.to_lowercase();
+
+    extensions.iter().any(|extension| {
+        !extension.is_empty()
+            && name
+                .strip_suffix(extension.as_str())
+                .and_then(|stem| stem.strip_suffix('.'))
+                .is_some_and(|stem| !stem.is_empty())
+    })
 }

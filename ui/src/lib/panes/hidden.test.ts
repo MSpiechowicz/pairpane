@@ -102,7 +102,7 @@ describe('followPreferences: the columns of plugins', () => {
     const preferences = new Preferences();
     const catalog = new PluginCatalog();
     const plugin = { id: 'age', hash: 'a'.repeat(64) };
-    catalog.list = { available: true, plugins: [{ ...plugin, file: 'age.wasm', name: 'Age', version: '1', label: 'Age', width: 90, headBytes: 0, sort: 'number' }] };
+    catalog.list = { available: true, plugins: [{ ...plugin, file: 'age.wasm', name: 'Age', version: '1', kind: 'column', label: 'Age', width: 90, headBytes: 0, sort: 'number', extensions: [] }] };
     catalog.enabled = [plugin];
     const panes = { left: new PaneTabs(backend.ipc, 'left'), right: new PaneTabs(backend.ipc, 'right') };
     panes.left.view.restoreSort('plugin:age', true);
