@@ -8,8 +8,9 @@
 //! `passwordRequired`, so the page asks first and the job never starts only to stop.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
-use pairpane_core::archive::{self, PasswordFault};
+use pairpane_core::archive::{self, ArchivePlugin, PasswordFault};
 use pairpane_core::listing::platform;
 use pairpane_core::model::{ArchiveFormat, IpcError, IpcErrorCode, JobId};
 use pairpane_core::ops::{ArchiveJob, MAX_NAMES, MAX_NAMES_BYTES, Request, Task, name_fits};
@@ -104,7 +105,7 @@ pub(super) fn prepare(
 }
 
 /// The part of [`prepare`] that every job on an archive shares: the archive opened, its index (kept, or built now; for a
-/// zip or 7z always, for a tar only when `whole` says the caller needs the index and cannot leave it to the job), the
+/// zip, 7z or an archive a plugin reads always, for a tar only when `whole` says the caller needs the index and cannot leave it to the job), the
 /// state of the file the index was made from and the password kept for it. Blocking.
 pub(super) fn load(archives: &Archives, target: &Target, whole: bool) -> Result<ArchiveJob, IpcError> {
     let opened = archives.open(target).map_err(|error| archive_error(&error))?;
@@ -117,7 +118,12 @@ pub(super) fn load(archives: &Archives, target: &Target, whole: bool) -> Result<
                 .format(target, &opened)
                 .map_err(|error| archive_error(&error))?;
 
-            if whole || matches!(format, ArchiveFormat::Zip | ArchiveFormat::SevenZ) {
+            if whole
+                || matches!(
+                    format,
+                    ArchiveFormat::Zip | ArchiveFormat::SevenZ | ArchiveFormat::Plugin
+                )
+            {
                 Some(
                     archives
                         .index(target, &opened, archives.stop(), None)
@@ -133,6 +139,8 @@ pub(super) fn load(archives: &Archives, target: &Target, whole: bool) -> Result<
         index,
         fingerprint: Some(opened.fingerprint),
         password,
+        // The engine never looks for a plugin itself: it is the one chosen here, and its index was made at once.
+        plugin: opened.plugin.map(|reader| reader as Arc<dyn ArchivePlugin>),
     })
 }
 
@@ -190,5 +198,7 @@ fn invalid_entry() -> CommandError {
     CommandError::new(IpcErrorCode::InvalidInput, "an item name must be a single plain name")
 }
 
+#[cfg(test)]
+mod plugin_tests;
 #[cfg(test)]
 mod tests;

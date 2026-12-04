@@ -123,6 +123,7 @@ pub(crate) fn read_back(bytes: &Vec<u8>, format: ArchiveFormat, password: Option
     let input = Input {
         file: bytes,
         path: None,
+        plugin: None,
     };
     let index = build_index(format, &input, &cancel, password)?;
     let wanted: Vec<u32> = (0..index.entries().len() as u32).collect();

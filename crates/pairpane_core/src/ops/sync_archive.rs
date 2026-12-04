@@ -40,6 +40,7 @@ impl Run<'_> {
         let input = Input {
             file: &file,
             path: Some(&found.path),
+            plugin: None,
         };
         let password = side.source.password.as_deref();
 

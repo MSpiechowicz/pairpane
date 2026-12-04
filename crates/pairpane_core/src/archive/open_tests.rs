@@ -12,7 +12,7 @@ use super::entries::{Declared, Flow};
 use super::error::{PasswordFault, password_error, password_fault};
 use super::file::ReadAt;
 use super::testing::{
-    Counting, assert_stop_and_failure, bzip2, extract, gzip, index_of, project, root, tar_of, xz, zip_of, zstd,
+    Counting, assert_stop_and_failure, bare, bzip2, extract, gzip, index_of, project, root, tar_of, xz, zip_of, zstd,
 };
 use super::{Input, Password, build_index, open_source};
 
@@ -166,6 +166,7 @@ fn a_raised_cancel_flag_stops_indexing_and_extracting() {
             &Input {
                 file: &bytes,
                 path: None,
+                plugin: None,
             },
             &raised,
             None,
@@ -176,7 +177,7 @@ fn a_raised_cancel_flag_stops_indexing_and_extracting() {
     }
 
     let index = index_of(&tar, ArchiveFormat::Tar).expect("an index");
-    let error = open_source(&index, &Input { file: &tar, path: None }, &raised, None)
+    let error = open_source(&index, &bare(&tar), &raised, None)
         .expect("a source")
         .extract(&[0], &mut |_, _| Ok(Flow::Continue))
         .expect_err("cancelled");

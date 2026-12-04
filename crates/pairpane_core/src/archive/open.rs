@@ -15,6 +15,7 @@ use super::file::ReadAt;
 use super::gz::{self, GzSource};
 use super::index::{ArchiveIndex, Builder};
 use super::password::Password;
+use super::plugin::{self, ArchivePlugin};
 use super::rar;
 use super::sevenz::{self, SevenZSource};
 use super::tar::{self, TarSource, stream};
@@ -28,6 +29,9 @@ pub struct Input<'a> {
     /// Where it is: the name a gzip file falls back to, and the file a RAR is handed to `unrar` by. The viewer has no
     /// path and passes `None`.
     pub path: Option<&'a Path>,
+    /// The plugin that reads the archive, for the format [`ArchiveFormat::Plugin`] (and `None` for any other, and where
+    /// no plugin is at hand: such an archive is then `Unsupported`).
+    pub plugin: Option<&'a dyn ArchivePlugin>,
 }
 
 /// Walks the entries of the archive of `format` in archive order, calling `visit` with each until the end or until it says
@@ -58,6 +62,7 @@ pub fn records(
         }
         ArchiveFormat::SevenZ => Ok(sevenz::walk(input.file, cancel, password, visit)?.cut),
         ArchiveFormat::Rar => rar::records(input, cancel, visit),
+        ArchiveFormat::Plugin => plugin::records(input, cancel, visit),
     }
 }
 
@@ -72,6 +77,11 @@ pub fn build_index(
     password: Option<&Password>,
 ) -> io::Result<ArchiveIndex> {
     let mut builder = Builder::new(format);
+
+    if let (ArchiveFormat::Plugin, Some(plugin)) = (format, input.plugin) {
+        builder = builder.with_plugin(plugin.plugin().clone());
+    }
+
     let cut = records(format, input, cancel, MAX_INDEX_SCAN, password, &mut |record| {
         builder.push(record)
     })?;
@@ -97,5 +107,6 @@ pub fn open_source<'a>(
         ArchiveFormat::Zip => Ok(Box::new(ZipSource::new(index, input.file, cancel, password)?)),
         ArchiveFormat::SevenZ => Ok(Box::new(SevenZSource::new(index, input.file, cancel, password))),
         ArchiveFormat::Rar => rar::open_source(index, input, cancel),
+        ArchiveFormat::Plugin => plugin::open_source(index, input, cancel),
     }
 }

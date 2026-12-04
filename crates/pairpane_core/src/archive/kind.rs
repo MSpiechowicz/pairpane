@@ -92,6 +92,8 @@ pub fn detect(name: &str, head: &[u8]) -> Option<ArchiveFormat> {
         ArchiveFormat::TarBz2 => found == Some(Magic::Bzip2),
         ArchiveFormat::SevenZ => found == Some(Magic::SevenZ),
         ArchiveFormat::Rar => found == Some(Magic::Rar),
+        // A plugin's archive is found by its extension alone, and never by `by_extension`.
+        ArchiveFormat::Plugin => false,
     };
 
     agrees.then_some(format)

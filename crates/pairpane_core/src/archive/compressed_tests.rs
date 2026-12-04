@@ -53,6 +53,7 @@ fn a_tar_longer_than_the_scan_cap_is_cut_and_listing_writes_nothing() {
             &Input {
                 file: &file,
                 path: None,
+                plugin: None,
             },
             &idle(),
             2100,
@@ -101,6 +102,7 @@ fn a_raised_cancel_flag_stops_a_compressed_tar() {
             &Input {
                 file: &bytes,
                 path: None,
+                plugin: None,
             },
             &raised,
             None,

@@ -48,6 +48,20 @@ pub enum ArchiveFormat {
     Rar,
     /// One gzip-compressed file (`.gz` that is not a tar): an archive of a single entry.
     Gz,
+    /// An archive that a plugin reads, so only a pane, a view of an entry, a copy and a compare reach it, and none writes it.
+    Plugin,
+}
+
+impl ArchiveFormat {
+    /// Whether this crate writes archives of the format (adds to one, packs one, makes one equal to a folder). An
+    /// allowlist on purpose: a format added later is not written until it is listed here.
+    #[must_use]
+    pub const fn is_written(self) -> bool {
+        match self {
+            Self::Zip | Self::Tar | Self::TarGz | Self::TarXz | Self::TarZst | Self::TarBz2 | Self::SevenZ => true,
+            Self::Gz | Self::Rar | Self::Plugin => false,
+        }
+    }
 }
 
 /// A viewer session that was opened on a file.

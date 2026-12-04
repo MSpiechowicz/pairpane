@@ -18,10 +18,12 @@ columns the panes show, hidden files, the confirmations that can be turned off (
 copy or move, quitting while transfers run; deleting for good always asks) and whether updates are looked for at
 start. Those are kept with the session in Pairpane's own state file, not in `settings.json`, which only you write.
 
-**Plugins** (WebAssembly plugins that add a column to the detailed view or a view to the file viewer, see [plugins.md](plugins.md)) are listed in **Settings >
+**Plugins** (WebAssembly plugins that add a column to the detailed view, a view to the file viewer or a read-only archive format, see [plugins.md](plugins.md)) are listed in **Settings >
 Plugins**. Pairpane looks for `.wasm` files in the `plugins` folder inside the configuration folder above (on Linux
 `~/.config/com.mspiechowicz.pairpane/plugins/`), and **Add plugin…** copies one there; **Open plugins folder** opens it. A
-plugin is off until you tick it. Which plugins are on (each one's id and the hash of its file) is kept in `state.json`
+plugin is off until you tick it. Each plugin is listed with a line for what it adds. An archive plugin says "Opens .a, .b files
+as read-only archives" and "Reads the whole archive, up to 64 MiB": until you tick it, those files are not archives to
+Pairpane. Which plugins are on (each one's id and the hash of its file) is kept in `state.json`
 with the rest of the session, so `settings.json` is unchanged; a plugin whose file changed is off again until you tick it.
 
 Unknown keys are refused (a typo is reported instead of being ignored); a top-level `"$comment"` is allowed for notes.

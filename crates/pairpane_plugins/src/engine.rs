@@ -1,12 +1,13 @@
 //! The Wasmtime engine and the two things made from it: [`Host`], which loads plugin files, and [`Plugin`], one loaded
-//! plugin (a content column or a viewer) that answers for files.
+//! plugin (a content column, a viewer or an archive reader) that answers for files.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use wasmtime::component::{Component, InstancePre, Linker};
 use wasmtime::{Config, Engine, Module, Strategy};
 
+use crate::bindings::archive::ArchivePre;
 use crate::bindings::column::ColumnPre;
 use crate::bindings::viewer::ViewerPre;
 use crate::error::{LoadError, RunError, Unavailable};
@@ -39,11 +40,17 @@ const PROBE: &[u8] = &[
 pub(crate) struct Shared {
     engine: Engine,
     pub(crate) ticker: Ticker,
+    /// Raised by [`Host::stop`]: every call that runs on this engine ends (the epoch clock notices it).
+    stop: Arc<AtomicBool>,
 }
 
 impl Shared {
     pub(crate) fn engine(&self) -> &Engine {
         &self.engine
+    }
+
+    pub(crate) fn stop(&self) -> &Arc<AtomicBool> {
+        &self.stop
     }
 }
 
@@ -84,15 +91,23 @@ impl Host {
             shared: Arc::new(Shared {
                 ticker: Ticker::new(engine.clone()),
                 engine,
+                stop: Arc::default(),
             }),
         })
     }
 
+    /// Stops every call of every plugin of this host, for good: a call that runs ends as `RunError::Cancelled` (or
+    /// `LoadError::Failed` for a `describe`) within about 10 ms, as if its own `cancel` was raised. For the app that is
+    /// exiting; there is no way back.
+    pub fn stop(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+    }
+
     /// Compiles a plugin file and asks it to describe itself.
     ///
-    /// The file is refused when it is over 16 MiB (before compiling), is not a component of the `pairpane:plugin/column`
-    /// or `pairpane:plugin/viewer` world, imports anything, or describes itself badly. Compiling has no time limit of its own, so call this from a
-    /// thread that may block.
+    /// The file is refused when it is over 16 MiB (before compiling), is not a component of the `pairpane:plugin/column`,
+    /// `pairpane:plugin/viewer` or `pairpane:plugin/archive` world, imports anything, or describes itself badly.
+    /// Compiling has no time limit of its own, so call this from a thread that may block.
     pub fn load(&self, bytes: &[u8], limits: &Limits) -> Result<Plugin, LoadError> {
         self.load_until(bytes, limits, &Arc::new(AtomicBool::new(false)))
     }
@@ -128,21 +143,26 @@ impl Host {
 
 /// A compiled plugin, ready to be instantiated, of whichever world it turned out to be.
 #[derive(Clone)]
-enum Pre {
+pub(crate) enum Pre {
     Column(ColumnPre<CallState>),
     Viewer(ViewerPre<CallState>),
+    Archive(ArchivePre<CallState>),
 }
 
 impl Pre {
-    /// Finds the world of a compiled component: a column, else a viewer. Wasmtime checks the exports of a world when
-    /// making its `Pre`, so a component of the other world is an error there, never a panic.
+    /// Finds the world of a compiled component: a column, else a viewer, else an archive reader. Wasmtime checks the
+    /// exports of a world when making its `Pre`, so a component of another world is an error there, never a panic.
     fn of(instance: InstancePre<CallState>) -> Result<Self, LoadError> {
         if let Ok(pre) = ColumnPre::new(instance.clone()) {
             return Ok(Self::Column(pre));
         }
 
-        ViewerPre::new(instance)
-            .map(Self::Viewer)
+        if let Ok(pre) = ViewerPre::new(instance.clone()) {
+            return Ok(Self::Viewer(pre));
+        }
+
+        ArchivePre::new(instance)
+            .map(Self::Archive)
             .map_err(|_| LoadError::NotAPlugin)
     }
 
@@ -167,6 +187,12 @@ impl Pre {
                 })?;
                 validate::viewer_info(raw)
             }
+            Self::Archive(pre) => {
+                let raw = invoke(shared, &call, cancel, |store| {
+                    pre.instantiate(&mut *store)?.call_describe(store)
+                })?;
+                validate::archive_info(raw)
+            }
         }
     }
 }
@@ -174,10 +200,10 @@ impl Pre {
 /// One loaded plugin. It is `Send + Sync`: calls may come from any thread, and each call has a store of its own.
 #[derive(Clone)]
 pub struct Plugin {
-    shared: Arc<Shared>,
-    pre: Pre,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) pre: Pre,
     info: Info,
-    limits: Limits,
+    pub(crate) limits: Limits,
 }
 
 impl Plugin {
@@ -186,8 +212,8 @@ impl Plugin {
         &self.info
     }
 
-    /// The value for one file, or `None` when the plugin has nothing to show for it. A viewer has no values: for one this is
-    /// `RunError::Failed`.
+    /// The value for one file, or `None` when the plugin has nothing to show for it. A viewer or an archive reader has no values: for
+    /// one this is `RunError::Failed`.
     ///
     /// `name` is the file name only (never a folder path), `size` the full size of the file and `head` the start of it.
     /// The plugin never sees more than the `head_bytes` it declared, so a longer `head` is cut to that. `cancel` is
@@ -222,8 +248,8 @@ impl Plugin {
         raw.map(|cell| validate::cell(cell, *sort, &self.limits)).transpose()
     }
 
-    /// What a viewer shows for one whole file, or `None` when it has nothing to show for it. A column cannot show a file:
-    /// for one this is `RunError::Failed`.
+    /// What a viewer shows for one whole file, or `None` when it has nothing to show for it. A column or an archive reader cannot show a
+    /// file: for one this is `RunError::Failed`.
     ///
     /// `name` is the file name only (never a folder path) and `data` the whole file. A file over `Limits::max_view_input`
     /// is refused with `RunError::InputTooBig` without running the plugin. The call gets the input plus

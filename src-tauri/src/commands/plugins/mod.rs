@@ -1,9 +1,11 @@
-//! Plugins, of two kinds (a column of the detailed view, or a view of a whole file): `plugins_list` (what the plugins folder holds), `plugins_enable` (which of them the user has turned
-//! on), `plugins_add` and `plugins_open_folder` (putting a plugin in the folder) in this file and `install.rs`, and
-//! `columns_plugin` (the values of a plugin's column for the files in view) in `column.rs`. What a viewer plugin makes of a
-//! file is asked for by `view_plugin` (`view/plugin.rs`), and the choice of the plugin for it is made in `viewer.rs`. What a
-//! plugin is, and why it runs in the app's own process, is in `pairpane_plugins` and `docs/plugins.md`; the plugin files are read by
-//! `pairpane_core::plugins`; this module is what stands around those.
+//! Plugins, of three kinds (a column of the detailed view, a view of a whole file, or a reader of an archive format):
+//! `plugins_list` (what the plugins folder holds), `plugins_enable` (which of them the user has turned on), `plugins_add` and
+//! `plugins_open_folder` (putting a plugin in the folder) in this file and `install.rs`, and `columns_plugin` (the values of a
+//! plugin's column for the files in view) in `column.rs`. What a viewer plugin makes of a file is asked for by `view_plugin`
+//! (`view/plugin.rs`), and the choice of the plugin for it is made in `viewer.rs`. An archive plugin is chosen by the name of
+//! the archive and read through the reader of `archive.rs`, which the archive commands (`archives.rs`) hand to the archive
+//! code. What a plugin is, and why it runs in the app's own process, is in `pairpane_plugins` and `docs/plugins.md`; the
+//! plugin files are read by `pairpane_core::plugins`; this module is what stands around those.
 //!
 //! - Nothing happens until it is asked for. [`Plugins::new`] only remembers where the folder is: the folder is not read, no
 //!   plugin is compiled and the engine ([`Host`]) is not made, so an app with no plugin turned on never pays for any of it
@@ -30,20 +32,22 @@
 //!   compiled plugins are kept for the turned-on ones only.
 //! - One lock, [`Shared::choice`], holds what was listed, what is turned on and what is compiled for it, so a listing and
 //!   a turning-on can never undo each other; [`Shared::known`] is a second lock that is never held with it.
-//! - Both kinds are listed, turned on and kept the same way, under one id space (two files with one id are both refused,
-//!   whatever their kinds). What asks for a plugin says which kind it needs (`enable.rs`): a column call gets no viewer and
-//!   a view gets no column. Opening a file never builds the engine: `viewer_for` looks only at what is already compiled for
-//!   the turned-on plugins, so with nothing turned on, a viewer session costs nothing here.
-//! - [`Plugins::shut_down`] raises the flag that every running plugin call watches (it is noticed within about 10 ms), as
-//!   the app exits, and no call starts after. The `describe` call of a plugin that is being loaded watches it too; the
-//!   compiling itself cannot be stopped (Wasmtime has no way to) and ends by itself.
+//! - All kinds are listed, turned on and kept the same way, under one id space (two files with one id are both refused,
+//!   whatever their kinds). What asks for a plugin says which kind it needs (`enable.rs`): a column call gets no viewer,
+//!   a view gets no column and an archive reader is neither.
+//!   Opening a file or an archive never builds the engine: `viewer_for` and `archive_for` look only at what is already
+//!   compiled for the turned-on plugins, so with nothing turned on, a viewer session or an archive costs nothing here.
+//! - [`Plugins::shut_down`] stops every running plugin call (the engine's clock notices it within about 10 ms: a column, a
+//!   view and an archive session's `entries` or `read` alike), as the app exits, and no call starts after. The `describe`
+//!   call of a plugin that is being loaded watches the flag too; the compiling itself cannot be stopped (Wasmtime has no
+//!   way to) and ends by itself.
 //!
 //! No text sent to the page holds a path; details go to the log.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering, fence};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use pairpane_core::model::{IpcErrorCode, PluginInfo, PluginKind, PluginList, PluginRef, PluginSortKind};
@@ -55,6 +59,9 @@ use super::items::{begin, blocking};
 use super::limit::ThreadCap;
 use crate::error::{CommandError, CommandResult};
 
+pub(super) mod archive;
+#[cfg(test)]
+pub(in crate::commands) mod archive_tests;
 pub mod column;
 #[cfg(test)]
 mod column_tests;
@@ -138,6 +145,8 @@ struct Shared {
     runs: ThreadCap,
     /// The view calls (see `viewer.rs`): one at a time, as each holds a whole file and a picture of up to 64 MiB.
     views: ThreadCap,
+    /// The archive sessions (see `archive.rs`): one at a time, as each holds a whole archive of up to 64 MiB.
+    archive_reads: ThreadCap,
     cancel: Arc<AtomicBool>,
 }
 
@@ -157,14 +166,24 @@ impl Plugins {
                 opens: ThreadCap::default(),
                 runs: ThreadCap::default(),
                 views: ThreadCap::default(),
+                archive_reads: ThreadCap::default(),
                 cancel: Arc::default(),
             }),
         }
     }
 
-    /// Stops the plugin calls that run and refuses any that comes after: the app is exiting.
+    /// Stops the plugin calls that run and refuses any that comes after: the app is exiting. The engine's own stop ends the
+    /// calls that run (whatever started them, an archive session's reads too); the flag is what the commands ask before they
+    /// start one. With no engine there is no call to stop.
     pub fn shut_down(&self) {
-        self.shared.cancel.store(true, Ordering::Relaxed);
+        // SeqCst with the load in `host()`: of a shut-down and an engine made at the same time, at least one sees the
+        // other, so the engine is stopped either here or there.
+        self.shared.cancel.store(true, Ordering::SeqCst);
+        fence(Ordering::SeqCst);
+
+        if let Some(Ok(host)) = self.shared.host.get() {
+            host.stop();
+        }
     }
 
     /// Whether the engine was made: what the tests of "nothing is built until a plugin is needed" ask.
@@ -192,9 +211,17 @@ impl Plugins {
 }
 
 impl Shared {
-    /// The engine, made now if it was not yet.
+    /// The engine, made now if it was not yet. One made while the app exits (or just before, when [`Plugins::shut_down`]
+    /// found none to stop) is stopped at once, so no call it runs outlives the exit.
     fn host(&self) -> Result<&Host, Unavailable> {
-        self.host.get_or_init(Host::new).as_ref().map_err(|error| *error)
+        let host = self.host.get_or_init(Host::new).as_ref().map_err(|error| *error)?;
+
+        fence(Ordering::SeqCst);
+        if self.cancel.load(Ordering::SeqCst) {
+            host.stop();
+        }
+
+        Ok(host)
     }
 
     /// Reads the folder, loads what is new and makes the list; remembers what it found (see the module).
@@ -338,6 +365,7 @@ fn described(file: &str, hash: &str, info: &Info) -> PluginInfo {
             Vec::new(),
         ),
         Kind::Viewer { extensions } => (PluginKind::Viewer, 0, 0, PluginSortKind::None, extensions.clone()),
+        Kind::Archive { extensions } => (PluginKind::Archive, 0, 0, PluginSortKind::None, extensions.clone()),
     };
 
     PluginInfo {

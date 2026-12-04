@@ -1,9 +1,12 @@
 import type { CompareFacts } from '$lib/ipc/bindings/CompareFacts';
+import type { CompareRoot } from '$lib/ipc/bindings/CompareRoot';
 import type { CompareRow } from '$lib/ipc/bindings/CompareRow';
 import type { CompareStatus } from '$lib/ipc/bindings/CompareStatus';
 import type { SyncFacts } from '$lib/ipc/bindings/SyncFacts';
 import type { SyncItem } from '$lib/ipc/bindings/SyncItem';
 import type { SyncRemoval } from '$lib/ipc/bindings/SyncRemoval';
+import { archiveName } from '$lib/panes/archive';
+import { isArchiveName, isWritableArchive } from '$lib/panes/archiveNames';
 
 /** What is done with a row: copied one way or the other, removed from the one side that has it (a mirror), or left alone. */
 export type SyncAction = 'toRight' | 'toLeft' | 'remove' | 'skip';
@@ -11,12 +14,32 @@ export type SyncAction = 'toRight' | 'toLeft' | 'remove' | 'skip';
 /** The directions a row can be copied in. */
 export type SyncCopy = 'toRight' | 'toLeft';
 
-/** Which of the two sides is an archive, and which of those can only be read (a RAR, a lone `.gz`): it is only copied from. */
+/**
+ * Which of the two sides is an archive, which of those can only be read (a RAR, a lone `.gz`): it is only copied from, and
+ * which is read by a plugin: nothing is synchronized with it, in either direction.
+ */
 export interface Archives {
   left: boolean;
   right: boolean;
   leftReadOnly: boolean;
   rightReadOnly: boolean;
+  leftPlugin: boolean;
+  rightPlugin: boolean;
+}
+
+/** What the two sides of a comparison are, as far as archives go. An archive that is not one of the built-in kinds is read by a plugin. */
+export function archivesOf(left: CompareRoot, right: CompareRoot): Archives {
+  const readOnly = (root: CompareRoot) => root.kind === 'archive' && !isWritableArchive(root.archive);
+  const plugin = (root: CompareRoot) => root.kind === 'archive' && !isArchiveName(archiveName(root.archive));
+
+  return {
+    left: left.kind === 'archive',
+    right: right.kind === 'archive',
+    leftReadOnly: readOnly(left),
+    rightReadOnly: readOnly(right),
+    leftPlugin: plugin(left),
+    rightPlugin: plugin(right),
+  };
 }
 
 /** A row of the table: what the scan found, and what is to be done about it. */
@@ -38,6 +61,9 @@ export const STATUS_TEXT: Record<CompareStatus, string> = {
 
 /** What an arrow into, or a removal from, an archive that is only read says. */
 export const ARCHIVE_TARGET_TEXT = 'This archive can only be read (a RAR or a single .gz file)';
+
+/** What any change that involves an archive read by a plugin says. */
+export const PLUGIN_ARCHIVE_TEXT = 'Archives read by a plugin can be compared, not synchronized.';
 
 /** The direction each status is copied in unless the user chooses otherwise; a difference that says no way (`differs`) is left alone. */
 const DEFAULTS: Record<CompareStatus, SyncAction> = {
@@ -72,6 +98,10 @@ function whyNotRemove(row: CompareRow, archives: Archives): string | undefined {
 
 /** Why `row` cannot be copied in `direction` (or removed), or `undefined` when it can. */
 export function whyNot(row: CompareRow, direction: Exclude<SyncAction, 'skip'>, archives: Archives): string | undefined {
+  if (archives.leftPlugin || archives.rightPlugin) {
+    return PLUGIN_ARCHIVE_TEXT;
+  }
+
   if (direction === 'remove') {
     return whyNotRemove(row, archives);
   }

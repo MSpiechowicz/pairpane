@@ -1,5 +1,7 @@
 //! Tests of the plugin host. The plugins are the ones of [`crate::testing`].
 
+mod archive;
+mod archive_limits;
 mod describe;
 mod load;
 mod run;
@@ -14,7 +16,8 @@ use crate::testing::{component, module};
 use crate::{Host, Kind, Limits, LoadError, Plugin, SortKind};
 
 pub(super) use crate::testing::{
-    Desc, ECHO, GROW, HEADLEN, KEYS, LONG, LOOP, TRAP, VIEW, ViewerDesc, plugin_bytes, viewer_bytes,
+    ARCHIVE, ArchiveDesc, Desc, ECHO, GROW, HEADLEN, KEYS, LONG, LOOP, TRAP, VIEW, ViewerDesc, archive_bytes,
+    plugin_bytes, viewer_bytes,
 };
 
 /// Limits that keep the time tests short.
@@ -74,7 +77,7 @@ pub(super) fn column_of(plugin: &Plugin) -> (u16, u32, SortKind) {
             head_bytes,
             sort,
         } => (width, head_bytes, sort),
-        Kind::Viewer { .. } => panic!("not a column"),
+        Kind::Viewer { .. } | Kind::Archive { .. } => panic!("not a column"),
     }
 }
 
@@ -89,4 +92,16 @@ pub(super) fn cancelled_soon<T>(call: impl FnOnce(&Arc<AtomicBool>) -> T) -> T {
         });
         call(&cancel)
     })
+}
+
+/// An archive reader made from `desc` and the given code of `entries` and `read`.
+pub(super) fn load_archive_with(desc: &ArchiveDesc, code: &str, limits: &Limits) -> Result<Plugin, LoadError> {
+    Host::new()
+        .expect("the engine starts")
+        .load(&archive_bytes(desc, code), limits)
+}
+
+/// The default archive reader with the code of [`ARCHIVE`], under the given limits.
+pub(super) fn archive(limits: &Limits) -> Plugin {
+    load_archive_with(&ArchiveDesc::default(), ARCHIVE, limits).expect("the plugin loads")
 }

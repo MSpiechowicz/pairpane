@@ -5,7 +5,7 @@ import { Preferences } from '$lib/shell/preferences.svelte';
 import SettingsDialog from '$lib/shell/SettingsDialog.svelte';
 
 import { fakeBackend } from '../../../tests/panes';
-import { hashOf, pluginAnswers, pluginInfo, type PluginWorld, viewerInfo } from '../../../tests/plugins';
+import { archiveInfo, hashOf, pluginAnswers, pluginInfo, type PluginWorld, viewerInfo } from '../../../tests/plugins';
 import { pluginCatalog } from './catalog.svelte';
 import PluginSettings from './PluginSettings.svelte';
 
@@ -51,7 +51,23 @@ describe('PluginSettings', () => {
     expect(within(item).getByText('Reads the whole file it shows, up to 64 MiB')).toBeInTheDocument();
     expect(within(item).queryByText(/column/)).not.toBeInTheDocument();
     expect(within(box('File age').closest('li') as HTMLElement).queryByText(/view/)).not.toBeInTheDocument();
-    expect(screen.getByText(/adds a column or a view/)).toBeInTheDocument();
+    expect(screen.getByText(/adds a column, a view or a kind of archive/)).toBeInTheDocument();
+  });
+
+  it('lists an archive plugin with the extensions it opens and how much of an archive it reads, and keeps it off until it is ticked', async () => {
+    const ar = archiveInfo('ar', ['a', 'lib'], { name: 'Unix ar', label: 'Unix archive' });
+    const { preferences } = await open({ plugins: [ar, age] });
+
+    const item = box('Unix ar').closest('li') as HTMLElement;
+    expect(within(item).getByText('Opens .a, .lib files as read-only archives')).toBeInTheDocument();
+    expect(within(item).getByText('Reads the whole archive, up to 64 MiB')).toBeInTheDocument();
+    expect(within(item).queryByText(/column|view/)).not.toBeInTheDocument();
+    expect(box('Unix ar')).not.toBeChecked();
+
+    await fireEvent.click(box('Unix ar'));
+
+    expect(preferences.value.plugins).toEqual([{ id: 'ar', hash: hashOf('a') }]);
+    expect(box('Unix ar')).toBeChecked();
   });
 
   it('keeps every plugin off until it is ticked, then turns it on with the hash of the file, and off again', async () => {

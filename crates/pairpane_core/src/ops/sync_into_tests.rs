@@ -108,6 +108,7 @@ fn listed(path: &Path) -> ArchiveJob {
     let input = Input {
         file: &file,
         path: Some(path),
+        plugin: None,
     };
     let index = build_index(ArchiveFormat::Tar, &input, &AtomicBool::new(false), None).expect("an index");
 

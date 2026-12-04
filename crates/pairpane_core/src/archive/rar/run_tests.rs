@@ -54,6 +54,7 @@ impl Rig {
         let input = Input {
             file: &file,
             path: Some(&self.archive),
+            plugin: None,
         };
         let mut records = Vec::new();
 

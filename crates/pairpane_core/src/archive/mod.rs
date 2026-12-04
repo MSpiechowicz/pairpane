@@ -17,6 +17,9 @@
 //! - [`write`]: the writers a pack job uses (zip, tar.zst, 7z) over a `Write`; they read nothing of the disk and are fed
 //!   entries with readers by `ops`.
 //! - [`rewrite`]: an archive written again with entries added and some left out (what adding to an archive does).
+//! - [`plugin`]: archives read by a plugin the app runs ([`ArchivePlugin`], [`PluginSession`]): the whole file (up to
+//!   [`MAX_PLUGIN_ARCHIVE`]) is handed to it, nothing is ever written back, and a plugin that lists differently the
+//!   second time is refused.
 //! - [`Password`]: held in memory only, zeroized, `Debug` hides it. A password that an archive needs and lacks (or that is
 //!   wrong) surfaces as an error made by [`password_error`] and recognised by [`password_fault`].
 //! - [`check_password`]: whether a password opens an archive, judged cheaply (a zip by the verifier or check byte of its
@@ -47,6 +50,7 @@ pub mod kind;
 pub mod names;
 mod open;
 pub mod password;
+pub mod plugin;
 pub mod rar;
 pub mod rewrite;
 pub mod sevenz;
@@ -69,6 +73,10 @@ mod names_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
+pub(crate) mod plugin_fake;
+#[cfg(test)]
+mod plugin_tests;
+#[cfg(test)]
 mod sevenz_confirm_tests;
 #[cfg(test)]
 mod sevenz_tests;
@@ -78,7 +86,7 @@ pub(crate) mod testing;
 mod walk_tests;
 
 pub use cache::{Fingerprint, IndexCache};
-pub use entries::{Cancellable, Declared, EntrySource, EntryType, Flow, Place, Record, Visit, Walked};
+pub use entries::{Cancellable, Declared, EntrySource, EntryType, Failing, Flow, Place, Record, Visit, Walked};
 pub use error::{
     PasswordFault, cancelled, fault_text, password_error, password_fault, password_text, unreadable, unsupported,
     unverified_password_error,
@@ -89,6 +97,7 @@ pub use kind::{HEAD_BYTES, by_extension, by_magic, detect};
 pub use names::{Unsafe, normalize};
 pub use open::{Input, build_index, open_source, records};
 pub use password::{Password, check_password, confirm_password};
+pub use plugin::{ArchivePlugin, MAX_PLUGIN_ARCHIVE, Opened, PluginEntry, PluginSession, ReadFile, mirrored};
 
 /// The most entries an index holds; an archive with more is indexed up to here and marked truncated (a zip that declares
 /// more is refused).

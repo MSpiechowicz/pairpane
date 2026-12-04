@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use crate::model::ArchiveFormat;
+use crate::model::{ArchiveFormat, PluginRef};
 
 use super::entries::{EntryType, Flow, Place, Record};
 use super::names::{self, Unsafe};
@@ -61,6 +61,7 @@ struct Node {
 #[derive(Debug)]
 pub struct ArchiveIndex {
     format: ArchiveFormat,
+    plugin: Option<PluginRef>,
     entries: Vec<IndexEntry>,
     nodes: Vec<Node>,
     paths: HashMap<String, u32>,
@@ -113,6 +114,12 @@ impl Selection<'_> {
 impl ArchiveIndex {
     pub fn format(&self) -> ArchiveFormat {
         self.format
+    }
+
+    /// The plugin that read the archive, when its format is [`ArchiveFormat::Plugin`]: a cached index is good only for
+    /// the plugin that is chosen now.
+    pub fn plugin(&self) -> Option<&PluginRef> {
+        self.plugin.as_ref()
     }
 
     /// Every entry, in archive order, refused ones and shadowed ones included.
@@ -280,6 +287,7 @@ impl Builder {
         Self {
             index: ArchiveIndex {
                 format,
+                plugin: None,
                 entries: Vec::new(),
                 nodes: vec![root],
                 paths: HashMap::new(),
@@ -288,6 +296,14 @@ impl Builder {
             },
             name_bytes: 0,
         }
+    }
+
+    /// Notes the plugin that reads the archive.
+    #[must_use]
+    pub fn with_plugin(mut self, plugin: PluginRef) -> Self {
+        self.index.plugin = Some(plugin);
+
+        self
     }
 
     /// Adds the next entry of the archive. [`Flow::Stop`] says the limits are reached: the entry was not added and the

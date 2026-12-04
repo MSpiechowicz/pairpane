@@ -35,10 +35,17 @@
     preferences.set({ plugins: on ? [...others, { id: info.id, hash: info.hash }] : others });
   }
 
-  /** What the plugin adds, in words: a column, or a view for some kinds of file. */
+  /** The extensions of a plugin, as `.a, .b`. */
+  const dotted = (info: PluginInfo) => info.extensions.map((extension) => `.${displayName(extension)}`).join(', ');
+
+  /** What the plugin adds, in words: a column, a view for some kinds of file, or the reading of some kinds of archive. */
   const adds = (info: PluginInfo) => {
     if (info.kind === 'viewer') {
-      return `Adds the view ${displayName(info.label)} for ${info.extensions.map((extension) => `.${displayName(extension)}`).join(', ')} files`;
+      return `Adds the view ${displayName(info.label)} for ${dotted(info)} files`;
+    }
+
+    if (info.kind === 'archive') {
+      return `Opens ${dotted(info)} files as read-only archives`;
     }
 
     return `Adds the column ${displayName(info.label)}`;
@@ -48,6 +55,10 @@
   const reads = (info: PluginInfo) => {
     if (info.kind === 'viewer') {
       return 'Reads the whole file it shows, up to 64 MiB';
+    }
+
+    if (info.kind === 'archive') {
+      return 'Reads the whole archive, up to 64 MiB';
     }
 
     return info.headBytes > 0 ? `Reads the first ${formatSize(info.headBytes)} of each file` : 'Reads only the name and size';
@@ -97,8 +108,9 @@
 </script>
 
 <p class="note">
-  A plugin adds a column or a view. It runs in a sandbox and is given a file's name and size, and the first bytes of the file if it asks for them (a view
-  is given the whole file it shows): it cannot read anything else or reach the network. It stays off until you turn it on.
+  A plugin adds a column, a view or a kind of archive to open. It runs in a sandbox and is given a file's name and size, and the first bytes of the file if
+  it asks for them (a view or an archive is given the whole file it shows): it cannot read anything else or reach the network. It stays off until you turn it
+  on.
 </p>
 
 {#if pluginCatalog.failure !== undefined}

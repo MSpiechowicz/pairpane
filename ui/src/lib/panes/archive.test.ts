@@ -2,12 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { above, archiveFile, crumbKey,
   isArchiveName,
+  opensAsArchive,
   isWritableArchive,
   joinInner,
   joinPath,
   sameArchivePath,
 } from './archive';
+import { pluginCatalog } from '$lib/plugins/catalog.svelte';
+
 import { entry } from '../../../tests/panes';
+import { archiveInfo, turnOnPlugins, viewerInfo } from '../../../tests/plugins';
 
 describe('isArchiveName', () => {
   it.each([
@@ -42,6 +46,51 @@ describe('isWritableArchive', () => {
   it.each(['a.rar', 'a.RAR', 'notes.gz', 'a.txt', '.zip', 'a.xz'])('cannot be added to: %s', (name) =>
     expect(isWritableArchive(name)).toBe(false),
   );
+});
+
+describe('archives a plugin reads', () => {
+  const MIB = 1024 * 1024;
+
+  afterEach(() => {
+    pluginCatalog.list = undefined;
+    pluginCatalog.enabled = [];
+  });
+
+  it('are archives to open only while their plugin is turned on', () => {
+    expect(opensAsArchive('lib.a', 10)).toBe(false);
+    expect(archiveFile('/work', entry('lib.a', 'file', { size: 10 }))).toBeUndefined();
+
+    turnOnPlugins(archiveInfo('ar', ['a']));
+
+    expect(opensAsArchive('LIB.A', 10)).toBe(true);
+    expect(archiveFile('/work', entry('lib.a', 'file', { size: 10 }))).toBe('/work/lib.a');
+    expect(archiveFile('/work', entry('lib.a', 'dir', { size: 10 }))).toBeUndefined();
+    expect(opensAsArchive('a', 10)).toBe(false);
+    expect(opensAsArchive('lib.b', 10)).toBe(false);
+  });
+
+  it('are not archives to open over 64 MiB, and are at exactly 64 MiB', () => {
+    turnOnPlugins(archiveInfo('ar', ['a']));
+
+    expect(opensAsArchive('lib.a', 64 * MIB)).toBe(true);
+    expect(opensAsArchive('lib.a', 64 * MIB + 1)).toBe(false);
+    expect(archiveFile('/work', entry('lib.a', 'file', { size: 64 * MIB + 1 }))).toBeUndefined();
+  });
+
+  it('are never written to, and a built-in name stays a built-in archive', () => {
+    turnOnPlugins(archiveInfo('ar', ['a', 'zip']));
+
+    expect(opensAsArchive('a.zip', 10)).toBe(true);
+    expect(pluginCatalog.archiveFor('a.zip', 10)).toBeUndefined();
+    expect(isWritableArchive('a.zip')).toBe(true);
+    expect(isWritableArchive('lib.a')).toBe(false);
+  });
+
+  it('are not made by a viewer plugin', () => {
+    turnOnPlugins(viewerInfo('pictures', ['png']));
+
+    expect(opensAsArchive('a.png', 10)).toBe(false);
+  });
 });
 
 describe('archive locations', () => {

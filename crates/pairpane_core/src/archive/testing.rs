@@ -312,9 +312,18 @@ pub(crate) fn idle() -> AtomicBool {
     AtomicBool::new(false)
 }
 
+/// `file` as an archive that has no path and no plugin.
+pub(crate) fn bare(file: &dyn ReadAt) -> Input<'_> {
+    Input {
+        file,
+        path: None,
+        plugin: None,
+    }
+}
+
 /// The index of `file` read as an archive of `format`, without a password.
 pub(crate) fn index_of(file: &dyn ReadAt, format: ArchiveFormat) -> io::Result<ArchiveIndex> {
-    build_index(format, &Input { file, path: None }, &idle(), None)
+    build_index(format, &bare(file), &idle(), None)
 }
 
 /// The names in the root folder of `index`, with whether each is a folder.
@@ -332,7 +341,7 @@ pub(crate) fn extract(index: &ArchiveIndex, file: &dyn ReadAt, wanted: &[u32]) -
     let cancel = idle();
     let mut got = Vec::new();
 
-    open_source(index, &Input { file, path: None }, &cancel, None)?.extract(wanted, &mut |entry, data| {
+    open_source(index, &bare(file), &cancel, None)?.extract(wanted, &mut |entry, data| {
         let mut content = Vec::new();
         data.read_to_end(&mut content)?;
         got.push((entry.path.clone(), content));
@@ -464,7 +473,7 @@ impl SevenZ<'_> {
 /// first entry it is given) and ends with the visitor's own error when it fails.
 pub(crate) fn assert_stop_and_failure(index: &ArchiveIndex, file: &dyn ReadAt) {
     let cancel = idle();
-    let input = Input { file, path: None };
+    let input = bare(file);
     let mut seen = Vec::new();
 
     open_source(index, &input, &cancel, None)

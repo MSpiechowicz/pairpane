@@ -109,7 +109,7 @@ pub(super) fn run(
     // A viewer is never asked here (`running` refuses it), so it has nothing to read.
     let head_bytes = match plugin.info().kind {
         Kind::Column { head_bytes, .. } => head_bytes,
-        Kind::Viewer { .. } => 0,
+        Kind::Viewer { .. } | Kind::Archive { .. } => 0,
     };
     let declared = usize::try_from(head_bytes).unwrap_or(usize::MAX);
     let mut read = 0_u64;

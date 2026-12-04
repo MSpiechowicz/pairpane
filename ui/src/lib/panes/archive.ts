@@ -1,50 +1,20 @@
 import type { ArchiveSpot } from '$lib/ipc/bindings/ArchiveSpot';
 import type { Entry } from '$lib/ipc/bindings/Entry';
 import type { PaneLocation } from '$lib/ipc/bindings/PaneLocation';
+import { pluginCatalog } from '$lib/plugins/catalog.svelte';
+import { isArchiveName } from './archiveNames';
 import { isWindowsPlatform } from './keys';
 import type { PaneTabs } from './tabs.svelte';
 
+export { isArchiveName, isWritableArchive } from './archiveNames';
 export type { ArchiveSpot };
 
-/** What makes a file name an archive a pane can open (matched case-insensitively, at the end of the name). */
-const EXTENSIONS = [
-  '.zip',
-  '.jar',
-  '.tar',
-  '.tar.gz',
-  '.tgz',
-  '.tar.xz',
-  '.txz',
-  '.tar.zst',
-  '.tzst',
-  '.tar.bz2',
-  '.tbz2',
-  '.tbz',
-  '.gz',
-  '.7z',
-  '.rar',
-];
-
-/** Archives that can only be read: a RAR (no writer) and a lone `.gz` (one compressed file, not a collection). */
-const READ_ONLY_EXTENSIONS: readonly string[] = ['.gz', '.rar'];
-
-/** The archives files can be added to: every kind a pane opens but those that are only read. */
-const WRITABLE_EXTENSIONS = EXTENSIONS.filter((extension) => !READ_ONLY_EXTENSIONS.includes(extension));
-
-/** Whether `name` ends in one of `extensions` (matched case-insensitively; a name that is only an extension does not). */
-function endsWithAny(name: string, extensions: readonly string[]): boolean {
-  const lower = name.toLowerCase();
-  return extensions.some((extension) => lower.length > extension.length && lower.endsWith(extension));
-}
-
-/** Whether a file called `name` is an archive to open (it is not a name that is only an extension). */
-export function isArchiveName(name: string): boolean {
-  return endsWithAny(name, EXTENSIONS);
-}
-
-/** Whether files can be added to the archive called `name`: not a RAR, not a lone `.gz` (`a.tar.gz` is). */
-export function isWritableArchive(name: string): boolean {
-  return endsWithAny(name, WRITABLE_EXTENSIONS);
+/**
+ * Whether a file called `name` of `size` bytes is an archive to open: one of the built-in kinds, or one a plugin that is turned
+ * on reads (a name a built-in kind has never goes to a plugin). A plugin archive is only read.
+ */
+export function opensAsArchive(name: string, size: number): boolean {
+  return isArchiveName(name) || pluginCatalog.archiveFor(name, size) !== undefined;
 }
 
 /** The path of the entry `name` in the real folder `folder`, with the folder's own kind of separator. */
@@ -138,7 +108,7 @@ export function above(
 
 /** The path of the file `entry` when it is an archive to open from the real folder `folder`. */
 export function archiveFile(folder: string, entry: Entry | undefined): string | undefined {
-  return entry?.kind === 'file' && isArchiveName(entry.name) ? joinPath(folder, entry.name) : undefined;
+  return entry?.kind === 'file' && opensAsArchive(entry.name, entry.size) ? joinPath(folder, entry.name) : undefined;
 }
 
 /** Whether both are the same place in the same archive. */

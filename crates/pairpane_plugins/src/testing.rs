@@ -1,5 +1,5 @@
-//! Test plugins: components of the `column` and `viewer` worlds made from WebAssembly text (`tests/fixtures/*.wat`, and
-//! `describe` generated from a [`Desc`] or a [`ViewerDesc`]), turned into components with the same WIT file the app ships,
+//! Test plugins: components of the `column`, `viewer` and `archive` worlds made from WebAssembly text (`tests/fixtures/*.wat`, and
+//! `describe` generated from a [`Desc`], a [`ViewerDesc`] or an [`ArchiveDesc`]), turned into components with the same WIT file the app ships,
 //! so no plugin has to be compiled from another language. The tests of this crate use them, and so do the tests of the app (the
 //! `test-support` feature), which tries its commands against real plugins.
 
@@ -26,6 +26,10 @@ pub const TRAP: &str = include_str!("../tests/fixtures/trap.wat");
 /// The `view` that is chosen by the first byte of the file: shows the rest as text, makes a picture, or misbehaves
 /// (`tests/fixtures`).
 pub const VIEW: &str = include_str!("../tests/fixtures/view.wat");
+
+/// The `entries` and `read` that are chosen by the first byte of the archive: a listing of three entries whose reads are
+/// served from data, or one that misbehaves (`tests/fixtures`).
+pub const ARCHIVE: &str = include_str!("../tests/fixtures/archive.wat");
 
 /// What a test column plugin says about itself.
 pub struct Desc {
@@ -75,6 +79,10 @@ impl Default for ViewerDesc {
         }
     }
 }
+
+/// What a test archive plugin says about itself: the same fields as a viewer's (a name, a label and the file endings it
+/// handles), so it is the same type.
+pub type ArchiveDesc = ViewerDesc;
 
 /// A WebAssembly text string literal with every byte escaped.
 fn literal(text: &str) -> String {
@@ -135,14 +143,15 @@ pub fn viewer_describe_fn(desc: &ViewerDesc) -> String {
     )
 }
 
-/// A core module with the canonical ABI's allocator (which grows the memory as asked), the given `describe` code and the
-/// code of the plugin's other export (`value` of a column, `view` of a viewer).
+/// A core module with the canonical ABI's allocator (which grows the memory as asked, and is `$cabi_realloc` to the code
+/// after it), the given `describe` code and the code of the plugin's other exports (`value` of a column, `view` of a
+/// viewer, `entries` and `read` of an archive reader).
 pub fn module(describe: &str, value: &str) -> String {
     format!(
         r#"(module
   (memory (export "memory") 2)
   (global $bump (mut i32) (i32.const 4096))
-  (func (export "cabi_realloc") (param $old i32) (param $oldsize i32) (param $align i32) (param $size i32) (result i32)
+  (func $cabi_realloc (export "cabi_realloc") (param $old i32) (param $oldsize i32) (param $align i32) (param $size i32) (result i32)
     (local $p i32) (local $end i32) (local $have i32)
     (local.set $p (i32.and (i32.add (global.get $bump) (i32.sub (local.get $align) (i32.const 1)))
                            (i32.sub (i32.const 0) (local.get $align))))
@@ -162,7 +171,7 @@ pub fn module(describe: &str, value: &str) -> String {
     )
 }
 
-/// Turns a core module in text into a component of the named world of `wit/plugin.wit` (`column` or `viewer`).
+/// Turns a core module in text into a component of the named world of `wit/plugin.wit` (`column`, `viewer` or `archive`).
 pub fn component_of(core: &str, world: &str) -> Vec<u8> {
     let mut bytes = wat::parse_str(core).expect("the test module is valid text");
 
@@ -194,4 +203,9 @@ pub fn plugin_bytes(desc: &Desc, value: &str) -> Vec<u8> {
 /// The bytes of a viewer plugin with `desc` and the given `view` code.
 pub fn viewer_bytes(desc: &ViewerDesc, view: &str) -> Vec<u8> {
     component_of(&module(&viewer_describe_fn(desc), view), "viewer")
+}
+
+/// The bytes of an archive plugin with `desc` and the given code of `entries` and `read`.
+pub fn archive_bytes(desc: &ArchiveDesc, code: &str) -> Vec<u8> {
+    component_of(&module(&viewer_describe_fn(desc), code), "archive")
 }

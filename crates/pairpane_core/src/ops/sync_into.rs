@@ -65,6 +65,7 @@ impl Run<'_> {
             let input = Input {
                 file: &file,
                 path: Some(&opened.path),
+                plugin: None,
             };
             let index = self.indexed(side.name, side.source, &opened.print, &input, &cancel)?;
             check_changeable(&index, side.inner)?;

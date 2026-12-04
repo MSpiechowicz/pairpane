@@ -49,7 +49,11 @@ impl<W: Write> Sink<W> {
                 Self::Zst(encoder)
             }
             ArchiveFormat::TarBz2 => Self::Bz2(BzEncoder::new(out, bzip2::Compression::new(DEFAULT_PRESET))),
-            ArchiveFormat::Zip | ArchiveFormat::Gz | ArchiveFormat::SevenZ | ArchiveFormat::Rar => {
+            ArchiveFormat::Zip
+            | ArchiveFormat::Gz
+            | ArchiveFormat::SevenZ
+            | ArchiveFormat::Rar
+            | ArchiveFormat::Plugin => {
                 return Err(unsupported("this is not a tar"));
             }
         })

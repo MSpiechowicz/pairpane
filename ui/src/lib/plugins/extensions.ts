@@ -1,5 +1,5 @@
-/** The biggest file a viewer plugin is offered for (the backend reads the whole file into the plugin): 64 MiB. */
-export const MAX_VIEW_BYTES = 64 * 1024 * 1024;
+/** The biggest file a viewer or an archive plugin is offered for (the backend reads the whole file into the plugin): 64 MiB. */
+export const MAX_PLUGIN_FILE_BYTES = 64 * 1024 * 1024;
 
 /**
  * How long the longest of `extensions` that `name` ends with is, or 0 when it is none of them. This is the rule the
@@ -26,21 +26,22 @@ export function matchLength(name: string, extensions: readonly string[]): number
 }
 
 /**
- * The viewer plugin to offer for a file called `name`: the one with the longest matching extension, and of those the one
- * with the lowest id (in ASCII order). `undefined` when none matches. Only this one gets a button.
+ * The plugin (a viewer, or one that reads archives) to use for a file called `name`: the one with the longest matching
+ * extension, and of those the one with the lowest id (in ASCII order). `undefined` when none matches. Only this one gets
+ * a button, or opens the archive.
  */
-export function pickViewer<T extends { id: string; extensions: readonly string[] }>(viewers: readonly T[], name: string): T | undefined {
+export function pickPlugin<T extends { id: string; extensions: readonly string[] }>(plugins: readonly T[], name: string): T | undefined {
   let best: T | undefined;
   let length = 0;
 
-  for (const viewer of viewers) {
-    const matched = matchLength(name, viewer.extensions);
+  for (const plugin of plugins) {
+    const matched = matchLength(name, plugin.extensions);
     if (matched === 0) {
       continue;
     }
 
-    if (matched > length || (matched === length && best !== undefined && viewer.id < best.id)) {
-      best = viewer;
+    if (matched > length || (matched === length && best !== undefined && plugin.id < best.id)) {
+      best = plugin;
       length = matched;
     }
   }

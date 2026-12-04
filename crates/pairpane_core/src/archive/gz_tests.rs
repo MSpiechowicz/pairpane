@@ -30,6 +30,7 @@ fn index(bytes: &Vec<u8>, path: Option<&str>) -> io::Result<ArchiveIndex> {
     let input = Input {
         file: bytes,
         path: path.map(Path::new),
+        plugin: None,
     };
 
     build_index(ArchiveFormat::Gz, &input, &AtomicBool::new(false), None)
@@ -105,6 +106,7 @@ fn the_source_inflates_the_entry_and_stops_a_bomb() {
     let input = Input {
         file: &bytes,
         path: None,
+        plugin: None,
     };
     let cancel = AtomicBool::new(false);
 

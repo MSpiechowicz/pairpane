@@ -79,13 +79,14 @@ impl Ops {
 
 /// Refuses an archive of a format that is not written, by its extension (the check needs no disk).
 pub(super) fn check_writable(target: &Target) -> CommandResult<()> {
-    match archive::by_extension(&target.name) {
-        None | Some(ArchiveFormat::Rar | ArchiveFormat::Gz) => Err(CommandError::new(
-            IpcErrorCode::Unsupported,
-            "This archive can't be changed",
-        )),
-        Some(_) => Ok(()),
+    if archive::by_extension(&target.name).is_some_and(ArchiveFormat::is_written) {
+        return Ok(());
     }
+
+    Err(CommandError::new(
+        IpcErrorCode::Unsupported,
+        "This archive can't be changed",
+    ))
 }
 
 /// What the job brings of the archive, after the checks that need its index (see the module documentation). Opens the

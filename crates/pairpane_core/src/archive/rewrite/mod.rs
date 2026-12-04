@@ -76,7 +76,9 @@ pub fn rewrite<'a, W: Write + Seek>(out: W, old: Old<'a>, added: Vec<Entry<'a>>)
         | ArchiveFormat::TarZst
         | ArchiveFormat::TarBz2 => tar::rewrite(out, old, added),
         ArchiveFormat::SevenZ => sevenz::rewrite(out, old, added),
-        ArchiveFormat::Gz | ArchiveFormat::Rar => Err(unsupported("this archive cannot be changed")),
+        ArchiveFormat::Gz | ArchiveFormat::Rar | ArchiveFormat::Plugin => {
+            Err(unsupported("this archive cannot be changed"))
+        }
     }
 }
 

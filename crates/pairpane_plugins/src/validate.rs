@@ -6,10 +6,11 @@
 
 use std::collections::HashSet;
 
+use crate::bindings::archive::{ArchiveEntry as RawEntry, ArchiveInfo as RawArchiveInfo};
 use crate::bindings::column::{Cell as RawCell, Info as RawInfo, SortKey as RawSortKey, SortKind as RawSortKind};
 use crate::bindings::viewer::{Output as RawOutput, ViewerInfo as RawViewerInfo};
 use crate::error::{LoadError, RunError};
-use crate::types::{Cell, Info, Kind, Limits, MAX_HEAD_BYTES, MAX_VIEW_SIDE, SortKey, SortKind, View};
+use crate::types::{ArchiveEntry, Cell, Info, Kind, Limits, MAX_HEAD_BYTES, MAX_VIEW_SIDE, SortKey, SortKind, View};
 
 const NAME_MAX_CHARS: usize = 64;
 const VERSION_MAX_CHARS: usize = 32;
@@ -18,6 +19,7 @@ const ID_MAX_CHARS: usize = 32;
 const WIDTH_RANGE: (u16, u16) = (40, 320);
 const EXTENSIONS_MAX: usize = 16;
 const EXTENSION_MAX_CHARS: usize = 16;
+const ENTRY_PATH_MAX_BYTES: usize = 4096;
 
 /// Replaces what the page also never shows as it is (`MISLEADING` in `ui/src/lib/panes/format.ts`): the controls (C0, DEL
 /// and C1), the soft hyphen, the invisible marks and spaces (U+061C, U+180E, U+200B to U+200F, U+2060 to U+2064, U+FEFF),
@@ -133,7 +135,7 @@ fn valid_extension(extension: &str) -> bool {
             .all(|byte| plain(byte) || matches!(byte, b'.' | b'-' | b'_'))
 }
 
-/// The extensions of a viewer: 1 to 16 of them, each valid, none twice.
+/// The extensions of a viewer or an archive plugin: 1 to 16 of them, each valid, none twice.
 fn valid_extensions(extensions: &[String]) -> bool {
     let distinct: HashSet<&str> = extensions.iter().map(String::as_str).collect();
 
@@ -142,16 +144,32 @@ fn valid_extensions(extensions: &[String]) -> bool {
         && extensions.iter().all(|extension| valid_extension(extension))
 }
 
-pub(crate) fn viewer_info(raw: RawViewerInfo) -> Result<Info, LoadError> {
-    if !valid_extensions(&raw.extensions) {
+/// The description of a plugin that names the file endings it handles (a viewer or an archive reader): the identity
+/// checks and the extensions, which `kind` makes into the kind of the plugin.
+fn extension_info(
+    identity: [&str; 4],
+    extensions: Vec<String>,
+    kind: fn(Vec<String>) -> Kind,
+) -> Result<Info, LoadError> {
+    if !valid_extensions(&extensions) {
         return Err(LoadError::BadDescription);
     }
 
-    let identity = common(raw.id, &raw.name, &raw.version, &raw.label)?;
+    let [id, name, version, label] = identity;
 
-    Ok(identity.into_info(Kind::Viewer {
-        extensions: raw.extensions,
-    }))
+    Ok(common(id.to_owned(), name, version, label)?.into_info(kind(extensions)))
+}
+
+pub(crate) fn viewer_info(raw: RawViewerInfo) -> Result<Info, LoadError> {
+    let identity = [raw.id.as_str(), &raw.name, &raw.version, &raw.label];
+
+    extension_info(identity, raw.extensions, |extensions| Kind::Viewer { extensions })
+}
+
+pub(crate) fn archive_info(raw: RawArchiveInfo) -> Result<Info, LoadError> {
+    let identity = [raw.id.as_str(), &raw.name, &raw.version, &raw.label];
+
+    extension_info(identity, raw.extensions, |extensions| Kind::Archive { extensions })
 }
 
 /// The value text must fit; the sort key must be what the declared kind says and usable, or it is dropped.
@@ -201,5 +219,37 @@ pub(crate) fn view(raw: RawOutput, limits: &Limits) -> Result<View, RunError> {
                 rgba: image.rgba,
             })
         }
+    }
+}
+
+/// The listing of an archive: at most `max_archive_entries` entries (otherwise `TooManyEntries`), each with a path of 1 to
+/// 4096 bytes and, for a file, a size within `max_archive_entry` (otherwise `BadListing`). The size of a folder is not
+/// believed: it becomes 0. Paths are kept as given: whether one is safe to use is for the caller, not for this crate.
+pub(crate) fn archive_entries(raw: Vec<RawEntry>, limits: &Limits) -> Result<Vec<ArchiveEntry>, RunError> {
+    if raw.len() > limits.max_archive_entries {
+        return Err(RunError::TooManyEntries);
+    }
+
+    raw.into_iter()
+        .map(|entry| {
+            let usable = (1..=ENTRY_PATH_MAX_BYTES).contains(&entry.path.len())
+                && (entry.is_dir || entry.size <= limits.max_archive_entry);
+
+            usable.then_some(ArchiveEntry {
+                path: entry.path,
+                dir: entry.is_dir,
+                size: if entry.is_dir { 0 } else { entry.size },
+                modified: entry.modified,
+            })
+        })
+        .collect::<Option<_>>()
+        .ok_or(RunError::BadListing)
+}
+
+/// What a `read` returned: at most `max_archive_entry` bytes, or `EntryTooBig`.
+pub(crate) fn archive_read(raw: Option<Vec<u8>>, limits: &Limits) -> Result<Option<Vec<u8>>, RunError> {
+    match raw {
+        Some(data) if data.len() as u64 > limits.max_archive_entry => Err(RunError::EntryTooBig),
+        other => Ok(other),
     }
 }

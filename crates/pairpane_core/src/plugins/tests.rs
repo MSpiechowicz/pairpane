@@ -254,3 +254,87 @@ fn an_empty_extension_matches_nothing() {
     assert!(!views("photo.", &[""]));
     assert!(!views("photo", &[""]));
 }
+
+fn extensions(list: &[&str]) -> Vec<String> {
+    list.iter().map(|extension| (*extension).to_owned()).collect()
+}
+
+/// The cases of `matchLength` in `ui/src/lib/plugins/extensions.test.ts`: the page and the backend agree.
+#[test]
+fn the_length_of_a_match_is_that_of_the_longest_extension_the_name_ends_with() {
+    for (name, list, length) in [
+        ("photo.png", &["png"][..], 3),
+        ("PHOTO.PNG", &["png"], 3),
+        ("Ünï.PnG", &["png"], 3),
+        ("a.tar.gz", &["gz"], 2),
+        ("a.tar.gz", &["tar.gz"], 6),
+        ("a.tar.gz", &["gz", "tar.gz"], 6),
+        ("a.tar.gz", &["tar.gz", "gz"], 6),
+        ("..png", &["png"], 3),
+        ("a..png", &["png"], 3),
+        (".png", &["png"], 0),
+        ("png", &["png"], 0),
+        ("apng", &["png"], 0),
+        ("a.png.txt", &["png"], 0),
+        ("a.png", &[""], 0),
+        ("a.png", &[], 0),
+        ("a.", &[""], 0),
+        ("tar.gz", &["tar.gz"], 0),
+        ("x.png", &[".png"], 0),
+    ] {
+        assert_eq!(match_length(name, &extensions(list)), length, "{name} with {list:?}");
+    }
+}
+
+struct Candidate {
+    id: &'static str,
+    extensions: Vec<String>,
+}
+
+fn candidate(id: &'static str, list: &[&str]) -> Candidate {
+    Candidate {
+        id,
+        extensions: extensions(list),
+    }
+}
+
+fn picked(candidates: &[Candidate], name: &str) -> Option<&'static str> {
+    pick_by_extension(candidates, name, |found| (found.id, found.extensions.as_slice())).map(|found| found.id)
+}
+
+#[test]
+fn a_name_that_nothing_matches_picks_nobody() {
+    assert_eq!(picked(&[candidate("a", &["png"])], "a.txt"), None);
+    assert_eq!(picked(&[], "a.png"), None);
+}
+
+#[test]
+fn the_longest_matching_extension_wins_whatever_the_order() {
+    let short = candidate("a", &["gz"]);
+    let long = candidate("z", &["tar.gz"]);
+
+    assert_eq!(picked(&[short, long], "x.tar.gz"), Some("z"));
+
+    let short = candidate("a", &["gz"]);
+    let long = candidate("z", &["tar.gz"]);
+
+    assert_eq!(picked(&[long, short], "x.tar.gz"), Some("z"));
+    assert_eq!(
+        picked(&[candidate("a", &["gz"]), candidate("z", &["tar.gz"])], "x.gz"),
+        Some("a")
+    );
+}
+
+#[test]
+fn of_equal_matches_the_lowest_id_wins_whatever_the_order() {
+    let first = || candidate("alpha", &["png"]);
+    let second = || candidate("beta", &["png", "jpg"]);
+
+    assert_eq!(picked(&[second(), first()], "a.png"), Some("alpha"));
+    assert_eq!(picked(&[first(), second()], "a.png"), Some("alpha"));
+    // Byte order: capitals come first.
+    assert_eq!(
+        picked(&[candidate("B", &["png"]), candidate("a", &["png"])], "x.png"),
+        Some("B")
+    );
+}

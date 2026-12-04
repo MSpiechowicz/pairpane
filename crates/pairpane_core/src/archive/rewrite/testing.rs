@@ -75,6 +75,7 @@ pub(crate) fn index(bytes: &Vec<u8>, format: ArchiveFormat, password: Option<&Pa
         &Input {
             file: bytes,
             path: None,
+            plugin: None,
         },
         &idle(),
         password,

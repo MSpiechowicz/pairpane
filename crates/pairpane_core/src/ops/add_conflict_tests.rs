@@ -246,6 +246,7 @@ fn listed(root: &TempDir, name: &str, format: ArchiveFormat, secret: Option<&str
         &Input {
             file: &file,
             path: Some(&path),
+            plugin: None,
         },
         &AtomicBool::new(false),
         password.as_deref(),
@@ -256,6 +257,7 @@ fn listed(root: &TempDir, name: &str, format: ArchiveFormat, secret: Option<&str
         index: Some(Arc::new(index)),
         fingerprint: Some(Fingerprint::of(&path, &file.metadata().expect("metadata"))),
         password,
+        plugin: None,
     }
 }
 

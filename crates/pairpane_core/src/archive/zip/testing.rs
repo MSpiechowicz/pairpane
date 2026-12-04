@@ -135,6 +135,7 @@ pub(super) fn index_of(bytes: &Vec<u8>) -> io::Result<ArchiveIndex> {
         &Input {
             file: bytes,
             path: None,
+            plugin: None,
         },
         &AtomicBool::new(false),
         None,
@@ -154,6 +155,7 @@ pub(super) fn read_entries(bytes: &Vec<u8>, password: Option<&str>, wanted: &[u3
         &Input {
             file: bytes,
             path: None,
+            plugin: None,
         },
         &cancel,
         password.as_ref(),

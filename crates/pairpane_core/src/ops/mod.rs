@@ -241,6 +241,8 @@ mod download_request_tests;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]
+mod extract_plugin_tests;
+#[cfg(test)]
 mod extract_scripted_tests;
 #[cfg(test)]
 mod extract_tests;
