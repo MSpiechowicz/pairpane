@@ -1,3 +1,18 @@
+# [0.53.0](https://github.com/MSpiechowicz/pairpane/compare/v0.52.1...v0.53.0) (2026-12-07)
+
+
+### Features
+
+* **ui:** a compact notice card that marks a failure without painting it red ([b96adf7](https://github.com/MSpiechowicz/pairpane/commit/b96adf77015c166dd8cfe2054203d03cc5d0b659))
+* **ui:** working Mark, Commands and Net menus and the Sizes button ([bc09fda](https://github.com/MSpiechowicz/pairpane/commit/bc09fda995c248aa23ef22db966224d76a76e84b))
+
+### Bug Fixes
+
+* **deps:** update serde_json to 1.0.157 for RUSTSEC-2026-0649 and -0650 ([fa4ea5f](https://github.com/MSpiechowicz/pairpane/commit/fa4ea5f061a312433532c3bb08ca03aa69bd1f02))
+* **ui:** name the notice card's mark so the display-names check sees a fixed character ([b6159f5](https://github.com/MSpiechowicz/pairpane/commit/b6159f57b88f3e50df0d3ae36819aa7cd1b762ff))
+* **ui:** centre the rows of the drive menu and the hotlist (#116) ([fea4bb1](https://github.com/MSpiechowicz/pairpane/commit/fea4bb1545eef138255761d9566b7f09d4af836c))
+* **ui:** keep the command output panel in one place above the dock (#117) ([05d192b](https://github.com/MSpiechowicz/pairpane/commit/05d192bdc0310049e18ff1e1c78d9f02e0927d4e))
+
 ## [0.52.1](https://github.com/MSpiechowicz/pairpane/compare/v0.52.0...v0.52.1) (2026-12-07)
 
 
