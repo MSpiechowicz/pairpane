@@ -19,8 +19,8 @@ pub(super) fn content(len: usize) -> Vec<u8> {
 }
 
 /// How long a wait gives the device: as long as its own wait for a disk that hangs (`files::serve::WRITE_STALL`), so a slow
-/// runner (Windows CI) is not mistaken for a file that stays.
-const PATIENCE: Duration = Duration::from_secs(30);
+/// runner (Windows CI, a busy Linux runner) is not mistaken for a file that stays.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Waits until `at` is gone (the device removes it when it has seen the upload end).
 pub(super) async fn gone(at: &Path) {

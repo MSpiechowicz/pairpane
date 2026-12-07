@@ -62,6 +62,8 @@ fn a_program_the_user_does_not_allow_is_not_started_and_the_page_is_told_so() {
     assert!(!copy.exists(), "the program ran");
 }
 
+// Unix only: the question shows the path the bare name stands for, a Unix path.
+#[cfg(unix)]
 #[test]
 fn the_user_is_asked_with_the_program_and_its_arguments_and_only_once_for_the_same_pair() {
     let (_folder, path) = folder_with(&[("a.txt", b"x")]);

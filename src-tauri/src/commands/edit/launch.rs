@@ -358,6 +358,8 @@ mod tests {
         }
     }
 
+    // Unix only: the absolute path checked at the end is a Unix path.
+    #[cfg(unix)]
     #[test]
     fn a_bare_name_is_the_first_file_of_that_name_on_the_path_and_an_absolute_path_is_itself() {
         let early = tempfile::tempdir().expect("folder");
