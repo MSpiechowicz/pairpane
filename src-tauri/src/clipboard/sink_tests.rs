@@ -249,8 +249,9 @@ fn a_picture_that_stopped_being_wanted_while_it_was_decoded_is_not_written() {
 fn a_clipboard_that_stopped_being_wanted_while_it_waited_for_its_turn_is_not_written() {
     let rig = Arc::new(Rig::new(decoding(Ok(picture()))));
     let (waiting, other) = (wanted(), wanted());
-    // The first clipboard holds the turn for a while (a slow write).
-    rig.fake.state().slow = Duration::from_millis(300);
+    // The first clipboard holds the turn (its write is held) until the second has been given up. The second starts only
+    // once the first write has begun: on a slow machine it could otherwise take the turn first.
+    rig.fake.state().held = true;
     let first = {
         let (rig, other) = (Arc::clone(&rig), other.clone());
 
@@ -259,7 +260,7 @@ fn a_clipboard_that_stopped_being_wanted_while_it_waited_for_its_turn_is_not_wri
                 .put("Laptop", ClipContent::Text("first".to_owned()), SENT, &other)
         })
     };
-    std::thread::sleep(Duration::from_millis(100));
+    assert!(until(|| rig.fake.state().begun == 1), "the first write began");
     let second = {
         let (rig, waiting) = (Arc::clone(&rig), waiting.clone());
 
@@ -268,9 +269,11 @@ fn a_clipboard_that_stopped_being_wanted_while_it_waited_for_its_turn_is_not_wri
                 .put("Desktop", ClipContent::Text("second".to_owned()), SENT, &waiting)
         })
     };
+    // Time to reach its turn's wait; given up before it gets there, it is refused all the same.
     std::thread::sleep(Duration::from_millis(50));
 
     waiting.give_up();
+    rig.fake.state().held = false;
 
     assert_eq!(first.join().expect("no panic"), Ok(()));
     assert_eq!(second.join().expect("no panic"), Err(ClipRefusal::NotWanted));
