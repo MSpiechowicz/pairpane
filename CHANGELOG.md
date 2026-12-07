@@ -1,3 +1,15 @@
+# [0.55.0](https://github.com/MSpiechowicz/pairpane/compare/v0.54.0...v0.55.0) (2026-12-07)
+
+
+### Features
+
+* Edit Settings opens settings.json in the built-in editor ([3226bf1](https://github.com/MSpiechowicz/pairpane/commit/3226bf17fa371de7fb47d89871157bc800f2a8b4))
+* **ui:** regroup the Files menu and spread its long list over the top bar ([369e53f](https://github.com/MSpiechowicz/pairpane/commit/369e53fd1b8ae8a923bdee7864303a57e0ede28f))
+
+### Bug Fixes
+
+* rustfmt the new settings tests and deduplicate their setup (CI lint + jscpd) ([a6286cd](https://github.com/MSpiechowicz/pairpane/commit/a6286cdf70a1473322bd1d2d8b9cd45e1949b390))
+
 # [0.54.0](https://github.com/MSpiechowicz/pairpane/compare/v0.53.0...v0.54.0) (2026-12-07)
 
 
