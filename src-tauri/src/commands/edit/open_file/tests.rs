@@ -8,7 +8,9 @@ use pairpane_core::settings::SETTINGS_FILE;
 use tauri::async_runtime::block_on;
 
 use super::*;
-use crate::commands::edit::launch::{MAX_RUNNING, command};
+use crate::commands::edit::launch::MAX_RUNNING;
+#[cfg(unix)]
+use crate::commands::edit::launch::command;
 use crate::commands::edit::tests::{code, code_and_message, editor_in, fill, yes};
 use crate::commands::testing::folder_with;
 

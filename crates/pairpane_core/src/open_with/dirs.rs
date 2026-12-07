@@ -122,8 +122,8 @@ fn absolute_unique(folders: Vec<PathBuf>) -> Vec<PathBuf> {
     kept
 }
 
-// The folders of the specifications are this kind of path: Unix's.
-#[cfg(all(test, unix))]
+// The folders of the specifications are this kind of path: Linux's.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

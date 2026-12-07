@@ -7,6 +7,7 @@ use pairpane_core::model::{ExternalEdit, IpcErrorCode};
 use pairpane_core::settings::SETTINGS_FILE;
 use tauri::async_runtime::block_on;
 
+#[cfg(unix)]
 use super::approval_store::APPROVED_FILE;
 use super::launch::MAX_RUNNING;
 use super::tests::{code, code_and_message, copying_to, editor_in, external_asking, fill, open_text, options, yes};
