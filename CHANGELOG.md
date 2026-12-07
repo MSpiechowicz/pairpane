@@ -1,3 +1,17 @@
+# [0.54.0](https://github.com/MSpiechowicz/pairpane/compare/v0.53.0...v0.54.0) (2026-12-07)
+
+
+### Features
+
+* Enter opens files with the program set for their type, and Open with… ([69d7a4b](https://github.com/MSpiechowicz/pairpane/commit/69d7a4bb745285dff0e17a59ac3c5da0812615cc))
+
+### Bug Fixes
+
+* keep the Unix-only Open with tests to Unix, and Windows clippy clean ([063fee3](https://github.com/MSpiechowicz/pairpane/commit/063fee306b52127d6ce41bc9dd20861a5ce44241))
+* sort imports after splitting unix-only command import, Linux-only open_with tests ([3c0a57c](https://github.com/MSpiechowicz/pairpane/commit/3c0a57c35d3c09087137215e1a25e465c8858717))
+* mark two Unix-path tests unix-only for Windows CI, raise hung-disk patience to 60s ([0ec818e](https://github.com/MSpiechowicz/pairpane/commit/0ec818ec9d306b2e509761749b79f056ec06b393))
+* cfg(unix) the program_at test helper used only by Unix tests (Windows clippy dead-code) ([e149591](https://github.com/MSpiechowicz/pairpane/commit/e1495912dfc46b1985c8a2c4881e8b065579af0e))
+
 # [0.53.0](https://github.com/MSpiechowicz/pairpane/compare/v0.52.1...v0.53.0) (2026-12-07)
 
 
