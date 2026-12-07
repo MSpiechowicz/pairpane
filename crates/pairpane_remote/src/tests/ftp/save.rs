@@ -50,10 +50,11 @@ fn a_server_that_cannot_give_the_mode_is_refused_and_the_old_file_stays() {
             );
             ftp.assert_clean(&error);
             assert_eq!(fs::read(ftp.server.root().join("up/a.txt")).expect("file"), b"old");
+            // The temporary file is removed in the background: the next round starts once it is gone, so its check of
+            // the folder does not meet a name that vanishes while the folder is read.
+            settled(&ftp.server.root().join("up"), &["a.txt"]);
         }
 
-        // The temporary files are removed in the background.
-        settled(&ftp.server.root().join("up"), &["a.txt"]);
         assert_eq!(names(&*fs, "/up"), ["a.txt"]);
     }
 }

@@ -18,12 +18,16 @@ pub(super) fn content(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8).collect()
 }
 
+/// How long a wait gives the device: as long as its own wait for a disk that hangs (`files::serve::WRITE_STALL`), so a slow
+/// runner (Windows CI) is not mistaken for a file that stays.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 /// Waits until `at` is gone (the device removes it when it has seen the upload end).
 pub(super) async fn gone(at: &Path) {
     let started = Instant::now();
 
     while at.exists() {
-        assert!(started.elapsed() < Duration::from_secs(10), "{at:?} is still there");
+        assert!(started.elapsed() < PATIENCE, "{at:?} is still there");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
@@ -32,7 +36,7 @@ pub(super) async fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
 
     while !done() {
-        assert!(started.elapsed() < Duration::from_secs(10), "{what}");
+        assert!(started.elapsed() < PATIENCE, "{what}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }

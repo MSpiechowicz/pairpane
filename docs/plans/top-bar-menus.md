@@ -320,5 +320,5 @@ Depends on F1 (done). Before coding, settle: F4 per type or not, H4 in or out, a
 Three timing-based tests failed once each on CI while their code was unchanged, then passed on a rerun. Make them independent of timing, as #112 did for two others:
 
 - [ ] **I1** macOS: `src-tauri/src/clipboard/sink_tests.rs:276`, `a_clipboard_that_stopped_being_wanted_while_it_waited_for_its_turn_is_not_written`. Got `Ok(())`, expected `Err(NotWanted)`.
-- [ ] **I2** Windows: `crates/pairpane_remote/src/tests/ftp/save.rs:46`, `a_server_that_cannot_give_the_mode_is_refused_and_the_old_file_stays`.
-- [ ] **I3** Windows: `crates/pairpane_link/src/link_files_upload_tests.rs:26`, `files_upload_revoke_tests::a_disk_that_hangs_does_not_keep_an_upload_that_was_given_up`.
+- [x] **I2** Windows: `crates/pairpane_remote/src/tests/ftp/save.rs:46`, `a_server_that_cannot_give_the_mode_is_refused_and_the_old_file_stays`.
+- [x] **I3** Windows: `crates/pairpane_link/src/link_files_upload_tests.rs:26`, `files_upload_revoke_tests::a_disk_that_hangs_does_not_keep_an_upload_that_was_given_up`.
