@@ -63,6 +63,76 @@
     font: 10.5px/1 var(--font-mono);
     white-space: nowrap;
   }
+
+  /*
+   * Every checkbox of the app: drawn by the app, not the system, so it looks the same everywhere and in both themes.
+   * Empty it is a rounded box on the page's colour; checked it fills with the accent and shows a tick; a box that
+   * stands for "leave as it is" (indeterminate, the attributes dialog) shows a dash.
+   */
+  input[type='checkbox'] {
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-content: center;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    border: 1px solid color-mix(in srgb, var(--dim) 70%, transparent);
+    border-radius: 4px;
+    background: var(--bg);
+    cursor: default;
+    vertical-align: middle;
+    transition:
+      background-color 0.12s,
+      border-color 0.12s;
+  }
+
+  input[type='checkbox']::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    background: #fff;
+    transform: scale(0);
+    transition: transform 0.1s;
+    clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
+  }
+
+  input[type='checkbox']:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  input[type='checkbox']:checked,
+  input[type='checkbox']:indeterminate {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  input[type='checkbox']:checked::before {
+    transform: scale(1);
+  }
+
+  input[type='checkbox']:indeterminate::before {
+    height: 2px;
+    border-radius: 1px;
+    clip-path: none;
+    transform: scale(1);
+  }
+
+  input[type='checkbox']:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    outline-offset: 2px;
+  }
+
+  input[type='checkbox']:disabled {
+    opacity: 0.45;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    input[type='checkbox'],
+    input[type='checkbox']::before {
+      transition: none;
+    }
+  }
 }
 
 /* The look of every popup (the settings menu, the drive menu, the hotlist, the transfers); each one places itself. */
@@ -154,18 +224,24 @@
     color: #fff;
   }
 
-  /* A checkbox with its text; the box takes the accent colour. */
+  /*
+   * A primary or danger button that cannot be used yet looks like any button that cannot: the dim text of a disabled
+   * button would not read on the accent or danger fill.
+   */
+  .btn-primary:disabled,
+  .btn-danger:disabled {
+    border-color: var(--line);
+    background: var(--panel-2);
+    color: var(--dim);
+  }
+
+  /* A checkbox with its text (the box itself is drawn in the base layer). */
   .check {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     color: var(--dim);
     white-space: nowrap;
-  }
-
-  .check input {
-    margin: 0;
-    accent-color: var(--accent);
   }
 
   /* A button of the dock (a function key, the transfers chip): 30px tall, bare until hovered. */

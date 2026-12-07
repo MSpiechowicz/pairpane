@@ -27,10 +27,3 @@
 </script>
 
 <input type="checkbox" aria-label={label} {onkeydown} onclick={() => (value = (mixed ? ROUND : FLIP)[value])} {@attach show} />
-
-<style>
-  input {
-    margin: 0;
-    accent-color: var(--accent);
-  }
-</style>
