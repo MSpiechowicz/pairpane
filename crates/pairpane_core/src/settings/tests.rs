@@ -399,9 +399,15 @@ fn an_open_rule_with_an_unusable_program_is_refused_in_words() {
 
 #[test]
 fn an_open_rule_cannot_name_the_systems_opener() {
+    // An absolute path of the other kind of system is no absolute path here, and is refused as one.
+    let absolute = if cfg!(windows) {
+        "C:\\\\Windows\\\\xdg-open.exe"
+    } else {
+        "/usr/bin/xdg-open"
+    };
     for program in [
         "xdg-open",
-        "/usr/bin/xdg-open",
+        absolute,
         "gio",
         "kde-open5",
         "open",

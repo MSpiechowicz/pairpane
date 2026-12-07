@@ -370,7 +370,8 @@ pub async fn file_open_with(
         .await
 }
 
-#[cfg(test)]
+// Installed applications are found by the freedesktop specifications, with Unix paths, owners and programs.
+#[cfg(all(test, unix))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod trust_tests;

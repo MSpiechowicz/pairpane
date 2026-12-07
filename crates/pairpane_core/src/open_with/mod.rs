@@ -255,5 +255,6 @@ fn try_exec_installed(program: &str) -> bool {
         .is_some_and(|folders| std::env::split_paths(&folders).any(|folder| folder.join(program).is_file()))
 }
 
-#[cfg(test)]
+// Installed applications are found by the freedesktop specifications, with Unix paths and owners.
+#[cfg(all(test, unix))]
 mod tests;

@@ -30,6 +30,7 @@ pub trait Trust: Send + Sync {
 /// The ownership of this machine's files, as the file system says.
 #[derive(Debug, Clone, Default)]
 pub struct SystemTrust {
+    #[cfg_attr(not(unix), allow(dead_code, reason = "nothing is the system's off Unix"))]
     home: Option<PathBuf>,
 }
 
