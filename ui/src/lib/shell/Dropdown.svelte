@@ -211,9 +211,9 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
-    height: 28px;
+    height: 30px;
     padding: 0 8px;
     border-radius: 6px;
     color: var(--text);
@@ -226,11 +226,10 @@
     background: var(--panel-2);
   }
 
-  /* The current choice is marked by a dot in a column of its own. */
+  /* The current choice is marked by a dot in a column of its own, on the row's centre line like its text. */
   .marks .option::before {
     content: '';
     flex: none;
-    align-self: center;
     width: 6px;
     height: 6px;
     border-radius: 50%;
@@ -243,7 +242,9 @@
   /* A button below the list that does something with the menu's subject (a menu's footer). */
   .menu :global(.action) {
     width: 100%;
-    height: 28px;
+    height: 30px;
+    display: flex;
+    align-items: center;
     margin-top: 4px;
     padding: 0 8px;
     border: 0;
