@@ -126,15 +126,15 @@ Cause, in `ui/src/lib/shell/Dropdown.svelte`:
 - `.option` is `display: flex; align-items: baseline; height: 28px`. Baseline alignment in a fixed-height row puts the text at the top, while the dot (`.marks .option::before`, `align-self: center`) is centred.
 - Dropdown rows and the footer `.action` are 28px; top-bar menu items (`.popup-item` in `ui/src/app.css`) are 30px, centred.
 
-- [ ] **D1** `Dropdown.svelte` `.option`:
+- [x] **D1** `Dropdown.svelte` `.option`:
   - Set `align-items: center`, so the name, the dimmed label, the "free" text on the right and the dot share one centre line.
   - Make the height 30px, the same as `.popup-item`.
   - `align-self: center` on `::before` becomes redundant; remove it.
-- [ ] **D2** `.menu :global(.action)` (the footer button, e.g. "Connect to server…"):
+- [x] **D2** `.menu :global(.action)` (the footer button, e.g. "Connect to server…"):
   - Make it 30px.
   - Lay it out like a row: `display: flex; align-items: center`, same horizontal padding as `.option`.
   - Keep its small top gap as the separator from the list.
-- [ ] **D3** Check that `.remove` (22px, centred in `.item`) and `.heading` still look right. No row may grow when the remove button shows on hover.
+- [x] **D3** Check that `.remove` (22px, centred in `.item`) and `.heading` still look right. No row may grow when the remove button shows on hover.
 - [ ] **D4** Verify by hand in `bun run dev`:
   - In the drive menu (Alt+F1) and the hotlist (Ctrl+D), every row is the same height.
   - The dot is level with the row's text.
@@ -197,7 +197,7 @@ The command line and "Open terminal here" already avoid this: `crates/pairpane_c
   - Checked with Zed (`zeditor`, Arch): under the AppImage's `LD_LIBRARY_PATH`, `/usr/lib/zed/zed-editor` resolves `libglib`, `libgio`, `libgobject`, `libxkbcommon`, `libsqlite3`, `libzstd`, `libmount`, … from `/tmp/.mount_…/usr/lib` instead of `/usr/lib`.
   - Fix: call `apply_appimage_env(&mut command)` there as well. Keep the rest of the user's environment, which an editor needs (`DISPLAY`, `WAYLAND_DISPLAY`, `HOME`, …).
   - Also check anything the updater or "open URL" code starts.
-- [ ] **F4** Tests:
+- [x] **F4** Tests:
   - a unit test that the Linux command built by the helper has no `APPDIR`, `APPIMAGE` or `OWD`, and that its `LD_LIBRARY_PATH` and `XDG_DATA_DIRS` have no mount folders (reuse the fixtures in `crates/pairpane_core/src/shell/tests.rs`)
   - the existing `App.settings.test.ts` and `App.editor.test.ts` still pass.
 - [ ] **F5** Verify on a real AppImage build:
@@ -274,3 +274,11 @@ Depends on F1 (the helper).
 2. **New palette labels may reorder results in existing tests** (`ui/src/lib/palette/model*.test.ts`). Run them.
 3. **Archive panes are unchecked.** Find out whether `FolderSizes`' folder callback returns `undefined` inside an archive (the `PaneView` constructor in `view.svelte.ts`). If it doesn't, Σ Sizes would send real `pane_folder_size` calls for archive subfolders, so guard against that.
 4. **Focus stays on the top-bar button after a menu action**, so keyboard users must click or Tab back to the list. This is an accepted non-goal.
+
+### I. Flaky tests seen on CI (2026-12-07)
+
+Three timing-based tests failed once each on CI while their code was unchanged, then passed on a rerun. Make them independent of timing, as #112 did for two others:
+
+- [ ] **I1** macOS: `src-tauri/src/clipboard/sink_tests.rs:276`, `a_clipboard_that_stopped_being_wanted_while_it_waited_for_its_turn_is_not_written`. Got `Ok(())`, expected `Err(NotWanted)`.
+- [ ] **I2** Windows: `crates/pairpane_remote/src/tests/ftp/save.rs:46`, `a_server_that_cannot_give_the_mode_is_refused_and_the_old_file_stays`.
+- [ ] **I3** Windows: `crates/pairpane_link/src/link_files_upload_tests.rs:26`, `files_upload_revoke_tests::a_disk_that_hangs_does_not_keep_an_upload_that_was_given_up`.
