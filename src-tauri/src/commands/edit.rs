@@ -41,7 +41,6 @@ use pairpane_core::settings::{self, SETTINGS_FILE};
 use pairpane_core::view::is_refusal;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tauri_plugin_opener::OpenerExt;
 
 use super::items::{begin, blocking, in_folder};
 use super::limit::ThreadCap;
@@ -348,6 +347,8 @@ impl Launcher {
 
         let (program, args) = settings::argv(editor, file);
         let mut command = Command::new(program);
+        // Not the AppImage's variables: an editor that loaded the AppImage's libraries in place of its own could fail.
+        pairpane_core::shell::apply_appimage_env(&mut command);
         command
             .args(args)
             .current_dir(start_folder())
@@ -490,11 +491,5 @@ pub async fn edit_save(
 /// Opens the settings file with the system's default program, making it with the defaults first when it is missing.
 #[tauri::command]
 pub async fn settings_open(app: AppHandle, editor: State<'_, Editor>) -> CommandResult<()> {
-    editor
-        .settings(move |file| {
-            app.opener()
-                .open_path(file, None::<&str>)
-                .map_err(|error| error.to_string())
-        })
-        .await
+    editor.settings(move |file| super::open::open_path(&app, file)).await
 }

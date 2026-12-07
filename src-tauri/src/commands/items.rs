@@ -19,7 +19,6 @@ use pairpane_core::model::{IpcError, IpcErrorCode, LinkKind, TrashOutcome};
 use pairpane_core::ops::{self, CAN_UNTRASH, ItemFailure, Trashed, UntrashFailure, name_fits};
 use tauri::async_runtime;
 use tauri::{AppHandle, State};
-use tauri_plugin_opener::OpenerExt;
 
 use super::limit::{Permit, ThreadCap};
 use super::ops::{check_name, checked_names, failed, names_too_large};
@@ -320,11 +319,7 @@ pub async fn ops_mkdir(items: State<'_, Items>, path: String, name: String) -> C
 #[tauri::command]
 pub async fn ops_mkfile(app: AppHandle, items: State<'_, Items>, path: String, name: String) -> CommandResult<bool> {
     items
-        .mkfile(path, name, move |file| {
-            app.opener()
-                .open_path(file, None::<&str>)
-                .map_err(|error| error.to_string())
-        })
+        .mkfile(path, name, move |file| super::open::open_path(&app, file))
         .await
 }
 
