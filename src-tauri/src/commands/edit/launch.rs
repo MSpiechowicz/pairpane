@@ -347,7 +347,8 @@ mod tests {
         std::env::join_paths(folders).expect("a path")
     }
 
-    /// Writes a program `file` that may be started.
+    /// Writes a program `file` that may be started. Unix only: only the Unix tests set the executable bit.
+    #[cfg(unix)]
     fn program_at(file: &Path) {
         std::fs::write(file, "x").expect("write");
         #[cfg(unix)]
