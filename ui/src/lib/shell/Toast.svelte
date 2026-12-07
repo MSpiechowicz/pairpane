@@ -25,6 +25,8 @@
   let focused = $state(false);
   let left = LIFETIME;
   const paused = $derived(hovered || focused);
+  /** The mark of the card's kind: a fixed character, never anything of the notice's own. */
+  const mark = $derived(error ? '!' : 'i');
 
   $effect(() => {
     if (paused) {
@@ -52,7 +54,7 @@
   onfocusin={() => (focused = true)}
   onfocusout={(event) => (focused = event.currentTarget.contains(event.relatedTarget as Node | null))}
 >
-  <span class="icon" aria-hidden="true">{error ? '!' : 'i'}</span>
+  <span class="icon" aria-hidden="true">{mark}</span>
   <p class="text">{displayName(text)}</p>
   {#if undoable}
     <button class="undo" type="button" onclick={onUndo}>Undo</button>
