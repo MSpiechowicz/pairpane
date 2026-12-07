@@ -24,7 +24,6 @@ use pairpane_core::plugins::{MAX_PLUGIN_BYTES, MAX_PLUGINS, TOO_BIG, hash_of};
 use pairpane_plugins::Limits;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
 
 use super::{NO_FOLDER, Plugins, Shared, described, lock};
 use crate::commands::items::{begin, blocking};
@@ -311,10 +310,6 @@ pub async fn plugins_add(app: AppHandle, plugins: State<'_, Plugins>) -> Command
 #[tauri::command]
 pub async fn plugins_open_folder(app: AppHandle, plugins: State<'_, Plugins>) -> CommandResult<()> {
     plugins
-        .open_folder(move |folder| {
-            app.opener()
-                .open_path(folder, None::<&str>)
-                .map_err(|error| error.to_string())
-        })
+        .open_folder(move |folder| crate::commands::open::open_path(&app, folder))
         .await
 }

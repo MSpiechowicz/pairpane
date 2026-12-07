@@ -11,6 +11,7 @@ pub mod edit;
 pub mod find;
 pub mod items;
 mod limit;
+mod open;
 pub mod ops;
 pub mod panes;
 pub mod plugins;
