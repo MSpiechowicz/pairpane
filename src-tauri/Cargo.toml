@@ -43,6 +43,10 @@ serde.workspace = true
 arboard.workspace = true
 png.workspace = true
 getrandom.workspace = true
+# The programs the user allowed are kept with an HMAC-SHA256 tag whose key is in the system keychain (commands/edit).
+hmac.workspace = true
+sha2_11.workspace = true
+keyring.workspace = true
 time.workspace = true
 # `log` feature: tracing events from the core crate reach tauri-plugin-log (no subscriber is installed).
 tracing = { workspace = true, features = ["log"] }

@@ -1,12 +1,22 @@
 import { deselectResults, withoutNested } from '$lib/find/results';
 import type { Entry } from '$lib/ipc/bindings/Entry';
 import { IpcFailure, type Transport } from '$lib/ipc/transport';
+import { ELSEWHERE_NOTICE } from '$lib/panes/openFile';
 import type { PaneView } from '$lib/panes/view.svelte';
 
 import { chosen } from './targets';
 
 /** The file tools: what the Files menu and Alt+Enter ask for besides copying, moving and the like. */
-export type ToolAction = 'properties' | 'attributes' | 'checksum' | 'verifyChecksum' | 'split' | 'pack' | 'multiRename';
+export type ToolAction =
+  | 'properties'
+  | 'attributes'
+  | 'checksum'
+  | 'verifyChecksum'
+  | 'split'
+  | 'pack'
+  | 'multiRename'
+  | 'openWith'
+  | 'forgetApprovals';
 
 /** The dialog of a tool that is open; `source` is the pane its items are in. */
 export type ToolDialog =
@@ -18,7 +28,9 @@ export type ToolDialog =
   /** The archive is made in the folder `to` to begin with: the other pane's (the folder of the items when that pane is in an archive). */
   | { kind: 'pack'; path: string; names: string[]; to: string; source: PaneView; results?: true }
   /** The items are renamed in the folder they are in. */
-  | { kind: 'multiRename'; path: string; names: string[]; source: PaneView };
+  | { kind: 'multiRename'; path: string; names: string[]; source: PaneView }
+  /** The programs a file can be opened with; `path` is the real folder it is in. */
+  | { kind: 'openWith'; path: string; entry: Entry };
 
 const TOOLS: ReadonlySet<string> = new Set<ToolAction>([
   'properties',
@@ -28,6 +40,8 @@ const TOOLS: ReadonlySet<string> = new Set<ToolAction>([
   'split',
   'pack',
   'multiRename',
+  'openWith',
+  'forgetApprovals',
 ]);
 
 export const isTool = (action: string): action is ToolAction => TOOLS.has(action);
@@ -37,6 +51,12 @@ const NOT_A_FILE = {
   verifyChecksum: 'Choose a checksum file to verify.',
   split: 'Choose a file to split.',
 } as const;
+
+/** What Open with… says when the item under the cursor is not a file. */
+const CHOOSE_A_FILE = 'Choose a file.';
+
+/** What Forget allowed programs says once it is done. */
+export const FORGOTTEN_NOTICE = 'Pairpane will ask again before starting a program.';
 
 /**
  * The properties dialog, the attributes dialog, the checksum file, the split, the archive, the check of a checksum
@@ -66,6 +86,16 @@ export class ItemTools {
    * folder searched); the other tools do not take them.
    */
   run(action: ToolAction, source: PaneView, other: PaneView) {
+    if (action === 'openWith') {
+      this.#askProgram(source);
+      return;
+    }
+
+    if (action === 'forgetApprovals') {
+      void this.#forget();
+      return;
+    }
+
     const path = this.#folderOf(action, source);
     const under = source.entryAt(source.cursor);
     const entries = chosen(source);
@@ -95,6 +125,35 @@ export class ItemTools {
         if (under !== undefined) {
           this.#oneFile(action, path, under, source, other);
         }
+    }
+  }
+
+  /** Open with… on the file under the cursor: only a file in a real folder on this computer has programs to list. */
+  #askProgram(source: PaneView) {
+    const entry = source.entryAt(source.cursor);
+    const path = source.listing.path;
+
+    if (entry?.kind !== 'file') {
+      this.#say(CHOOSE_A_FILE, true);
+    } else if (path === undefined) {
+      this.#say(ELSEWHERE_NOTICE, false);
+    } else {
+      this.openWith(path, entry);
+    }
+  }
+
+  /** Opens the Open with… dialog for `entry`, a file in the folder `path`. */
+  openWith(path: string, entry: Entry) {
+    this.dialog = { kind: 'openWith', path, entry };
+  }
+
+  /** The allowed programs are forgotten: each is asked about again. */
+  async #forget() {
+    try {
+      await this.#ipc.invoke('approvals_forget', undefined);
+      this.#say(FORGOTTEN_NOTICE, false);
+    } catch (error) {
+      this.#say(IpcFailure.from(error).message, true);
     }
   }
 

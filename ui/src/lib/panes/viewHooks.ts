@@ -14,6 +14,10 @@ export interface ViewHooks {
   onNotice?: () => void;
   /** Whether hidden entries are listed (the preference). */
   showHidden?: () => boolean;
+  /** Tells the user something (`error`: it failed): what Enter on a file has to say. */
+  say?: (text: string, error: boolean) => void;
+  /** Opens the Open with… dialog for a file of the folder `path`: what Enter on a file no rule names asks for. */
+  openWith?: (path: string, entry: Entry) => void;
   /** What a pane sorted by an extra column has to go by: the value of the column for an entry, once it is known. */
   extraOf?: (entry: Entry, column: ExtraColumn) => number | string | undefined;
 }

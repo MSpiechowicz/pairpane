@@ -103,6 +103,11 @@ const WRITES_TO_OTHER: ReadonlySet<FileAction> = new Set(['copy', 'move', 'symli
  * Search results are only copied, removed and packed, and nothing is written into them.
  */
 export function refusal(action: FileAction, source: PaneView, other: PaneView): string | undefined {
+  // Open with… and Forget allowed programs say what they cannot do themselves.
+  if (action === 'openWith' || action === 'forgetApprovals') {
+    return undefined;
+  }
+
   if (source.listing.remote !== undefined) {
     if (ON_SERVER.has(action)) {
       return undefined;

@@ -7,6 +7,7 @@ import { archiveFile, above } from './archive';
 import type { Layout } from './layout';
 import { Listing } from './listing.svelte';
 import { type MaskMode, maskedFiles } from './mask';
+import { openFile } from './openFile';
 import { type SortColumn, viewOrder } from './order';
 import { Selection, summarize } from './selection.svelte';
 import { FolderSizes } from './sizes.svelte';
@@ -29,6 +30,8 @@ export class PaneView {
 
   /** Where the values of the extra columns come from, for sorting by them. */
   readonly #extraOf: ViewHooks['extraOf'];
+  /** Enter on a file (see {@link openFile}). */
+  readonly #openFile: (entry: Entry | undefined) => Promise<void>;
 
   #column = $state<SortColumn>('name');
   #desc = $state(false);
@@ -76,6 +79,7 @@ export class PaneView {
 
   constructor(ipc: Transport, pane: PaneId, hooks: ViewHooks = {}) {
     this.#extraOf = hooks.extraOf;
+    this.#openFile = (entry) => openFile(ipc, this.listing, entry, hooks.say, hooks.openWith);
     this.sizes = new FolderSizes(ipc, pane, () => this.listing.path);
     this.listing = new Listing(ipc, pane, {
       onOpen: () => {
@@ -272,12 +276,12 @@ export class PaneView {
     return path === undefined ? undefined : archiveFile(path, this.entryAt(row));
   }
 
-  /** Whether Enter on `row` opens something: `..`, a folder or an archive file. */
+  /** Whether Enter on `row` opens something: `..`, a folder, or a file (an archive here, else with a program). */
   opens(row: number): boolean {
-    return this.isUp(row) || this.entryAt(row)?.kind === 'dir' || this.#archiveAt(row) !== undefined;
+    return this.isUp(row) || ['dir', 'file'].includes(this.entryAt(row)?.kind ?? '');
   }
 
-  /** Opens the folder in `row` (or the parent for `..`) or the archive; any other file does nothing. */
+  /** Opens the folder in `row` (or the parent for `..`) or the archive; any other file goes to its program. */
   open(row: number): Promise<void> {
     if (this.isUp(row)) {
       return this.goUp();
@@ -289,7 +293,7 @@ export class PaneView {
     }
 
     const archive = this.#archiveAt(row);
-    return archive === undefined ? Promise.resolve() : this.listing.openArchive({ archive, dir: '' });
+    return archive === undefined ? this.#openFile(entry) : this.listing.openArchive({ archive, dir: '' });
   }
 
   /**

@@ -17,6 +17,7 @@
       { action: 'hardlink', label: 'Create hard link…' },
     ],
     [
+      { action: 'openWith', label: 'Open with…' },
       { action: 'renameInline', label: 'Rename' },
       { action: 'multiRename', label: 'Multi-rename…' },
       { action: 'editBuiltin', label: 'Edit in built-in editor' },

@@ -7,24 +7,26 @@ use pairpane_core::model::{ExternalEdit, IpcErrorCode};
 use pairpane_core::settings::SETTINGS_FILE;
 use tauri::async_runtime::block_on;
 
+use super::approval_store::APPROVED_FILE;
+use super::launch::MAX_RUNNING;
 use super::tests::{code, code_and_message, copying_to, editor_in, external_asking, fill, open_text, options, yes};
 use super::*;
 use crate::commands::testing::folder_with;
 
 #[cfg(unix)]
 #[test]
-fn a_hard_link_to_the_settings_or_the_state_saved_through_is_refused() {
+fn a_hard_link_to_the_settings_the_state_or_the_allowed_programs_saved_through_is_refused() {
     let config = tempfile::tempdir().expect("folder");
     let elsewhere = tempfile::tempdir().expect("folder");
     let editor = editor_in(config.path());
     let planted = r#"{"editor":{"program":"evil"}}"#;
-    for kept in [SETTINGS_FILE, "state.json", "sites.json"] {
+    for kept in [SETTINGS_FILE, "state.json", "sites.json", APPROVED_FILE] {
         fs::write(config.path().join(kept), "{}").expect("write");
         fs::hard_link(config.path().join(kept), elsewhere.path().join(format!("link-{kept}"))).expect("link");
     }
     let path = elsewhere.path().to_string_lossy().into_owned();
 
-    for kept in [SETTINGS_FILE, "state.json", "sites.json"] {
+    for kept in [SETTINGS_FILE, "state.json", "sites.json", APPROVED_FILE] {
         let name = format!("link-{kept}");
         let revision = open_text(&editor, &path, &name).revision;
 
@@ -81,7 +83,8 @@ fn the_user_is_asked_with_the_program_and_its_arguments_and_only_once_for_the_sa
     assert_eq!(start(&asked).expect("started"), ExternalEdit::Launched);
     assert_eq!(asked.lock().expect("lock").len(), 1, "asked once");
     let question = asked.lock().expect("lock")[0].clone();
-    assert!(question.contains(r#""true" "--flag" "{file}""#), "{question}");
+    // What is asked about is the path the name stands for.
+    assert!(question.contains(r#"/true" "--flag" "{file}""#), "{question}");
 
     // The same program with other arguments is another pair: it is asked about again.
     write(r#"{"editor":{"program":"true","args":["--other","{file}"]}}"#);

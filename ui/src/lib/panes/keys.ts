@@ -133,6 +133,11 @@ function onNamed(view: PaneView, key: string, pageSize: number, perRow: number):
   }
 }
 
+/** Shift+Enter on a file is the keymap's (it edits the file); on `..` or a folder it opens it like Enter. */
+function editsFile(view: PaneView, event: KeyboardEvent): boolean {
+  return event.key === 'Enter' && event.shiftKey && !view.isUp(view.cursor) && view.entryAt(view.cursor)?.kind !== 'dir';
+}
+
 /**
  * Runs a key press on the pane's list; `true` when it was a pane key (the caller then prevents the default).
  * Keys typed into something else (the mask prompt), composition and Tab (it switches panes) are not ours. `perRow`
@@ -159,8 +164,13 @@ export function handleKey(
     return true;
   }
 
-  if (event.ctrlKey || event.altKey || event.metaKey) {
+  if (event.ctrlKey || event.altKey || event.metaKey || editsFile(view, event)) {
     return false;
+  }
+
+  // A held Enter opens once: on a file each repeat would start its program again.
+  if (event.key === 'Enter' && event.repeat) {
+    return true;
   }
 
   return onNamed(view, event.key, pageSize, perRow);

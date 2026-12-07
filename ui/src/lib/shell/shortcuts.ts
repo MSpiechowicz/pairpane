@@ -22,6 +22,7 @@ export const ACTIONS = [
   'trash',
   'deletePermanently',
   'properties',
+  'openWith',
   'extract',
   'pack',
   'find',
@@ -58,7 +59,7 @@ export interface Binding extends Chord {
 
 /**
  * The keymap: Ctrl + a letter (Ctrl on every OS: on macOS Cmd+W already closes the window and Cmd+Q quits the app),
- * Alt + a key, and a function key or Delete on its own or with Shift. F3 views the file, F4 edits it, F5 copies, F6
+ * Alt + a key, and a function key or Delete on its own or with Shift. Enter opens a file with its program (or a folder), Ctrl+Enter asks which program, F3 views the file, F4 or Shift+Enter edits it, F5 copies, F6
  * moves, Shift+F6 renames, F2 renames in place, Shift+F2 compares two files, F7 makes a folder, Shift+F4 a file, F8 and
  * Delete move to the Trash, Shift+F8 and Shift+Delete delete for good, Ctrl+B lists every file below the folder, Ctrl+F1
  * shows the pane in brief, Ctrl+F2 in detail and Ctrl+Shift+F1 in thumbnails, Ctrl+Shift+Y sends the clipboard to a paired
@@ -86,6 +87,7 @@ export const BINDINGS: readonly Binding[] = [
   { action: 'driveMenuLeft', key: 'F1', alt: true },
   { action: 'driveMenuRight', key: 'F2', alt: true },
   { action: 'properties', key: 'Enter', alt: true },
+  { action: 'openWith', key: 'Enter', ctrl: true },
   { action: 'pack', key: 'F5', alt: true },
   { action: 'find', key: 'F7', alt: true },
   { action: 'extract', key: 'F9', alt: true },
@@ -93,6 +95,7 @@ export const BINDINGS: readonly Binding[] = [
   { action: 'compareFiles', key: 'F2', shift: true },
   { action: 'view', key: 'F3' },
   { action: 'edit', key: 'F4' },
+  { action: 'edit', key: 'Enter', shift: true },
   { action: 'newFile', key: 'F4', shift: true },
   { action: 'copy', key: 'F5' },
   { action: 'move', key: 'F6' },

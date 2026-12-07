@@ -268,25 +268,25 @@ Proposed settings (defaults; to confirm before H starts):
 - `editor` (F4) stays as it is. **Open question:** should F4 also follow `open` per type, or stay "the one editor"? Default: F4 stays one editor, Enter follows `open`.
 
 Tasks:
-- [ ] **H1** Settings:
+- [x] **H1** Settings:
   - `open: Vec<OpenRule { types, program, args }>` in `settings.rs`, reusing `argv` (`{file}` substitution) and the program checks of `ExternalEditor`.
   - `version` 2, still reading version 1 files.
   - Tests in `settings/tests.rs`: matching order, case, catch-all, a bad rule refused with a clear message.
-- [ ] **H2** Launch: one backend command, e.g. `file_open(pane, name)`.
+- [x] **H2** Launch: one backend command, e.g. `file_open(pane, name)`.
   - It picks the rule and starts the program like the external editor: `apply_appimage_env`, stdio null, reaped.
   - Each program+args is approved once per run. Reuse `edit/approval.rs`, so a settings file changed behind the user's back cannot start something silently.
   - Without a rule it calls `open::open_path`.
   - Programs and scripts are never run by Enter: reuse the check `ops_mkfile` makes, and offer F3/F4 instead.
   - Remote, device and archive panes: download to a temp copy first, as F3 does, or refuse with a notice. Decide in the plan step.
-- [ ] **H3** UI:
+- [x] **H3** UI:
   - Enter or double click on a plain file calls `file_open`.
   - Shift+Enter opens in the F4 editor.
   - A notice when nothing could open it.
   - Folders and archives are unchanged.
-- [ ] **H4** Optional "Open with…" (a file's context or Files menu): list the programs the system offers for the type (`.desktop` entries for the MIME type on Linux), plus "Always use for .ext", which writes a rule to `open`.
+- [x] **H4** Optional "Open with…" (a file's context or Files menu): list the programs the system offers for the type (`.desktop` entries for the MIME type on Linux), plus "Always use for .ext", which writes a rule to `open`.
   - Pairpane never writes `settings.json` today (`docs/settings.md`), so this needs a decision; without it, H ships with settings-file rules only.
-- [ ] **H5** `docs/settings.md`: the `open` rules, with examples (Zed for JSON, a PDF program, a catch-all) and the approval prompt. Keymap dialog text for Enter / Shift+Enter.
-- [ ] **H6** Tests:
+- [x] **H5** `docs/settings.md`: the `open` rules, with examples (Zed for JSON, a PDF program, a catch-all) and the approval prompt. Keymap dialog text for Enter / Shift+Enter.
+- [x] **H6** Tests:
   - Enter on a file sends `file_open`.
   - An executable is not run.
   - A rule beats the system default.
@@ -294,6 +294,40 @@ Tasks:
   - The AppImage env is cleaned for rule programs too (unit test like `xdg_open_is_given_the_path_as_its_only_argument`).
 
 Depends on F1 (done). Before coding, settle: F4 per type or not, H4 in or out, and how remote panes behave.
+
+### H7. Decisions after the security reviews (2026-12-07)
+
+- **Rules only (user).** Enter never hands a file to the system's opener. `xdg-open` and `gio` can go by a file's content, so a Windows program named `notes.json` would start under Wine with no dialog (security review, reproduced on GNOME-family desktops). A file with no rule answers `noProgram`. Done in the working tree, together with H1–H3.
+- **Approvals are kept for good (user: "forcing user to always approve something is really bad UX").** Each program and its arguments is asked about once, ever.
+- **Open with… (user):**
+  - It lists the installed apps for the type, the programs already in the rules, and "Other program…".
+  - It is in the Files menu and the command palette, with Ctrl+Enter.
+  - Enter on a type with no program opens it.
+  - "Always open .ext files with this" is ticked by default and saves an `open` rule.
+
+Tasks:
+- [x] **H8** Permanent approvals (`src-tauri/src/commands/edit/approval.rs`):
+  - Allowed (program, args) pairs are saved in `approved-programs.json` in the config folder.
+  - Each entry is signed with HMAC-SHA256. The 32-byte key is kept in the OS keyring (the crates already used for saved sites: `keyring`, `hmac`, `sha2`) and made on first use.
+  - At start, entries with a bad signature are dropped.
+  - With no keyring, Pairpane asks once per run as now.
+  - A refusal stays per run.
+  - The file is added to the `protected` list in `edit.rs`, so a save from the page cannot write it.
+  - A palette command "Forget allowed programs" clears it.
+  - Tests: an entry kept across a new `Approved`; a forged or edited entry is ignored; no keyring falls back to per run.
+- [x] **H9** Programs for a type (Linux first): `file_open_with_list(path, name)` returns `[{ id, name, program, args, source: app | rule, default }]`.
+  - MIME by extension only, from the shared-mime-info `globs2` files. No content sniffing.
+  - Apps come from the `applications` folders of the XDG data dirs: entries whose `MimeType` has the type.
+  - `Exec` field codes: `%f %F %u %U` become `{file}`, and `%i %c %k` are dropped.
+  - Hidden and `Terminal=true` entries are left out, and so are handlers of Windows programs (an entry whose Exec runs wine, or that is listed for `application/x-ms-dos-executable` and similar types).
+  - The default from `mimeapps.list` comes first.
+  - macOS and Windows: rules only for now.
+- [x] **H10** `file_open_with(path, name, choice, always)`:
+  - `choice` is either an `id` from the list H9 returned in this run, which is started without a dialog because it is an installed app for that type and Pairpane listed it, or `{ program, args }` typed in "Other", which gets the permanent approval of H8.
+  - `always` writes a rule for the extension first in `open`. Pairpane writes `settings.json` for the first time: other keys and `$comment` are kept, `version` is set to 2, and the write is atomic.
+  - The program is started like a rule's program.
+- [x] **H11** UI: `OpenWithDialog.svelte`, the Files menu item "Open with…", the palette command `openWith` with Ctrl+Enter, and Enter on `noProgram` opening the dialog. Tests in the style of `App.openFile.test.ts`.
+- [x] **H12** `docs/settings.md`, a fresh correctness review and a fresh full-scope security review (it must cover H1–H3 too), then push to main.
 
 ## Verification
 

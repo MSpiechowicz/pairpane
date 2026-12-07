@@ -5,6 +5,7 @@
 
   import AttributesDialog from './AttributesDialog.svelte';
   import ChecksumDialog from './ChecksumDialog.svelte';
+  import OpenWithDialog from './OpenWithDialog.svelte';
   import PackDialog from './PackDialog.svelte';
   import PropertiesDialog from './PropertiesDialog.svelte';
   import SplitDialog from './SplitDialog.svelte';
@@ -16,6 +17,7 @@
     renames,
     onClose,
     onDone,
+    onNotice,
   }: {
     ipc: Transport;
     dialog: ToolDialog;
@@ -24,6 +26,8 @@
     onClose: () => void;
     /** A job started; a checksum file says its name. */
     onDone: (output?: string) => void;
+    /** Something to say once a dialog is gone. */
+    onNotice: (text: string, error: boolean) => void;
   } = $props();
 </script>
 
@@ -37,6 +41,8 @@
   <SplitDialog {ipc} path={dialog.path} entry={dialog.entry} to={dialog.to} {onClose} {onDone} />
 {:else if dialog.kind === 'pack'}
   <PackDialog {ipc} path={dialog.path} names={dialog.names} to={dialog.to} {onClose} {onDone} />
+{:else if dialog.kind === 'openWith'}
+  <OpenWithDialog {ipc} path={dialog.path} entry={dialog.entry} {onClose} {onDone} {onNotice} />
 {:else}
   <RenameDialog {ipc} path={dialog.path} names={dialog.names} {renames} {onClose} {onDone} />
 {/if}

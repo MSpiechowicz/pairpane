@@ -17,25 +17,28 @@
 //! - `edit_save` writes only a file that `edit_open` gave the page as text in this run ([`opened`]; a file that was
 //!   deleted since may be made again with `force`, a file never opened may not), so it is no way to write a file the user
 //!   did not open in the editor; it refuses a target in the app's config folder and one that is the same file as
-//!   `settings.json`, `state.json` or `sites.json` (a hard link to one, kept anywhere, is found by device and inode), and the
-//!   page never writes `settings.json` (it is the user's file): `settings_open` only creates it with the defaults when it
-//!   is missing and hands it to the system's own program, and only when it is a plain `.json` file.
-//! - The first start of a program with an argument template that was not allowed in this run is put to the user in a
-//!   native dialog of the shell ([`approval`]), which the page cannot call (no dialog permission is granted); a pair
-//!   that is refused is not started, and not asked about again until `settings.json` changes. That stops a planted
-//!   settings file from running a program. The question is put on a thread of its own ([`LAUNCH_THREADS`]) so that one
-//!   that is not answered never holds up opening and saving.
+//!   `settings.json`, `state.json`, `sites.json` or `approved-programs.json` (a hard link to one, kept anywhere, is found
+//!   by device and inode), and the page never saves into `settings.json` (it is the user's file): `settings_open` only
+//!   creates it with the defaults when it is missing and hands it to the system's own program, and only when it is a plain
+//!   `.json` file. The one change the shell makes to it is the rule `file_open_with` adds (`open_with`), after the
+//!   program has been allowed.
+//! - The first start of a program with an argument template that was not allowed yet is put to the user in a native
+//!   dialog of the shell ([`approval`]), which the page cannot call (no dialog permission is granted); a yes is kept for
+//!   good in a file whose entries carry a tag made with a key of the system keychain ([`approval_store`]), a pair that is
+//!   refused is not started, and not asked about again until `settings.json` changes. That stops a planted settings file
+//!   from running a program. The question is put on a thread of its own ([`LAUNCH_THREADS`]) so that one that is not
+//!   answered never holds up opening and saving.
 //!
 //! No text sent to the page holds a path; details go to the log.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use pairpane_core::edit;
 use pairpane_core::model::{EditOpened, EditSaveOptions, EditSaved, ExternalEdit, IpcErrorCode};
+use pairpane_core::open_with::{Dirs, SystemTrust, Trust};
 use pairpane_core::ops::name_fits;
 use pairpane_core::settings::{self, SETTINGS_FILE};
 use pairpane_core::view::is_refusal;
@@ -52,8 +55,12 @@ use crate::error::{CommandError, CommandResult};
 use crate::window::MAIN_WINDOW;
 
 mod approval;
+mod approval_store;
 #[cfg(test)]
 mod guard_tests;
+mod launch;
+pub mod open_file;
+pub mod open_with;
 mod opened;
 pub mod remote;
 #[cfg(test)]
@@ -62,7 +69,10 @@ pub mod setting;
 #[cfg(test)]
 mod tests;
 
-use approval::{Approved, Verdict, dialog_text};
+use approval::{Approved, dialog_text};
+use approval_store::{APPROVED_FILE, KeyStore, Store};
+use launch::Launcher;
+use open_with::Listed;
 use opened::Opened;
 
 /// Threads for opening and saving; a stuck one is stepped around by the other.
@@ -71,14 +81,6 @@ const EDIT_THREADS: usize = 2;
 /// Threads for starting an external editor, apart from [`EDIT_THREADS`]: the thread that starts one may wait for the
 /// user's answer for as long as the dialog is open, and must not take a place that opening and saving need.
 const LAUNCH_THREADS: usize = 1;
-
-/// External editors that may run at once; another F4 is told the app is busy until one has ended.
-const MAX_RUNNING: usize = 8;
-
-/// What the page is told when the user did not allow the external editor (a refusal of the dialog, or a command line too
-/// long to show whole). It is `invalidInput`, not `forbidden`: a `forbidden` error is shown with a generic text, and the
-/// user is to be told what was refused.
-const NOT_ALLOWED: &str = "the external editor was not allowed";
 
 /// The caps on the blocking threads, the external editors that were allowed and are running, and where the settings
 /// file is.
@@ -89,6 +91,12 @@ pub struct Editor {
     /// The places of the external editors that run; the thread that waits for one holds its place until it ends.
     running: ThreadCap,
     approved: Arc<Approved>,
+    /// The programs the last "Open with" list offered, which `file_open_with` starts by their ids.
+    listed: Arc<Listed>,
+    /// Where the desktop's applications and types are read from.
+    desktop: Dirs,
+    /// Which of the files it reads are the system's.
+    trust: Arc<dyn Trust>,
     /// The files `edit_open` gave the page as text, the only ones `edit_save` writes.
     opened: Arc<Opened>,
     /// `None` when the system has no config folder: no external editor is set, and there are no settings to open.
@@ -98,14 +106,36 @@ pub struct Editor {
 impl Editor {
     /// An editor whose settings file is `settings`.
     pub fn new(settings: Option<PathBuf>) -> Self {
+        Self::with_keys(settings, approval_store::system_keys())
+    }
+
+    /// An editor whose allowed programs are signed with the key `keys` holds (the system's keychain for the app).
+    fn with_keys(settings: Option<PathBuf>, keys: Arc<dyn KeyStore>) -> Self {
+        let approved = match settings.as_deref().and_then(Path::parent) {
+            Some(config) => Approved::kept_in(Store::new(config.join(APPROVED_FILE), keys)),
+            None => Approved::default(),
+        };
+
         Self {
             threads: ThreadCap::default(),
             launches: ThreadCap::default(),
             running: ThreadCap::default(),
-            approved: Arc::default(),
+            approved: Arc::new(approved),
+            listed: Arc::default(),
+            desktop: Dirs::from_env(),
+            trust: Arc::new(SystemTrust::new()),
             opened: Arc::default(),
             settings,
         }
+    }
+
+    /// What starts programs: the allowed ones and the places of those that run are the editor's, whatever starts them.
+    fn launcher(&self) -> Launcher {
+        Launcher::new(
+            Arc::clone(&self.approved),
+            self.running.clone(),
+            Arc::clone(&self.trust),
+        )
     }
 
     /// The folder of the settings file, where a save is refused.
@@ -196,16 +226,29 @@ impl Editor {
                 "an external editor is being started; try again shortly",
             )
         })?;
-        let launcher = Launcher {
-            approved: Arc::clone(&self.approved),
-            running: self.running.clone(),
-        };
+        let launcher = self.launcher();
 
         in_folder(permit, folder, move |actual| {
             launcher.launch(&settings, &actual.join(&name), ask)
         })
         .await?
         .map_err(|error| external_error(&error))
+    }
+
+    /// Forgets the allowed programs, on a blocking thread.
+    async fn forget_approvals(&self) -> CommandResult<()> {
+        let permit = begin(&self.threads, EDIT_THREADS)?;
+        let approved = Arc::clone(&self.approved);
+
+        blocking(permit, move || approved.forget()).await?.map_err(|error| {
+            if is_refusal(&error) {
+                return external_error(&error);
+            }
+
+            tracing::warn!(%error, "cannot forget the allowed programs");
+
+            CommandError::new(IpcErrorCode::Io, "the allowed programs could not be forgotten")
+        })
     }
 
     /// Makes the settings file with the defaults when it is missing and has `open` open it (with the path as text).
@@ -295,7 +338,7 @@ fn inside(folder: &Path, config: &Path) -> bool {
 }
 
 /// Whether the file `name` of `folder` is off limits to a save: it is in the config folder, or it is the very file of
-/// the settings, the saved state or the saved connections (by device and inode, so a hard link made elsewhere is found).
+/// the settings, the saved state, the saved connections or the allowed programs (by device and inode, so a hard link made elsewhere is found).
 fn protected(folder: &Path, name: &str, config: &Path) -> bool {
     if inside(folder, config) {
         return true;
@@ -303,84 +346,9 @@ fn protected(folder: &Path, name: &str, config: &Path) -> bool {
 
     let target = folder.join(name);
 
-    [SETTINGS_FILE, STATE_FILE, pairpane_remote::SITES_FILE]
+    [SETTINGS_FILE, STATE_FILE, pairpane_remote::SITES_FILE, APPROVED_FILE]
         .iter()
         .any(|kept| edit::is_same_file(&target, &config.join(kept)))
-}
-
-/// What starting an external editor needs from the editor.
-struct Launcher {
-    approved: Arc<Approved>,
-    running: ThreadCap,
-}
-
-impl Launcher {
-    /// Starts the program of the settings at `settings` on `file`, an absolute path, once the user has allowed it (see
-    /// [`approval`]) and fewer than [`MAX_RUNNING`] editors run. A thread waits for it to end, so it leaves no zombie,
-    /// and the program is never waited on here: the editor may run for hours.
-    fn launch(&self, settings: &Path, file: &Path, ask: impl FnOnce(String) -> bool) -> io::Result<ExternalEdit> {
-        let (loaded, revision) = settings::load_with_revision(settings)?;
-        let Some(editor) = loaded.editor() else {
-            return Ok(ExternalEdit::NotConfigured);
-        };
-
-        edit::check_regular(file)?;
-
-        let place = self.running.acquire(MAX_RUNNING).ok_or_else(|| {
-            pairpane_core::view::refusal(io::ErrorKind::WouldBlock, "too many external editors are running")
-        })?;
-        match self.approved.allows(editor, revision, ask) {
-            Verdict::Allowed => {}
-            Verdict::Refused => {
-                return Err(pairpane_core::view::refusal(
-                    io::ErrorKind::PermissionDenied,
-                    NOT_ALLOWED,
-                ));
-            }
-            Verdict::Busy => {
-                return Err(pairpane_core::view::refusal(
-                    io::ErrorKind::WouldBlock,
-                    "another question is open",
-                ));
-            }
-        }
-
-        let (program, args) = settings::argv(editor, file);
-        let mut command = Command::new(program);
-        // Not the AppImage's variables: an editor that loaded the AppImage's libraries in place of its own could fail.
-        pairpane_core::shell::apply_appimage_env(&mut command);
-        command
-            .args(args)
-            .current_dir(start_folder())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let mut child = pairpane_core::process::spawn(&mut command).map_err(|error| {
-            tracing::warn!(%error, "cannot start the external editor");
-
-            pairpane_core::view::refusal(io::ErrorKind::Other, "the external editor could not be started")
-        })?;
-
-        let waiter = std::thread::Builder::new()
-            .name("pairpane-editor-wait".to_owned())
-            .spawn(move || {
-                // The place is given back when the editor ends.
-                let _place = place;
-                child.wait().ok();
-            });
-        if let Err(error) = waiter {
-            tracing::warn!(%error, "cannot wait for the external editor");
-        }
-
-        Ok(ExternalEdit::Launched)
-    }
-}
-
-/// The folder an external editor starts in: the user's home, or the root when there is none, never the app's own.
-fn start_folder() -> PathBuf {
-    std::env::home_dir()
-        .filter(|home| home.is_dir())
-        .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR))
 }
 
 /// What the page is told when saving fails: our own texts (they hold no path) as they are, else a fixed text per kind
@@ -486,6 +454,12 @@ pub async fn edit_save(
     options: EditSaveOptions,
 ) -> CommandResult<EditSaved> {
     editor.save(path, name, text, options).await
+}
+
+/// Forgets the programs the user allowed (the file of them is removed): each is asked about again when it is next started.
+#[tauri::command]
+pub async fn approvals_forget(editor: State<'_, Editor>) -> CommandResult<()> {
+    editor.forget_approvals().await
 }
 
 /// Opens the settings file with the system's default program, making it with the defaults first when it is missing.

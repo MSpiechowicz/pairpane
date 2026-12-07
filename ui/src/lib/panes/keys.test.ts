@@ -107,11 +107,12 @@ describe('handleKey', () => {
     expect(view.cursor).toBe(1);
   });
 
-  it('Enter opens a folder or `..`, and leaves a file alone', async () => {
+  it('Enter opens a folder or `..`, and hands a file to its program without listing anything', async () => {
     const { backend, view, press } = await shown();
 
     view.setCursor(3);
-    expect(press('Enter')).toBe(false);
+    expect(press('Enter')).toBe(true);
+    expect(backend.invoke).toHaveBeenCalledWith('file_open', { path: '/work', name: 'a.txt' });
     expect(backend.opens).toHaveLength(1);
 
     view.setCursor(1);
@@ -121,6 +122,29 @@ describe('handleKey', () => {
     view.setCursor(0);
     press('Enter');
     expect(backend.last().args).toMatchObject({ path: '/', child: null });
+  });
+
+  it('a held Enter opens once: its repeats start nothing more', async () => {
+    const { backend, view, press } = await shown();
+
+    view.setCursor(3);
+    press('Enter');
+    expect(press('Enter', { repeat: true })).toBe(true);
+    expect(press('Enter', { repeat: true })).toBe(true);
+
+    expect(backend.invoke.mock.calls.filter(([name]) => name === 'file_open')).toHaveLength(1);
+  });
+
+  it('Shift+Enter is not the pane`s on a file (it edits), and opens a folder like Enter', async () => {
+    const { backend, view, press } = await shown();
+
+    view.setCursor(3);
+    expect(press('Enter', { shiftKey: true })).toBe(false);
+    expect(backend.invoke).not.toHaveBeenCalledWith('file_open', expect.anything());
+
+    view.setCursor(1);
+    expect(press('Enter', { shiftKey: true })).toBe(true);
+    expect(backend.last().args).toMatchObject({ path: '/work', child: 'docs' });
   });
 
   it('Space and Insert select and move down, `+`/`-` open the mask prompt, `*` inverts, Ctrl+A selects all', async () => {

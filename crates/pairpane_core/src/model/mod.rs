@@ -16,6 +16,7 @@ mod ipc_error;
 mod items;
 mod listing;
 mod markdown;
+mod open_with;
 mod ops;
 mod pack;
 mod plugins;
@@ -42,12 +43,15 @@ pub use devices::{
     DeviceStatus, DevicesEvent, DevicesOverview, FoundDevice, KeyStorage, OwnDevice, PairedDevice, PairingEnd,
     PairingShown, QrImage,
 };
-pub use edit::{EditDocument, EditOpened, EditSaveOptions, EditSaved, EditorSetting, ExternalEdit, LineEnding};
+pub use edit::{
+    EditDocument, EditOpened, EditSaveOptions, EditSaved, EditorSetting, ExternalEdit, FileOpen, LineEnding,
+};
 pub use find::{FindCriteria, FindEvent, FindHit, FindId, FindQuery, FindText, SavedSearch, Tri};
 pub use ipc_error::{IpcError, IpcErrorCode};
 pub use items::{LinkKind, TrashOutcome};
 pub use listing::{Crumb, Entry, EntryKind, ListEvent, PaneCapabilities, PaneId, PaneLocation, SizeEvent};
 pub use markdown::{MdBlock, MdDocument, MdInline, MdListItem};
+pub use open_with::{OpenChoice, OpenSource, OpenWithChoice};
 pub use ops::{
     Answer, ConflictInfo, ControlAction, FileFacts, ItemError, JobId, JobPhase, JobView, OpKind, OpsEvent, Outcome,
 };

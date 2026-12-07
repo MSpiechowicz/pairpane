@@ -4,7 +4,7 @@ Pairpane reads a few settings from `settings.json` in its configuration folder (
 `~/.config/com.mspiechowicz.pairpane/`, on macOS `~/Library/Application Support/com.mspiechowicz.pairpane/`, on Windows
 `%APPDATA%\com.mspiechowicz.pairpane\`). **Settings > Edit Settings…**
 creates the file with the defaults if it is not there and opens it in your system's editor for JSON files. Pairpane
-never writes it after that; it is read again every time it is needed, so a change applies at once.
+writes it only when you choose **Open with…** and keep the choice (see below); it is read again every time it is needed, so a change applies at once.
 
 ```json
 {
@@ -16,7 +16,7 @@ never writes it after that; it is read again every time it is needed, so a chang
 The rest is set in the app: **Settings > Settings…** (or "Settings…" in the command palette) has the theme, the
 columns the panes show, hidden files, the confirmations that can be turned off (moving to the Trash, the target of a
 copy or move, quitting while transfers run; deleting for good always asks) and whether updates are looked for at
-start. Those are kept with the session in Pairpane's own state file, not in `settings.json`, which only you write.
+start. Those are kept with the session in Pairpane's own state file, not in `settings.json`, which only you write (and **Open with…**, below).
 
 **Plugins** (WebAssembly plugins that add a column to the detailed view, a view to the file viewer or a read-only archive format, see [plugins.md](plugins.md)) are listed in **Settings >
 Plugins**. Pairpane looks for `.wasm` files in the `plugins` folder inside the configuration folder above (on Linux
@@ -26,7 +26,7 @@ as read-only archives" and "Reads the whole archive, up to 64 MiB": until you ti
 Pairpane. Which plugins are on (each one's id and the hash of its file) is kept in `state.json`
 with the rest of the session, so `settings.json` is unchanged; a plugin whose file changed is off again until you tick it.
 
-Unknown keys are refused (a typo is reported instead of being ignored); a top-level `"$comment"` is allowed for notes.
+Unknown keys, also in `editor` and in an `open` rule, are refused (a typo is reported instead of being ignored); a top-level `"$comment"` is allowed for notes.
 The file may be at most 64 KiB, and it may be a link (for a dotfiles folder).
 
 ## External editor (F4)
@@ -39,8 +39,8 @@ cursor:
   the `.exe` (for VS Code `C:\Users\you\AppData\Local\Programs\Microsoft VS Code\Code.exe`), not a `.cmd` wrapper.
 - `args` are passed as they are, one argument each, without a shell. An argument that is exactly `{file}` is replaced
   by the file's absolute path; without one, the path is added as the last argument.
-- The first time a program and its arguments are to be started in a run, Pairpane asks you to allow it. A refusal holds
-  until the settings file changes.
+- The first time a program and its arguments are to be started, Pairpane asks you to allow it and remembers the answer
+  (see "Allowed programs" below). A refusal holds until the settings file changes.
 
 The **Files** menu's **Edit in built-in editor** uses the built-in editor even when an external one is set. Files over
 8 MiB open in the external editor if one is set, and in the read-only viewer (F3) otherwise.
@@ -68,6 +68,126 @@ Prefer terminals that take the command as separate arguments (`kitty CMD…`, `g
 `x-terminal-emulator -e` on some systems, `konsole -e` in some versions) join the rest of the line into one string and
 split it again, so a file name with spaces or quotes is cut up, and a crafted file name could pass options to the editor.
 Put `--` before `{file}` where the editor supports it, so a name can never be read as an option.
+
+## Opening files (Enter)
+
+Enter (and a double click) on a file opens it with the program you chose for its type. The `open` list holds the rules,
+and a file with a rule needs `"version": 2` (Pairpane still reads version 1 files, which have no `open`; an older
+Pairpane calls a version 2 file "not valid"). F4 is not affected: it stays the one editor of `editor` above.
+
+```json
+{
+  "version": 2,
+  "editor": { "program": "zed", "args": ["{file}"] },
+  "open": [
+    { "types": ["json", "md", "toml"], "program": "zed", "args": ["{file}"] },
+    { "types": ["pdf"], "program": "okular", "args": ["--", "{file}"] },
+    { "types": ["*"], "program": "zed", "args": ["{file}"] }
+  ]
+}
+```
+
+- `types` are file extensions without the dot (`json`, not `.json`), compared without regard to case: `pdf` also opens
+  `REPORT.PDF`. The extension is the text after the last dot of the name, so `a.tar.gz` is `gz`; a name with no dot, or
+  only a leading one (`Makefile`, `.bashrc`), has no extension. `"*"` matches any file, including those.
+- The first rule in the list that matches the file wins, so put the catch-all last.
+- `program` and `args` work as for the editor: a bare name looked up on `PATH` or an absolute path, one argument each,
+  no shell, `{file}` replaced by the file's absolute path (added last when there is none). Put `--` before `{file}`
+  where the program supports it.
+- A file no rule matches is not opened: Enter says no program is set for its type (F3 views it, F4 edits it). Pairpane
+  does not hand it to the system's opener (`xdg-open` and the like), which may go by what the file holds rather than its
+  name and run it: a Windows program named `notes.json` would start under Wine. A rule that is not valid (no program, no
+  types, a type with a dot) makes the whole file "not valid", and Enter says so.
+- The first time a program and its arguments are to be started, Pairpane asks you to allow it, once for the same
+  program and arguments whether they come from an `open` rule, from `editor` or from **Open with…**. See "Allowed
+  programs" below. A refusal is kept only until the settings file changes, and then you are asked again.
+- A program or a script (`.sh`, `.bat`, `.exe`, `.AppImage`, and the like) is never run by Enter, whatever the rules say:
+  view it with F3 or edit it with F4.
+- A rule cannot name the system's opener (`xdg-open`, `gio`, `kde-open`, `open`, `explorer` and the like): it would
+  hand it any file, to be opened by what it holds.
+
+### Open with…
+
+**Files > Open with…** (Ctrl+Enter, or Enter on a file whose type has no rule) lists the programs that can open the
+selected file, so that you need not write a rule by hand:
+
+- **Installed applications** for the file's type (Linux). The type is taken from the file's extension, by the
+  `mime/globs2` files of shared-mime-info (`/usr/share/mime`, `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`), together with its
+  `aliases` and `subclasses` files (so an application that lists `text/plain` is found for JSON); the file is never
+  read. The applications are the `.desktop` entries in the `applications` folders of `$XDG_DATA_HOME` (`~/.local/share`)
+  and `$XDG_DATA_DIRS` (`/usr/local/share:/usr/share`, and Flatpak's exports when they are listed there) whose
+  `MimeType` has that type or a type it is a kind of. `mimeapps.list` (`~/.config`, `$XDG_CONFIG_DIRS`, then the
+  `applications` folders; the file of each desktop in `$XDG_CURRENT_DESKTOP`, such as `gnome-mimeapps.list`, is read
+  before the plain one) adds applications (`[Added Associations]`), takes them away (`[Removed Associations]`), and
+  names the default for the type, which is first. An entry comes from the first folder that has it. Left out: entries
+  that are `Hidden`, `NoDisplay` or `Terminal=true`, whose `TryExec` is not installed, that run a shell or `env`, that run
+  Wine or Proton, or that also list a type of Windows or native programs (`application/x-ms-dos-executable`,
+  `application/x-msdownload`, `application/vnd.microsoft.portable-executable`, `application/x-ms-shortcut`,
+  `application/x-executable`, `application/x-sharedlib`). The entry's `Exec` is read as the Desktop Entry
+  Specification says: `%f %F %u %U` become `{file}`, the other field codes are dropped, and `{file}` is added when
+  there is none. `flatpak` is listed only as `flatpak run …`. Only the extension is used, so a file's name decides, as for Enter.
+- **The programs of your `open` rules**, once each.
+- **Other program…**: a program and its arguments that you type, written like a rule's (`{file}` for the file).
+  macOS and Windows list this and the rules only.
+
+**Which ones start without asking.** Only an application that is the system's alone, for a file of a kind that is data:
+- Its `.desktop` file, its program and the `mime` files that gave it the type are all owned by root, not writable by the
+  group or by others, with every folder above them the same (a link on the way must be root's too), and none of them in
+  your home folder. A bare program name in such an entry is looked for in `/usr/bin`, `/bin`, `/usr/sbin`,
+  `/usr/local/bin`, `/var/lib/flatpak/exports/bin` and `/snap/bin` only (never your `PATH`), the first file found
+  counting, and it is started by that absolute path. A name whose extension is not ASCII never qualifies.
+- The kind is a picture, sound, film, PDF, office or OpenDocument file, e-book, or plain text, Markdown, CSV or JSON
+  (`image/*`, `audio/*`, `video/*`, `application/pdf`, `application/vnd.oasis.opendocument.*`,
+  `application/vnd.openxmlformats-officedocument.*`, Word, Excel, PowerPoint and RTF, `application/epub+zip`,
+  `text/plain`, `text/markdown`, `text/csv`, `application/json`), and neither it nor a kind it is a kind of runs code
+  (scripts, programs, shared libraries, launchers, games, Flatpak files, browser add-ons).
+- The program is not an interpreter or launcher (`python`, `perl`, `node`, `ruby`, `lua`, `php`, `gtk-launch`, `dex`,
+  `systemd-run`, a terminal), and a `flatpak run` entry has no option that changes the sandbox (`--filesystem`,
+  `--command`, `--talk-name`, `--socket`, `--env`, `--share`, `--allow` and the like).
+
+Everything else (applications in `~/.local/share` or your own Flatpak exports, a type that came from a file you can write,
+other kinds of file, the programs of your rules and what you type) is listed all the same, but is asked about first, once,
+like any other program (see "Allowed programs"). `mimeapps.list` never makes an application start without asking. An
+application that starts without asking is not recorded as allowed (nothing else gets to start for it), except when it is
+saved as the rule for the type with the option below: then its program and arguments are recorded, so Enter does not ask.
+Names that run code (`.sh`, `.py`, `.lua`, `.love`, `.xpi`, `.flatpakref` and the like) are never opened from here.
+
+**Always open .ext files with this** (ticked by default, offered for a file that has an extension) saves a rule into
+`settings.json` before the program starts, and after you have allowed it (a refusal saves nothing; so does a settings file
+that is not valid or cannot be written, which is found before you are asked): it is put first in `open` with the extension
+(in ASCII lower case) as its only type, and the program written is its absolute path (a name is looked for on your `PATH`), the extension is taken out of the other rules (a rule left with no types is removed), and `version` is set to 2.
+Pairpane writes the whole file again, atomically (a crash leaves the old file or the new one; a link is followed, so a
+dotfiles link stays): other keys and `"$comment"` are kept, but the text is formatted again (two-space indent), and the
+keys of each object may be sorted. A file that is not valid settings is never written over: you are told why, and the
+program is not started.
+
+## Allowed programs
+
+A program started from `editor`, an `open` rule or **Open with…** is asked about the first time, in a dialog Pairpane
+shows (the page of the app cannot show or answer it); the dialog shows the program as an absolute path. A program written
+as a bare name is looked for on your `PATH`, as a start would find it, and what is asked about, remembered and started is
+the path found: one put earlier on the `PATH` later is another program, and is asked about.
+
+A yes is kept: Pairpane will not ask again about that path with those arguments, in this run or the next, so you are not
+made to confirm every time. For a program of the system (root's, in a folder only root can write) that is all there is to
+it. A program anywhere else (one in your home folder, say) is remembered **until the program changes**: what is kept is the
+file itself (on macOS and Linux its real path, device, inode, size and change times; on Windows its real path, size and
+a SHA-256 of what it holds, read at each start), so a program that is replaced or rewritten is asked
+about again, and Pairpane looks at the file once more right before it starts it. (Between that look and the system
+starting the file there is a moment in which something that can write the folder could swap it; it starts once, and is
+asked about at the next start.)
+
+The answers are kept in `approved-programs.json` in the configuration folder, next to `settings.json`. Each entry is
+signed (HMAC-SHA256) with a random key kept in your system's keychain (Secret Service, Keychain, Credential Manager; the
+account is `approved-programs-key`, made when you first allow something). An entry that was edited, copied from
+elsewhere or signed with another key is ignored and asked about again; so is the whole file when it is more than 64 KiB.
+Without a keychain nothing is kept, the dialog says an answer is kept only until Pairpane is closed, and each program is
+asked about once in a run. At most 256 programs are kept. A refusal is kept only until `settings.json` changes.
+
+To make Pairpane forget them all, run **Forget allowed programs** from the command palette: the key in the keychain is
+changed (so an old copy of the file no longer verifies) and the file is removed, and each program is asked about again.
+It says the app is busy while a question is open, and asks you to unlock the keychain when it is locked (nothing is
+removed then).
 
 ## The command line and Open terminal here
 

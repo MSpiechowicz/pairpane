@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { deliver, fakeBackend } from '../../../tests/panes';
+import { deliver, entry, fakeBackend } from '../../../tests/panes';
+import { NO_PROGRAM_NOTICE } from './openFile';
 import { PaneView } from './view.svelte';
 
 describe('PaneView hooks', () => {
@@ -40,5 +41,32 @@ describe('PaneView hooks', () => {
 
     view.restoreSort('name', false);
     expect([view.column, view.desc]).toEqual(['name', false]);
+  });
+
+  describe('Enter on a file no rule names', () => {
+    const enter = async (hooks: ConstructorParameters<typeof PaneView>[2]) => {
+      const backend = fakeBackend({ file_open: () => 'noProgram' });
+      const view = new PaneView(backend.ipc, 'left', hooks);
+      await deliver(backend, () => view.listing.open('/a'), '/a', [entry('x.dat')]);
+      await view.open(view.up ? 1 : 0);
+    };
+
+    it('goes to the Open with… hook with the folder and the file', async () => {
+      const openWith = vi.fn();
+      const say = vi.fn();
+
+      await enter({ openWith, say });
+
+      expect(openWith).toHaveBeenCalledWith('/a', expect.objectContaining({ name: 'x.dat' }));
+      expect(say).not.toHaveBeenCalled();
+    });
+
+    it('says no program is set when there is no dialog to open', async () => {
+      const say = vi.fn();
+
+      await enter({ say });
+
+      expect(say).toHaveBeenCalledWith(NO_PROGRAM_NOTICE, false);
+    });
   });
 });

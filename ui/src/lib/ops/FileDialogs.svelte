@@ -49,6 +49,7 @@
     {renames}
     onClose={() => files.closeTool()}
     onDone={(output) => files.toolDone(output)}
+    onNotice={(text, error) => files.say(text, error)}
   />
 {/if}
 

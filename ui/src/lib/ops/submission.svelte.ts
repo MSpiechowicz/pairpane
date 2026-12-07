@@ -52,11 +52,14 @@ export class Submission {
   }
 }
 
-/** Enter in a text field or a checkbox of the node does `submit`, as the dialog's primary button would. */
+/**
+ * Enter in a text field or a checkbox of the node does `submit`, as the dialog's primary button would. A held Enter's
+ * repeats do not: the Enter that opened the dialog, still held, would otherwise confirm it unread.
+ */
 export function enterSubmits(submit: () => void) {
   return (node: HTMLElement) => {
     const onkeydown = (event: KeyboardEvent) => {
-      if (event.key === 'Enter' && !event.isComposing && event.target instanceof HTMLInputElement) {
+      if (event.key === 'Enter' && !event.repeat && !event.isComposing && event.target instanceof HTMLInputElement) {
         event.preventDefault();
         submit();
       }

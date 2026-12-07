@@ -32,6 +32,7 @@
   import { followPreferences } from '$lib/panes/hidden.svelte';
   import { Hotlist } from '$lib/panes/hotlist.svelte';
   import { PaneTabs } from '$lib/panes/tabs.svelte';
+  import type { ViewHooks } from '$lib/panes/viewHooks';
   import { followPlugins } from '$lib/plugins/catalog.svelte';
   import { Volumes } from '$lib/panes/volumes.svelte';
   import { Remote } from '$lib/remote/remote.svelte';
@@ -79,7 +80,7 @@
   // viewer all work through this transport.
   const passwords = new Passwords(backend);
   const ipc = passwords.wrap(backend);
-  const hooks = { showHidden: () => preferences.value.showHidden };
+  const hooks: ViewHooks = { showHidden: () => preferences.value.showHidden, say: (text, error) => files.say(text, error), openWith: (path, entry) => files.tools.openWith(path, entry) };
   const panes = { left: new PaneTabs(ipc, 'left', hooks), right: new PaneTabs(ipc, 'right', hooks) };
   // The volumes name the first step of the paths and fill the drive menu.
   const volumes = new Volumes(ipc);

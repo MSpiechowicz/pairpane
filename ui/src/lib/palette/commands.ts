@@ -36,6 +36,7 @@ export const COMMANDS: readonly { id: CommandId; label: string }[] = [
   { id: 'view', label: 'View file' },
   { id: 'edit', label: 'Edit file' },
   { id: 'editBuiltin', label: 'Edit in built-in editor' },
+  { id: 'openWith', label: 'Open with…' },
   { id: 'quickView', label: 'Quick view' },
   { id: 'properties', label: 'Properties' },
   { id: 'attributes', label: 'Change attributes…' },
@@ -80,6 +81,7 @@ export const COMMANDS: readonly { id: CommandId; label: string }[] = [
   { id: 'selectPattern', label: 'Select by pattern…' },
   { id: 'unselectPattern', label: 'Unselect by pattern…' },
   { id: 'measureFolders', label: 'Calculate folder sizes' },
+  { id: 'forgetApprovals', label: 'Forget allowed programs' },
   { id: 'checkUpdates', label: 'Check for updates' },
   { id: 'quit', label: 'Quit Pairpane' },
 ];

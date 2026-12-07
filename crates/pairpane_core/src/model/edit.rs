@@ -113,3 +113,17 @@ pub enum ExternalEdit {
     /// No external editor is set: the built-in one is to be used.
     NotConfigured,
 }
+
+/// The answer to opening a file with Enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum FileOpen {
+    /// A program of the settings was started on the file.
+    Opened,
+    /// The file is a program or a script: nothing was run, and the page offers to view or edit it.
+    Runnable,
+    /// No rule of the settings is for the file's type: nothing was started (the system's opener is never used), and the
+    /// page offers "Open with".
+    NoProgram,
+}

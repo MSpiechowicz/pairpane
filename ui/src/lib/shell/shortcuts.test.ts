@@ -30,9 +30,18 @@ describe('shortcutFor', () => {
   it('Alt+Enter shows the properties; Enter alone and the other modifiers do not', () => {
     expect(press('Enter', { altKey: true })).toBe('properties');
     expect(press('Enter')).toBeUndefined();
-    expect(press('Enter', { ctrlKey: true })).toBeUndefined();
     expect(press('Enter', { altKey: true, shiftKey: true })).toBeUndefined();
     expect(press('Enter', { altKey: true, ctrlKey: true })).toBeUndefined();
+  });
+
+  it('Ctrl+Enter asks which program opens the file; with Shift it is nothing', () => {
+    expect(press('Enter', { ctrlKey: true })).toBe('openWith');
+    expect(press('Enter', { ctrlKey: true, shiftKey: true })).toBeUndefined();
+  });
+
+  it('Shift+Enter edits the file, as F4 does', () => {
+    expect(press('Enter', { shiftKey: true })).toBe('edit');
+    expect(press('Enter', { shiftKey: true, ctrlKey: true })).toBeUndefined();
   });
 
   it('Alt+F9 extracts; F9 alone and the other modifiers do not', () => {

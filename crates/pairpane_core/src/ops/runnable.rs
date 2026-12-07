@@ -88,6 +88,26 @@ const RUNNABLE_EXTENSIONS: &[&str] = &[
     "php",
     "mjs",
     "cjs",
+    // More scripts, desktop launchers and add-ons that run code.
+    "kdelnk",
+    "pm",
+    "perl",
+    "al",
+    "php3",
+    "php4",
+    "php5",
+    "phps",
+    "phtml",
+    "lua",
+    "py3",
+    "pyw",
+    "pyz",
+    "wsgi",
+    "jsm",
+    "flatpakref",
+    "flatpakrepo",
+    "xpi",
+    "love",
 ];
 
 /// Whether the system would run a file called `name` when it is opened (see [`super::is_runnable`]).

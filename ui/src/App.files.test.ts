@@ -162,6 +162,7 @@ describe('the Files menu', () => {
       'New file Shift+F4',
       'Create symbolic link…',
       'Create hard link…',
+      'Open with… Ctrl+Enter',
       'Rename F2',
       'Multi-rename… Ctrl+M',
       'Edit in built-in editor',

@@ -89,7 +89,7 @@ describe('opening an archive', () => {
     expect(view.up).toBe(true);
   });
 
-  it('opens the archive with Enter, and Enter on a plain file does nothing', async () => {
+  it('opens the archive with Enter, and Enter on a plain file lists nothing: it goes to its program', async () => {
     const { backend, view } = await shown();
     const list = document.createElement('div');
     let handled = false;
@@ -98,7 +98,8 @@ describe('opening an archive', () => {
 
     view.setCursor(rowOf(view, 'b.txt'));
     press();
-    expect(handled).toBe(false);
+    expect(handled).toBe(true);
+    expect(backend.invoke).toHaveBeenCalledWith('file_open', { path: '/work', name: 'b.txt' });
     expect(backend.opens).toHaveLength(1);
 
     view.setCursor(rowOf(view, 'a.zip'));
@@ -126,7 +127,6 @@ describe('opening an archive', () => {
     const { backend, view } = await inside();
     const before = backend.opens.length;
 
-    expect(view.opens(rowOf(view, 'inner.zip'))).toBe(false);
     await view.open(rowOf(view, 'inner.zip'));
 
     expect(backend.opens).toHaveLength(before);

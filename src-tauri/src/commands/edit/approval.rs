@@ -1,26 +1,29 @@
-//! The external editors the user has allowed in this run of the app.
+//! The programs of the settings (the external editor, the programs that open files) the user has allowed.
 //!
 //! `settings.json` is a file the page may be able to plant (a link or a copy made in the config folder through another
 //! command, a hard link saved through), and what it names is run as the user. So the first start of a program with an
 //! argument template that was not allowed yet is put to the user in a native dialog made by the shell, which the page
-//! cannot call (no dialog permission is granted to it). The answer is kept for the run, for that exact pair: a yes for as
-//! long as the app runs, a no until `settings.json` changes (its revision, see `pairpane_core::settings`), so that a
+//! cannot call (no dialog permission is granted to it). A yes is kept for that exact pair for good, in
+//! `approved-programs.json` with a tag only this user's keychain can make (see [`approval_store`]); without a keychain it
+//! is kept for the run. A no is kept until `settings.json` changes (its revision, see `pairpane_core::settings`), so that a
 //! planted file does not put the same question to the user again and again, and an edit of the file by the user is
 //! asked about anew.
+//!
+//! [`approval_store`]: super::approval_store
 
 use std::collections::HashSet;
-use std::sync::{Mutex, TryLockError};
+use std::io;
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use pairpane_core::settings::ExternalEditor;
+use pairpane_core::view::refusal;
+
+use super::approval_store::{Loaded, Pair, Store};
 
 /// The longest question put to the user, in characters: one that is longer is not shown (a part of a command line that
 /// is cut off could hide what runs), and the editor is not allowed.
 const MAX_QUESTION: usize = 2000;
 
-/// A program and its argument template, as they stand in the settings (`{file}` included).
-type Pair = (String, Vec<String>);
-
-/// What the user's say is on an external editor.
+/// What the user's say is on a program of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Verdict {
     Allowed,
@@ -36,32 +39,52 @@ struct Memory {
     revision: u64,
     allowed: HashSet<Pair>,
     refused: HashSet<Pair>,
+    /// Whether the allowed programs of the file are in `allowed` (they are read when first needed).
+    loaded: bool,
 }
 
 /// The (program, arguments) pairs the user allowed, and those refused for the settings file as it is.
 #[derive(Default)]
 pub(super) struct Approved {
     memory: Mutex<Memory>,
+    /// Where the allowed ones are kept between runs; none: they are kept for the run only.
+    store: Option<Store>,
 }
 
 impl Approved {
-    /// Whether `editor`, as it stands in the settings file of `revision`, may be started. It may when this exact program
-    /// and argument template were allowed before, and may not when they were refused for this revision (nobody is
+    /// An approval that keeps what is allowed in `store`.
+    pub(super) fn kept_in(store: Store) -> Self {
+        Self {
+            memory: Mutex::default(),
+            store: Some(store),
+        }
+    }
+
+    /// Whether the program `program` (an absolute path; `identity` is that of its file when it is not the system's, see
+    /// `launch`) with the argument template `args`, as they stand in the settings file of `revision` (an editor or an
+    /// open rule), may be started. It may when this exact program, file and argument template were allowed before, and may not when they were refused for this revision (nobody is
     /// asked); otherwise `ask` (given the question, which shows what would run) decides and its answer is kept. The lock
     /// is held while the user is asked, so a second question is never put at once: it is [`Verdict::Busy`] instead of
     /// waiting behind the first one.
-    pub(super) fn allows(&self, editor: &ExternalEditor, revision: u64, ask: impl FnOnce(String) -> bool) -> Verdict {
-        let key = (editor.program.trim().to_owned(), editor.args.clone());
-        let mut memory = match self.memory.try_lock() {
-            Ok(memory) => memory,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return Verdict::Busy,
+    pub(super) fn allows(
+        &self,
+        program: &str,
+        identity: &str,
+        args: &[String],
+        revision: u64,
+        ask: impl FnOnce(String) -> bool,
+    ) -> Verdict {
+        let key = pair(program, identity, args);
+        let Some(mut memory) = self.try_lock() else {
+            return Verdict::Busy;
         };
 
         if memory.revision != revision {
             memory.revision = revision;
             memory.refused.clear();
         }
+
+        self.load(&mut memory);
 
         if memory.allowed.contains(&key) {
             return Verdict::Allowed;
@@ -71,12 +94,14 @@ impl Approved {
             return Verdict::Refused;
         }
 
-        let Some(question) = question(&key.0, &key.1) else {
+        let kept = self.store.as_ref().is_some_and(Store::can_keep);
+        let Some(question) = question(&key.program, &key.args, kept) else {
             return Verdict::Refused;
         };
 
         if ask(question) {
             memory.allowed.insert(key);
+            self.save(&mut memory);
 
             Verdict::Allowed
         } else {
@@ -85,11 +110,90 @@ impl Approved {
             Verdict::Refused
         }
     }
+
+    /// Allows the program `program` with `args` without asking: for one the shell itself found (an installed application
+    /// it listed for the type), which is as good as one the user chose. A refusal of the pair in this run is lifted.
+    /// [`Verdict::Busy`] while a question is open: this does not wait for the user.
+    pub(super) fn allow(&self, program: &str, identity: &str, args: &[String]) -> Verdict {
+        let key = pair(program, identity, args);
+        let Some(mut memory) = self.try_lock() else {
+            return Verdict::Busy;
+        };
+
+        self.load(&mut memory);
+        memory.refused.remove(&key);
+
+        if memory.allowed.insert(key) {
+            self.save(&mut memory);
+        }
+
+        Verdict::Allowed
+    }
+
+    /// Forgets every program that was allowed: the key is changed and the file removed, and nothing is allowed in memory
+    /// (nor refused). The next start of each is asked about. An error for a file that cannot be removed or a key that cannot
+    /// be changed, and a refusal (`WouldBlock`) while a question is open.
+    pub(super) fn forget(&self) -> io::Result<()> {
+        let Some(mut memory) = self.try_lock() else {
+            return Err(refusal(io::ErrorKind::WouldBlock, "another question is open"));
+        };
+
+        memory.allowed.clear();
+        memory.refused.clear();
+        // Nothing is read back from a file that was just removed.
+        memory.loaded = true;
+
+        self.store.as_ref().map_or(Ok(()), Store::forget)
+    }
+
+    fn try_lock(&self) -> Option<MutexGuard<'_, Memory>> {
+        match self.memory.try_lock() {
+            Ok(memory) => Some(memory),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// Reads the file into memory, once it can be read: with the keychain locked it is tried again at the next need, so
+    /// that what the file holds is not written over for lack of having been read.
+    fn load(&self, memory: &mut Memory) {
+        let Some(store) = &self.store else {
+            return;
+        };
+
+        if memory.loaded {
+            return;
+        }
+
+        if let Loaded::Entries(entries) = store.load() {
+            memory.allowed.extend(entries);
+            memory.loaded = true;
+        }
+    }
+
+    /// Keeps what is allowed in the file, when there is a keychain to sign it with.
+    fn save(&self, memory: &mut Memory) {
+        self.load(memory);
+
+        if let Some(store) = &self.store
+            && memory.loaded
+        {
+            store.save(&memory.allowed);
+        }
+    }
+}
+
+fn pair(program: &str, identity: &str, args: &[String]) -> Pair {
+    Pair {
+        program: program.trim().to_owned(),
+        args: args.to_vec(),
+        identity: identity.to_owned(),
+    }
 }
 
 /// What the user is asked: the program and each argument quoted (so that a space, a quote or a line break in one shows as
-/// what it is). `None` when it is too long to show whole.
-fn question(program: &str, args: &[String]) -> Option<String> {
+/// what it is). `None` when it is too long to show whole. `kept` says whether an answer of yes is kept for good.
+fn question(program: &str, args: &[String], kept: bool) -> Option<String> {
     let mut line = format!("{program:?}");
     for arg in args {
         line.push_str(&format!(" {arg:?}"));
@@ -99,8 +203,14 @@ fn question(program: &str, args: &[String]) -> Option<String> {
         return None;
     }
 
+    let memory = if kept {
+        "Pairpane will remember your answer, and not ask about this program again."
+    } else {
+        "Pairpane will not ask about this program again until it is closed."
+    };
+
     Some(format!(
-        "Open files with this program?\n\n{line}\n\nIt is run with your permissions. {{file}} is the file's path."
+        "Open files with this program?\n\n{line}\n\nIt is run with your permissions. {{file}} is the file's path.\n\n{memory}"
     ))
 }
 
@@ -124,13 +234,21 @@ pub(super) fn dialog_text(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn editor(program: &str, args: &[&str]) -> ExternalEditor {
-        let args = args.iter().map(ToString::to_string).collect();
+    /// A program with its argument template, as the settings hold it.
+    struct Editor {
+        program: String,
+        args: Vec<String>,
+    }
 
-        ExternalEditor {
+    fn editor(program: &str, args: &[&str]) -> Editor {
+        Editor {
             program: program.into(),
-            args,
+            args: args.iter().map(ToString::to_string).collect(),
         }
+    }
+
+    fn allows(approved: &Approved, editor: &Editor, revision: u64, ask: impl FnOnce(String) -> bool) -> Verdict {
+        approved.allows(&editor.program, "", &editor.args, revision, ask)
     }
 
     fn yes(_question: String) -> bool {
@@ -150,11 +268,11 @@ mod tests {
         let approved = Approved::default();
         let code = editor("code", &["--wait", "{file}"]);
 
-        assert_eq!(approved.allows(&code, 1, yes), Verdict::Allowed);
+        assert_eq!(allows(&approved, &code, 1, yes), Verdict::Allowed);
 
-        assert_eq!(approved.allows(&code, 1, nobody), Verdict::Allowed);
+        assert_eq!(allows(&approved, &code, 1, nobody), Verdict::Allowed);
         assert_eq!(
-            approved.allows(&code, 2, nobody),
+            allows(&approved, &code, 2, nobody),
             Verdict::Allowed,
             "the same pair in an edited file"
         );
@@ -165,23 +283,23 @@ mod tests {
         let approved = Approved::default();
         let code = editor("code", &["{file}"]);
 
-        assert_eq!(approved.allows(&code, 1, no), Verdict::Refused);
+        assert_eq!(allows(&approved, &code, 1, no), Verdict::Refused);
 
-        assert_eq!(approved.allows(&code, 1, nobody), Verdict::Refused, "not asked again");
-        assert_eq!(approved.allows(&code, 1, nobody), Verdict::Refused);
+        assert_eq!(allows(&approved, &code, 1, nobody), Verdict::Refused, "not asked again");
+        assert_eq!(allows(&approved, &code, 1, nobody), Verdict::Refused);
 
         // The file changed: the user is asked again, and may say yes.
-        assert_eq!(approved.allows(&code, 2, yes), Verdict::Allowed);
+        assert_eq!(allows(&approved, &code, 2, yes), Verdict::Allowed);
     }
 
     #[test]
     fn a_refusal_is_forgotten_when_the_file_changes_even_if_the_pair_is_the_same() {
         let approved = Approved::default();
         let code = editor("code", &["{file}"]);
-        assert_eq!(approved.allows(&code, 1, no), Verdict::Refused);
+        assert_eq!(allows(&approved, &code, 1, no), Verdict::Refused);
 
         let mut asked = false;
-        let verdict = approved.allows(&code, 2, |_| {
+        let verdict = allows(&approved, &code, 2, |_| {
             asked = true;
 
             false
@@ -190,32 +308,35 @@ mod tests {
         assert_eq!(verdict, Verdict::Refused);
         assert!(asked, "asked anew");
         // And that refusal holds for the new revision.
-        assert_eq!(approved.allows(&code, 2, nobody), Verdict::Refused);
+        assert_eq!(allows(&approved, &code, 2, nobody), Verdict::Refused);
     }
 
     #[test]
     fn another_program_or_other_arguments_are_another_pair() {
         let approved = Approved::default();
-        assert_eq!(approved.allows(&editor("code", &["{file}"]), 1, yes), Verdict::Allowed);
+        assert_eq!(
+            allows(&approved, &editor("code", &["{file}"]), 1, yes),
+            Verdict::Allowed
+        );
 
         assert_eq!(
-            approved.allows(&editor("code", &["--other", "{file}"]), 1, no),
+            allows(&approved, &editor("code", &["--other", "{file}"]), 1, no),
             Verdict::Refused
         );
-        assert_eq!(approved.allows(&editor("evil", &["{file}"]), 1, no), Verdict::Refused);
-        assert_eq!(approved.allows(&editor("code", &[]), 1, no), Verdict::Refused);
+        assert_eq!(allows(&approved, &editor("evil", &["{file}"]), 1, no), Verdict::Refused);
+        assert_eq!(allows(&approved, &editor("code", &[]), 1, no), Verdict::Refused);
     }
 
     #[test]
     fn the_program_is_taken_as_it_will_run_without_its_outer_spaces() {
         let approved = Approved::default();
         assert_eq!(
-            approved.allows(&editor(" code ", &["{file}"]), 1, yes),
+            allows(&approved, &editor(" code ", &["{file}"]), 1, yes),
             Verdict::Allowed
         );
 
         assert_eq!(
-            approved.allows(&editor("code", &["{file}"]), 1, nobody),
+            allows(&approved, &editor("code", &["{file}"]), 1, nobody),
             Verdict::Allowed
         );
     }
@@ -224,15 +345,18 @@ mod tests {
     fn a_second_question_while_one_is_open_is_busy_and_does_not_wait() {
         let approved = Approved::default();
 
-        let outer = approved.allows(&editor("code", &["{file}"]), 1, |_| {
-            let inner = approved.allows(&editor("other", &["{file}"]), 1, nobody);
+        let outer = allows(&approved, &editor("code", &["{file}"]), 1, |_| {
+            let inner = allows(&approved, &editor("other", &["{file}"]), 1, nobody);
             assert_eq!(inner, Verdict::Busy);
 
             true
         });
 
         assert_eq!(outer, Verdict::Allowed);
-        assert_eq!(approved.allows(&editor("other", &["{file}"]), 1, yes), Verdict::Allowed);
+        assert_eq!(
+            allows(&approved, &editor("other", &["{file}"]), 1, yes),
+            Verdict::Allowed
+        );
     }
 
     #[test]
@@ -240,6 +364,7 @@ mod tests {
         let text = question(
             "my editor",
             &["--wait".to_owned(), "a\nb".to_owned(), "{file}".to_owned()],
+            true,
         )
         .expect("shown");
 
@@ -255,13 +380,13 @@ mod tests {
         let approved = Approved::default();
         let long = editor("code", &[&"x".repeat(MAX_QUESTION)]);
 
-        assert_eq!(approved.allows(&long, 1, nobody), Verdict::Refused);
+        assert_eq!(allows(&approved, &long, 1, nobody), Verdict::Refused);
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn every_percent_sign_is_doubled_for_the_dialog_that_reads_its_text_as_a_format() {
-        let text = question("code", &["%s%s%n".to_owned(), "100%".to_owned(), "%%".to_owned()]).expect("shown");
+        let text = question("code", &["%s%s%n".to_owned(), "100%".to_owned(), "%%".to_owned()], true).expect("shown");
 
         let shown = dialog_text(&text);
 
@@ -274,14 +399,14 @@ mod tests {
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     #[test]
     fn the_text_is_left_as_it_is_for_a_dialog_that_does_not_read_a_format() {
-        let text = question("code", &["%s%s%n".to_owned()]).expect("shown");
+        let text = question("code", &["%s%s%n".to_owned()], true).expect("shown");
 
         assert_eq!(dialog_text(&text), text);
     }
 
     #[test]
     fn a_text_without_a_percent_sign_is_never_changed() {
-        let text = question("code", &["--wait".to_owned(), "{file}".to_owned()]).expect("shown");
+        let text = question("code", &["--wait".to_owned(), "{file}".to_owned()], true).expect("shown");
 
         assert_eq!(dialog_text(&text), text);
     }

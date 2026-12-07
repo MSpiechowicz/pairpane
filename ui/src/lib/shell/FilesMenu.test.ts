@@ -48,6 +48,7 @@ describe('FilesMenu', () => {
       'Create symbolic link…',
       'Create hard link…',
       '—',
+      'Open with… Ctrl+Enter',
       'Rename F2',
       'Multi-rename… Ctrl+M',
       'Edit in built-in editor',

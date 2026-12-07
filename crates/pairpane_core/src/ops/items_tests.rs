@@ -277,6 +277,17 @@ fn programs_and_scripts_are_runnable_whatever_the_case() {
         "x.pkg",
         "archive.tar.SH",
         "my file.Py",
+        "x.kdelnk",
+        "x.pm",
+        "x.PHTML",
+        "x.lua",
+        "x.pyw",
+        "x.wsgi",
+        "x.jsm",
+        "x.flatpakref",
+        "x.flatpakrepo",
+        "x.xpi",
+        "x.love",
     ] {
         assert!(is_runnable(name), "{name}");
     }

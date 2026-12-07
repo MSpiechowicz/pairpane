@@ -22,6 +22,7 @@ import type { EditSaved } from './bindings/EditSaved';
 import type { EditorSetting } from './bindings/EditorSetting';
 import type { EditSaveOptions } from './bindings/EditSaveOptions';
 import type { ExternalEdit } from './bindings/ExternalEdit';
+import type { FileOpen } from './bindings/FileOpen';
 import type { FoundDevice } from './bindings/FoundDevice';
 import type { FindEvent } from './bindings/FindEvent';
 import type { FindId } from './bindings/FindId';
@@ -35,6 +36,8 @@ import type { LinkKind } from './bindings/LinkKind';
 import type { ListEvent } from './bindings/ListEvent';
 import type { MdDocument } from './bindings/MdDocument';
 import type { MenuCommand } from './bindings/MenuCommand';
+import type { OpenChoice } from './bindings/OpenChoice';
+import type { OpenWithChoice } from './bindings/OpenWithChoice';
 import type { OpKind } from './bindings/OpKind';
 import type { OpsEvent } from './bindings/OpsEvent';
 import type { PairedDevice } from './bindings/PairedDevice';
@@ -194,6 +197,10 @@ export const commands = {
   remote_edit_open: cmd<{ site: SiteId; dir: string; name: string; encoding: string | null }, EditOpened>(),
   remote_edit_save: cmd<{ site: SiteId; dir: string; name: string; text: string; options: EditSaveOptions }, EditSaved>(),
   edit_external: cmd<{ path: string; name: string }, ExternalEdit>(),
+  file_open: cmd<{ path: string; name: string }, FileOpen>(),
+  file_open_with_list: cmd<{ path: string; name: string }, OpenChoice[]>(),
+  file_open_with: cmd<{ path: string; name: string; choice: OpenWithChoice; always: boolean }, FileOpen>(),
+  approvals_forget: cmd<undefined, null>(),
   settings_open: cmd<undefined, null>(),
   settings_editor: cmd<undefined, EditorSetting | null>(),
   editor_set_dirty: cmd<{ dirty: boolean }, null>(),

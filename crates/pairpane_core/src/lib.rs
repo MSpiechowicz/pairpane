@@ -11,12 +11,14 @@
 //!    [`rename`] (the rule and the preview of a multi-rename), [`plugins`] (the plugins folder), [`shell`] (the command line: a line run in the user's shell).
 
 pub mod archive;
+pub mod atomic;
 pub mod compare;
 pub mod edit;
 pub mod find;
 pub mod gitstatus;
 pub mod listing;
 pub mod model;
+pub mod open_with;
 pub mod ops;
 pub mod plugins;
 pub mod process;

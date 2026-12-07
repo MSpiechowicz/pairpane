@@ -28,7 +28,10 @@ export type FileAction =
   | 'split'
   | 'combine'
   | 'extract'
-  | 'pack';
+  | 'pack'
+  /** Not a file's, but run the same way (see `ItemTools`): the Open with… dialog, and the palette's Forget allowed programs. */
+  | 'openWith'
+  | 'forgetApprovals';
 
 /** What the OS calls the place deleted items go to. */
 export const trashName = () => (isWindowsPlatform() ? 'Recycle Bin' : 'Trash');

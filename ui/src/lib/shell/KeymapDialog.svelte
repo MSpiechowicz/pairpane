@@ -78,7 +78,7 @@
 </script>
 
 <Modal title="Keyboard shortcuts" variant="wide" onClose={() => (changing === undefined ? onClose() : void stop(changing))}>
-  <p class="intro">The keys pressed after Change replace the action's keys. A key another action has is taken from it.</p>
+  <p class="intro">The keys pressed after Change replace the action's keys. A key another action has is taken from it. Enter opens a file with its program and Shift+Enter edits it.</p>
   <div class="keys" role="table" aria-label="Shortcuts" bind:this={table}>
     {#each rows as { action, label } (action)}
       {@const keys = keymap.allKeysOf(action)}

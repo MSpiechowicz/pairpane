@@ -80,7 +80,7 @@ export class PaneTabs {
   /** A tab's folder is being opened; if it cannot be, the home folder takes its place (once). */
   #homing = false;
 
-  constructor(ipc: Transport, pane: PaneId, hooks: Pick<ViewHooks, 'onFail' | 'showHidden'> = {}) {
+  constructor(ipc: Transport, pane: PaneId, hooks: Pick<ViewHooks, 'onFail' | 'showHidden' | 'say' | 'openWith'> = {}) {
     this.thumbs = new Thumbs(ipc);
     this.extras = new Extras(ipc);
     this.view = new PaneView(ipc, pane, {
@@ -100,6 +100,8 @@ export class PaneTabs {
       },
       onNotice: () => this.#refused(),
       showHidden: hooks.showHidden,
+      say: hooks.say,
+      openWith: hooks.openWith,
     });
     this.#tabs = [this.#create(null, { column: 'name', desc: false }, 'detailed')];
   }
