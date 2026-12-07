@@ -58,10 +58,10 @@ describe('opening Find', () => {
     expect(root()).toBe('/right');
   });
 
-  it('Files, Find files… and the search button of the top bar open it too', async () => {
+  it('Commands, Find files… and the search button of the top bar open it too', async () => {
     await appShown(invoke);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Find files…' }));
     expect(dialog()).toBeInTheDocument();
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();

@@ -14,8 +14,8 @@ import { entry } from '../tests/panes';
 const shown = (answers: Answers = {}) => appShown(invoke, { ops_task: () => 1, ops_properties: () => properties(), ...answers });
 const left = () => pane('Left pane');
 
-const choose = async (name: string | RegExp) => {
-  await fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+const choose = async (name: string | RegExp, menu = 'Files') => {
+  await fireEvent.click(screen.getByRole('button', { name: menu }));
   await fireEvent.click(screen.getByRole('menuitem', { name }));
 };
 
@@ -204,7 +204,7 @@ describe('Split file', () => {
     backend.list('left', '/left', [entry('a.pdf', 'file', { size: 250 * 1024 ** 2 }), entry('b.txt')]);
     await tick();
 
-    await choose('Split file…');
+    await choose('Split file…', 'Archive');
     expect(screen.getByRole('dialog', { name: 'Split “a.pdf”' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Target folder' })).toHaveValue('/right');
     await fireEvent.click(screen.getByRole('button', { name: 'Split' }));
@@ -219,7 +219,7 @@ describe('Split file', () => {
     await shown();
     await key(listbox('Left'), 'End');
 
-    await choose('Split file…');
+    await choose('Split file…', 'Archive');
 
     expect(await notice()).toHaveTextContent('Choose a file to split.');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -227,7 +227,7 @@ describe('Split file', () => {
 });
 
 describe('Pack', () => {
-  it('Alt+F5 packs the cursor item into the other pane`s folder, and the Files menu does the same', async () => {
+  it('Alt+F5 packs the cursor item into the other pane`s folder, and the Archive menu does the same', async () => {
     const backend = await shown();
 
     await key(listbox('Left'), 'F5', { altKey: true });
@@ -248,7 +248,7 @@ describe('Pack', () => {
       },
     ]);
 
-    await choose('Pack…');
+    await choose('Pack…', 'Archive');
     expect(screen.getByRole('dialog', { name: 'Pack “a.pdf”' })).toBeInTheDocument();
   });
 
@@ -276,7 +276,7 @@ describe('Combine files', () => {
   it('joins the parts that go with the first one into the other pane`s folder', async () => {
     const backend = await withParts();
 
-    await choose('Combine files…');
+    await choose('Combine files…', 'Archive');
     expect(screen.getByRole('dialog', { name: 'Combine “movie.mkv.001” to' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Target folder' })).toHaveValue('/right');
     await fireEvent.click(screen.getByRole('button', { name: 'Combine' }));
@@ -291,7 +291,7 @@ describe('Combine files', () => {
     const backend = await withParts();
     await key(listbox('Left'), 'ArrowDown');
 
-    await choose('Combine files…');
+    await choose('Combine files…', 'Archive');
 
     expect(await notice()).toHaveTextContent('Choose the first part of a split file, named like “video.mkv.001”.');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

@@ -158,27 +158,19 @@ describe('the Files menu', () => {
 
     expect(button).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'New folder F7',
       'New file Shift+F4',
-      'Create symbolic link…',
+      'New folder F7',
       'Create hard link…',
-      'Open with… Ctrl+Enter',
-      'Rename F2',
-      'Multi-rename… Ctrl+M',
-      'Edit in built-in editor',
+      'Create symbolic link…',
       'Change attributes…',
-      'Properties Alt+Enter',
       'Delete F8',
-      'Pack… Alt+F5',
-      'Extract… Alt+F9',
-      'Split file…',
-      'Combine files…',
+      'Edit in built-in editor',
+      'Multi-rename… Ctrl+M',
+      'Open with… Ctrl+Enter',
+      'Properties Alt+Enter',
+      'Rename F2',
       'Create checksum file…',
       'Verify checksum file',
-      'Find files… Alt+F7',
-      'Compare files… Shift+F2',
-      'Compare folders',
-      'Synchronize folders…',
     ]);
   });
 

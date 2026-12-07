@@ -9,7 +9,7 @@
   import type { FilesChoice } from './menu';
   import { keymap } from './keymap.svelte';
   import type { Theme } from './theme.svelte';
-  import { COMMANDS_ITEMS, MARK_ITEMS, type MenuCommand, NET_ITEMS } from './topMenus';
+  import { ARCHIVE_ITEMS, COMMANDS_ITEMS, MARK_ITEMS, type MenuCommand, NET_ITEMS } from './topMenus';
   import ViewMenu from './ViewMenu.svelte';
 
   let {
@@ -54,7 +54,7 @@
 
   const THEME_LABEL = { system: 'System', light: 'Light', dark: 'Dark' } as const;
 
-  type Popup = 'files' | 'mark' | 'commands' | 'net' | 'view' | 'settings';
+  type Popup = 'files' | 'archive' | 'mark' | 'commands' | 'net' | 'view' | 'settings';
 
   /** The popup that is open; opening one closes the other. */
   let open = $state<Popup | undefined>();
@@ -110,6 +110,10 @@
   <FilesMenu onChoose={chooseFile} />
 {/snippet}
 
+{#snippet archiveMenu()}
+  <CommandMenu label="Archive" items={ARCHIVE_ITEMS} onChoose={choose} />
+{/snippet}
+
 {#snippet markMenu()}
   <CommandMenu label="Mark" items={MARK_ITEMS} onChoose={choose} />
 {/snippet}
@@ -152,6 +156,7 @@
 
   <nav class="menu" aria-label="Main menu">
     {@render popup('files', 'Files', files)}
+    {@render popup('archive', 'Archive', archiveMenu, true)}
     {@render popup('mark', 'Mark', markMenu, true)}
     {@render popup('commands', 'Commands', commandsMenu, true)}
     {@render popup('net', 'Net', netMenu, true)}
@@ -278,7 +283,7 @@
     text-overflow: ellipsis;
   }
 
-  /* Mark, Commands and Net give way first (their items have keys and palette commands); Files, View and Settings stay at every width. */
+  /* Archive, Mark, Commands and Net give way first (their items have keys and palette commands); Files, View and Settings stay at every width. */
   @media (max-width: 1100px) {
     .wide-only {
       display: none;

@@ -65,10 +65,10 @@ describe('the Mark menu', () => {
     expect(option(/^b/)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('Compare folders does what Files ▸ Compare folders does', async () => {
+  it('Compare folders in Commands does the same as the ⇆ Compare button', async () => {
     await appShown(invoke);
 
-    await choose('Mark', 'Compare folders');
+    await choose('Commands', 'Compare folders');
 
     expect(await notice()).toHaveTextContent('3 only on the left, 1 only on the right.');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();

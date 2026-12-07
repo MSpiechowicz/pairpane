@@ -22,17 +22,28 @@ export const MARK_ITEMS: readonly MenuItem[] = [
   // "+" separates the keys in `aria-keyshortcuts`, so the key is shown but not announced.
   { id: 'selectPattern', label: 'Select by pattern…', keys: '+', announce: false },
   { id: 'unselectPattern', label: 'Unselect by pattern…', keys: '-' },
-  { id: 'compare', label: 'Compare folders' },
 ];
 
+/** The archive and pieces commands, in one top-bar menu of their own, alphabetically. */
+export const ARCHIVE_ITEMS: readonly MenuItem[] = [
+  { id: 'combine', label: 'Combine files…' },
+  { id: 'extract', label: 'Extract…' },
+  { id: 'pack', label: 'Pack…' },
+  { id: 'split', label: 'Split file…' },
+];
+
+/** The app and pane commands, alphabetically: what the palette lists under commands too. */
 export const COMMANDS_ITEMS: readonly MenuItem[] = [
-  { id: 'terminal', label: 'Open terminal here' },
-  { id: 'palette', label: 'Command palette' },
-  { id: 'hotlist', label: 'Hotlist' },
-  { id: 'transfers', label: 'Transfers' },
-  { id: 'flatView', label: 'Flat view' },
-  { id: 'find', label: 'Find files…' },
   { id: 'measureFolders', label: 'Calculate folder sizes' },
+  { id: 'palette', label: 'Command palette' },
+  { id: 'compareFiles', label: 'Compare files…' },
+  { id: 'compare', label: 'Compare folders' },
+  { id: 'find', label: 'Find files…' },
+  { id: 'flatView', label: 'Flat view' },
+  { id: 'hotlist', label: 'Hotlist' },
+  { id: 'terminal', label: 'Open terminal here' },
+  { id: 'synchronize', label: 'Synchronize folders…' },
+  { id: 'transfers', label: 'Transfers' },
 ];
 
 export const NET_ITEMS: readonly MenuItem[] = [

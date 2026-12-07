@@ -180,7 +180,7 @@ describe('extracting', () => {
     expect(screen.getByRole('dialog', { name: 'Extract “notes.txt” to' })).toBeInTheDocument();
     await key(window, 'Escape');
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
     expect(await screen.findByRole('menuitem', { name: 'Extract…' })).toHaveAttribute('aria-keyshortcuts', 'Alt+F9');
   });
 

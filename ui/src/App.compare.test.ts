@@ -36,10 +36,10 @@ describe('Compare folders', () => {
     expect(option('Right', /c md/)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('Files, Compare folders does the same', async () => {
+  it('Commands, Compare folders does the same', async () => {
     await appShown(invoke);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Compare folders' }));
 
     expect(await notice()).toHaveTextContent('3 only on the left, 1 only on the right.');
@@ -125,10 +125,10 @@ describe('Compare folders', () => {
 });
 
 describe('Synchronize folders', () => {
-  it('opens on the two folders, from the Files menu and from the Sync button', async () => {
+  it('opens on the two folders, from the Commands menu and from the Sync button', async () => {
     await appShown(invoke);
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Synchronize folders…' }));
 
     expect(within(dialog()).getByText('/left')).toBeInTheDocument();

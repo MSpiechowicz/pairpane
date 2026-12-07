@@ -17,11 +17,14 @@ describe('FilesMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Create hard link…' })).toBeEnabled();
     expect(screen.getByRole('menuitem', { name: 'Properties' })).toHaveAttribute('aria-keyshortcuts', 'Alt+Enter');
     expect(screen.getByRole('menuitem', { name: 'Change attributes…' })).not.toHaveAttribute('aria-keyshortcuts');
-    expect(screen.getByRole('menuitem', { name: 'Find files…' })).toHaveAttribute('aria-keyshortcuts', 'Alt+F7');
-    expect(screen.getByRole('menuitem', { name: 'Compare folders' })).not.toHaveAttribute('aria-keyshortcuts');
-    expect(screen.getByRole('menuitem', { name: 'Synchronize folders…' })).not.toHaveAttribute('aria-keyshortcuts');
-    expect(screen.getByRole('menuitem', { name: 'Pack…' })).toHaveAttribute('aria-keyshortcuts', 'Alt+F5');
-    expect(screen.getByRole('menuitem', { name: 'Extract…' })).toHaveAttribute('aria-keyshortcuts', 'Alt+F9');
+  });
+
+  it('leaves the archives to the Archive menu and find and compare to Commands', () => {
+    render(FilesMenu, { onChoose: vi.fn() });
+
+    for (const name of ['Pack…', 'Extract…', 'Split file…', 'Combine files…', 'Find files…', 'Compare files…', 'Compare folders', 'Synchronize folders…']) {
+      expect(screen.queryByRole('menuitem', { name })).not.toBeInTheDocument();
+    }
   });
 
   it('has the built-in editor, which has no key of its own (F4 may run an external one)', async () => {
@@ -35,7 +38,7 @@ describe('FilesMenu', () => {
     expect(onChoose).toHaveBeenCalledWith('editBuiltin');
   });
 
-  it('groups the items, a line between groups, in the order of the work', () => {
+  it('groups the items by what they do, a line between groups, alphabetical within a group', () => {
     render(FilesMenu, { onChoose: vi.fn() });
     const menu = screen.getByRole('menu', { name: 'Files' });
     const rows = [...menu.children].map((row) =>
@@ -43,31 +46,22 @@ describe('FilesMenu', () => {
     );
 
     expect(rows).toEqual([
-      'New folder F7',
       'New file Shift+F4',
-      'Create symbolic link…',
+      'New folder F7',
+      '—',
       'Create hard link…',
+      'Create symbolic link…',
       '—',
-      'Open with… Ctrl+Enter',
-      'Rename F2',
-      'Multi-rename… Ctrl+M',
-      'Edit in built-in editor',
       'Change attributes…',
-      'Properties Alt+Enter',
       'Delete F8',
-      '—',
-      'Pack… Alt+F5',
-      'Extract… Alt+F9',
-      'Split file…',
-      'Combine files…',
+      'Edit in built-in editor',
+      'Multi-rename… Ctrl+M',
+      'Open with… Ctrl+Enter',
+      'Properties Alt+Enter',
+      'Rename F2',
       '—',
       'Create checksum file…',
       'Verify checksum file',
-      '—',
-      'Find files… Alt+F7',
-      'Compare files… Shift+F2',
-      'Compare folders',
-      'Synchronize folders…',
     ]);
   });
 
@@ -87,13 +81,6 @@ describe('FilesMenu', () => {
       'Change attributes…',
       'Create checksum file…',
       'Verify checksum file',
-      'Split file…',
-      'Combine files…',
-      'Find files…',
-      'Compare folders',
-      'Synchronize folders…',
-      'Pack…',
-      'Extract…',
     ];
     for (const name of names) {
       await fireEvent.click(screen.getByRole('menuitem', { name }));
@@ -111,13 +98,6 @@ describe('FilesMenu', () => {
       'attributes',
       'checksum',
       'verifyChecksum',
-      'split',
-      'combine',
-      'find',
-      'compare',
-      'synchronize',
-      'pack',
-      'extract',
     ]);
   });
 });

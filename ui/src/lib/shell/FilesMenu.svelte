@@ -6,40 +6,31 @@
   type Item = { action: FilesChoice; label: string };
 
   /**
-   * The menu's items in groups, a line between groups: make, change what is chosen, archives and pieces, checksums,
-   * then find and compare. A key shown next to an item (the keymap's) does the same without the menu.
+   * The menu's items in groups by what they do to the chosen item — make a new one, link to it, change it, check it —
+   * a line between groups, alphabetical within a group. (Archives and pieces are in the Archive menu; find and
+   * compare in Commands.) A key shown next to an item (the keymap's) does the same without the menu.
    */
   const GROUPS: readonly (readonly Item[])[] = [
     [
-      { action: 'newFolder', label: 'New folder' },
       { action: 'newFile', label: 'New file' },
-      { action: 'symlink', label: 'Create symbolic link…' },
+      { action: 'newFolder', label: 'New folder' },
+    ],
+    [
       { action: 'hardlink', label: 'Create hard link…' },
+      { action: 'symlink', label: 'Create symbolic link…' },
     ],
     [
-      { action: 'openWith', label: 'Open with…' },
-      { action: 'renameInline', label: 'Rename' },
-      { action: 'multiRename', label: 'Multi-rename…' },
-      { action: 'editBuiltin', label: 'Edit in built-in editor' },
       { action: 'attributes', label: 'Change attributes…' },
-      { action: 'properties', label: 'Properties' },
       { action: 'trash', label: 'Delete' },
-    ],
-    [
-      { action: 'pack', label: 'Pack…' },
-      { action: 'extract', label: 'Extract…' },
-      { action: 'split', label: 'Split file…' },
-      { action: 'combine', label: 'Combine files…' },
+      { action: 'editBuiltin', label: 'Edit in built-in editor' },
+      { action: 'multiRename', label: 'Multi-rename…' },
+      { action: 'openWith', label: 'Open with…' },
+      { action: 'properties', label: 'Properties' },
+      { action: 'renameInline', label: 'Rename' },
     ],
     [
       { action: 'checksum', label: 'Create checksum file…' },
       { action: 'verifyChecksum', label: 'Verify checksum file' },
-    ],
-    [
-      { action: 'find', label: 'Find files…' },
-      { action: 'compareFiles', label: 'Compare files…' },
-      { action: 'compare', label: 'Compare folders' },
-      { action: 'synchronize', label: 'Synchronize folders…' },
     ],
   ];
 

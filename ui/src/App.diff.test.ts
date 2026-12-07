@@ -85,12 +85,12 @@ describe('Shift+F2', () => {
   });
 });
 
-describe('Files, Compare files…', () => {
+describe('Commands, Compare files…', () => {
   it('is in the menu with its key, and does the same as the key', async () => {
     const backend = await shown();
     await selectTwo();
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Commands' }));
     const item = screen.getByRole('menuitem', { name: 'Compare files…' });
     expect(item).toHaveAttribute('aria-keyshortcuts', 'Shift+F2');
     await fireEvent.click(item);
