@@ -57,20 +57,25 @@ fn a_hard_link_to_the_settings_saved_through_is_the_settings_file_and_must_be_va
     let revision = open_text(&editor, &path, "link").revision;
 
     // Not settings: refused, and the file is left alone.
-    let refused = block_on(editor.save(path.clone(), "link".to_owned(), "not json".to_owned(), options(&revision)));
+    let refused = block_on(editor.save(
+        path.clone(),
+        "link".to_owned(),
+        "not json".to_owned(),
+        options(&revision),
+    ));
     assert_eq!(
         code_and_message(refused),
-        (
-            IpcErrorCode::InvalidInput,
-            "the settings file is not valid".to_owned()
-        )
+        (IpcErrorCode::InvalidInput, "the settings file is not valid".to_owned())
     );
     assert_eq!(fs::read(config.path().join(SETTINGS_FILE)).expect("read"), b"{}");
 
     // Valid settings: written through the link, so the settings file itself changes.
     let valid = r#"{"version":2,"editor":{"program":"code","args":["{file}"]}}"#;
     block_on(editor.save(path, "link".to_owned(), valid.to_owned(), options(&revision))).expect("saved");
-    assert_eq!(fs::read(config.path().join(SETTINGS_FILE)).expect("read"), valid.as_bytes());
+    assert_eq!(
+        fs::read(config.path().join(SETTINGS_FILE)).expect("read"),
+        valid.as_bytes()
+    );
 }
 
 #[test]
