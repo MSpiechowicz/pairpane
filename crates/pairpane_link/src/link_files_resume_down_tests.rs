@@ -39,9 +39,21 @@ async fn begun(site: Arc<dyn RemoteFs>) -> (Box<dyn RemoteReader>, Vec<u8>) {
     .await
 }
 
-/// The owner closes the connections of the viewer, which stays paired and may connect again.
-fn cut(rig: &Rig) {
-    rig.owner.link.ctx.unpaired.send(rig.viewer.id()).unwrap();
+/// The owner closes the connections of the viewer, which stays paired and may connect again. It waits until a
+/// connection of the viewer is served: after a cut the viewer connects again only when it reads past what it had, and a
+/// fast reader may still be on that (nothing would be cut then).
+async fn cut(rig: &Rig) {
+    let unpaired = &rig.owner.link.ctx.unpaired;
+    let started = Instant::now();
+    while unpaired.receiver_count() == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "no connection of the viewer to cut"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    unpaired.send(rig.viewer.id()).unwrap();
 }
 
 /// Replaces the file with another by a rename, so the reads that are under way go on with the old one, with the time `at`.
@@ -87,7 +99,7 @@ async fn a_download_whose_connection_is_cut_goes_on_and_is_the_file() {
     let content = share_big(&rig);
     let (reader, mut all) = begun(rig.fs()).await;
 
-    cut(&rig);
+    cut(&rig).await;
     let (rest, meta) = on_thread(move || {
         let mut reader = reader;
 
@@ -107,7 +119,7 @@ async fn a_download_that_is_cut_twice_still_ends_with_the_whole_file() {
     let (mut reader, mut all) = begun(rig.fs()).await;
 
     for _ in 0..2 {
-        cut(&rig);
+        cut(&rig).await;
         (reader, all) = on_thread(move || {
             let (mut buf, never) = (vec![0u8; 100_000], AtomicBool::new(false));
             let target = all.len() + (3 << 20);
@@ -132,7 +144,7 @@ async fn assert_not_joined(rig: &Rig, new: &[u8], at: Option<SystemTime>) {
     let (reader, _) = begun(rig.fs()).await;
 
     replace(rig, new, at);
-    cut(rig);
+    cut(rig).await;
     let error = failed(reader).await;
 
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -246,7 +258,7 @@ async fn a_cancel_during_the_wait_leaves_the_read_lost_and_a_later_read_goes_on_
 
     // The device answers nothing for now, and the connection is cut.
     hooks.stall.store(true, Ordering::Relaxed);
-    cut(&rig);
+    cut(&rig).await;
     let cancel = Arc::new(AtomicBool::new(false));
     let waiting = read_on(reader, Arc::clone(&cancel));
     tokio::time::sleep(Duration::from_millis(1_500)).await;
@@ -275,7 +287,7 @@ async fn a_device_that_is_busy_for_a_while_after_the_loss_is_tried_again_and_the
     // Opening a file waits for a disk that hangs, and the device answers `busy` after 200 ms.
     hooks.blocking_wait_ms.store(200, Ordering::Relaxed);
     hooks.hang_files.store(true, Ordering::Relaxed);
-    cut(&rig);
+    cut(&rig).await;
     let waiting = read_on(reader, Arc::new(AtomicBool::new(false)));
     tokio::time::sleep(Duration::from_millis(1_500)).await;
     assert!(
