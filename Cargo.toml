@@ -6,7 +6,7 @@ resolver = "3"
 members = ["crates/pairpane_core", "crates/pairpane_link", "crates/pairpane_remote", "crates/pairpane_plugins", "src-tauri"]
 
 [workspace.package]
-version = "0.51.0"
+version = "0.52.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/MSpiechowicz/pairpane"
@@ -271,7 +271,7 @@ tempfile = "3.27.0"
 # a component needs: the runtime, the Cranelift compiler (native code, never the Pulley interpreter), the component model
 # and `std`. No WASI, no cache, no threads, no async, no GC, no pooling allocator, no parallel compilation, no profiling,
 # no backtrace symbolication (`addr2line`, `demangle`), no core dumps and no text format (`wat`).
-wasmtime = { version = "48.0.10", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
+wasmtime = { version = "48.0.11", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 # Test only (pairpane_plugins): builds the test plugins from WebAssembly text into components, on the wasm-tools line
 # Wasmtime 48 itself uses (0.254).
 wat = "~1.254.2"

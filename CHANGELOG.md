@@ -1,3 +1,10 @@
+# [0.52.0](https://github.com/MSpiechowicz/pairpane/compare/v0.51.0...v0.52.0) (2026-12-04)
+
+
+### Features
+
+* **plugins:** archive-format plugins read archives as read-only panes (#30 part 3) (#113) ([1945f81](https://github.com/MSpiechowicz/pairpane/commit/1945f8139371f668a65da552734529d2b8bf8b6b)), closes [#30](https://github.com/MSpiechowicz/pairpane/issues/30) [#30](https://github.com/MSpiechowicz/pairpane/issues/30)
+
 # [0.51.0](https://github.com/MSpiechowicz/pairpane/compare/v0.50.0...v0.51.0) (2026-12-04)
 
 
