@@ -62,6 +62,25 @@ describe('Comparison', () => {
     expect(say).toHaveBeenCalledWith('A folder could not be listed.', true);
   });
 
+  it('says that both panes show the same folder as a hint, not a failure', async () => {
+    const backend = fakeBackend();
+    const tabs = { left: new PaneTabs(backend.ipc, 'left'), right: new PaneTabs(backend.ipc, 'right') };
+    await tabs.left.view.listing.open('/same');
+    arrive(backend.opens.at(-1)!, '/same', [entry('a')]);
+    await tabs.right.view.listing.open('/same');
+    arrive(backend.opens.at(-1)!, '/same', [entry('a')]);
+    const say = vi.fn();
+    const comparison = new Comparison(compareBackend().ipc, tabs, say, () => false);
+
+    comparison.quick();
+    comparison.synchronize();
+
+    expect(say.mock.calls).toEqual([
+      ['Both panes show the same folder.', false],
+      ['Both panes show the same folder.', false],
+    ]);
+  });
+
   it('opens the dialog on the folders of the panes, with hidden as the app has it', async () => {
     const { tabs, say, scans } = await panes();
     const comparison = new Comparison(scans.ipc, tabs, say, () => true);

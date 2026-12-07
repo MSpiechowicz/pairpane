@@ -89,9 +89,30 @@ describe('Toast', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('shows a failure in the danger colour', () => {
+  it('marks a failure by its icon and edge, and keeps the text in the normal colour', () => {
     show({ error: true });
+    const card = screen.getByRole('region', { name: 'Notice' });
 
-    expect(screen.getByText('Moved “a.pdf” to the Trash.')).toHaveClass('text-danger');
+    expect(card).toHaveClass('error');
+    expect(card.querySelector('.icon')).toHaveTextContent('!');
+    expect(screen.getByText('Moved “a.pdf” to the Trash.')).not.toHaveClass('text-danger');
+  });
+
+  it('a notice that is not a failure has the info icon', () => {
+    show();
+    const card = screen.getByRole('region', { name: 'Notice' });
+
+    expect(card).not.toHaveClass('error');
+    expect(card.querySelector('.icon')).toHaveTextContent('i');
+  });
+
+  it('the bar of the time left stops while the card waits', async () => {
+    show();
+    const card = screen.getByRole('region', { name: 'Notice' });
+    const life = card.querySelector('.life');
+
+    expect(life).not.toHaveClass('paused');
+    await fireEvent.mouseEnter(card);
+    expect(life).toHaveClass('paused');
   });
 });

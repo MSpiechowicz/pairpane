@@ -22,6 +22,9 @@ function rootOf(view: PaneView): CompareRoot | undefined {
   return path === undefined ? undefined : { kind: 'folder', path };
 }
 
+/** A refusal that is a hint (change one pane's folder), not a failure: its notice is not shown as an error. */
+const SAME_FOLDER = 'Both panes show the same folder.';
+
 /** Why the two panes cannot be compared, or `undefined` when they can. */
 function refusal(left: PaneView, right: PaneView): string | undefined {
   if (left.listing.remote !== undefined || right.listing.remote !== undefined) {
@@ -40,7 +43,7 @@ function refusal(left: PaneView, right: PaneView): string | undefined {
     return 'A folder could not be listed.';
   }
 
-  return left.listing.location === right.listing.location ? 'Both panes show the same folder.' : undefined;
+  return left.listing.location === right.listing.location ? SAME_FOLDER : undefined;
 }
 
 /**
@@ -81,7 +84,7 @@ export class Comparison {
     const { left, right } = { left: this.#panes.left.view, right: this.#panes.right.view };
     const refused = refusal(left, right);
     if (refused !== undefined) {
-      this.#say(refused, true);
+      this.#say(refused, refused !== SAME_FOLDER);
       return;
     }
 
@@ -100,7 +103,7 @@ export class Comparison {
     const roots = { left: rootOf(left), right: rootOf(right) };
 
     if (refused !== undefined) {
-      this.#say(refused, true);
+      this.#say(refused, refused !== SAME_FOLDER);
     } else if (roots.left === undefined || roots.right === undefined) {
       this.#say('Wait until the folders have been listed.', true);
     } else {
