@@ -11,6 +11,6 @@ export const DIALOG_OF = {
 } as const satisfies Partial<Record<CommandId, ShellDialog>>;
 
 /** Whether the palette command `id` opens a dialog of the Settings menu. */
-export function opensDialog(id: CommandId): id is keyof typeof DIALOG_OF {
+export function opensDialog(id: string): id is keyof typeof DIALOG_OF {
   return Object.hasOwn(DIALOG_OF, id);
 }

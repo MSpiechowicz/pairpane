@@ -49,7 +49,9 @@
   import { keymap } from '$lib/shell/keymap.svelte';
   import { switchesPane } from '$lib/shell/switchPane';
   import { type ActionContext, runAction } from '$lib/shell/actions';
+  import type { MenuCommand } from '$lib/shell/topMenus';
   import { isAction } from '$lib/palette/commands';
+  import { isPaneCommand, runPaneCommand } from '$lib/panes/marking';
   import Palette from '$lib/palette/Palette.svelte';
   import { namesOf, recentFolders } from '$lib/palette/sources';
   import { Palette as PaletteModel, type PaletteItem } from '$lib/palette/model.svelte';
@@ -265,24 +267,33 @@
       void clipboard.send(item.device);
     } else if (item.kind === 'site') {
       void remote.connectSaved(item.site);
-    } else if (item.id === 'toggleHidden') {
-      toggleHidden();
-    } else if (item.id === 'connectSftp') {
-      void remote.show();
-    } else if (item.id === 'disconnectSftp') {
-      void remote.disconnect(panes[active]);
-    } else if (item.id === 'editSettings') {
-      editSettings();
-    } else if (opensDialog(item.id)) {
-      dialog = DIALOG_OF[item.id];
-    } else if (item.id === 'quit') {
-      exit();
-    } else if (item.id === 'checkUpdates') {
-      void updates.check(true);
-    } else if (isAction(item.id)) {
-      runAction(item.id, actions);
     } else {
-      chooseFile(item.id);
+      runCommand(item.id);
+    }
+  }
+
+  /** A command of the palette or of a top-bar menu. */
+  function runCommand(id: MenuCommand) {
+    if (id === 'toggleHidden') {
+      toggleHidden();
+    } else if (id === 'connectSftp') {
+      void remote.show();
+    } else if (id === 'disconnectSftp') {
+      void remote.disconnect(panes[active]);
+    } else if (id === 'editSettings') {
+      editSettings();
+    } else if (opensDialog(id)) {
+      dialog = DIALOG_OF[id];
+    } else if (id === 'quit') {
+      exit();
+    } else if (id === 'checkUpdates') {
+      void updates.check(true);
+    } else if (isPaneCommand(id)) {
+      runPaneCommand(id, panes[active].view);
+    } else if (isAction(id)) {
+      runAction(id, actions);
+    } else {
+      chooseFile(id);
     }
   }
 
@@ -362,11 +373,7 @@
     showHidden={preferences.value.showHidden}
     layout={panes[active].view.layout}
     onLayout={(layout) => (panes[active].view.layout = layout)}
-    onCheckForUpdates={() => void updates.check(true)}
-    onDialog={(shown) => (dialog = shown)}
-    onEditSettings={editSettings}
-    onQuit={exit}
-    onToggleHidden={toggleHidden}
+    onCommand={runCommand}
     onFiles={chooseFile}
     onFind={find}
     onCompare={() => comparison.quick()}

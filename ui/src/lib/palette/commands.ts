@@ -14,7 +14,13 @@ export type CommandId =
   | 'connectSftp'
   | 'disconnectSftp'
   | 'checkUpdates'
-  | 'quit';
+  | 'quit'
+  | 'selectAll'
+  | 'unselectAll'
+  | 'invertSelection'
+  | 'selectPattern'
+  | 'unselectPattern'
+  | 'measureFolders';
 
 /** Every command, by the name the palette shows. */
 export const COMMANDS: readonly { id: CommandId; label: string }[] = [
@@ -68,6 +74,12 @@ export const COMMANDS: readonly { id: CommandId; label: string }[] = [
   { id: 'sendClipboard', label: 'Send clipboard to a device…' },
   { id: 'connectSftp', label: 'Connect to server…' },
   { id: 'disconnectSftp', label: 'Disconnect from the server' },
+  { id: 'selectAll', label: 'Select all' },
+  { id: 'unselectAll', label: 'Unselect all' },
+  { id: 'invertSelection', label: 'Invert selection' },
+  { id: 'selectPattern', label: 'Select by pattern…' },
+  { id: 'unselectPattern', label: 'Unselect by pattern…' },
+  { id: 'measureFolders', label: 'Calculate folder sizes' },
   { id: 'checkUpdates', label: 'Check for updates' },
   { id: 'quit', label: 'Quit Pairpane' },
 ];
