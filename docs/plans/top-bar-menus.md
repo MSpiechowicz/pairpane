@@ -66,32 +66,32 @@ All frontend. Do them in order (A → B → C); they share the TopBar/App interf
 
 ### A. Command layer
 
-- [ ] **A1** `ui/src/lib/palette/commands.ts`:
+- [x] **A1** `ui/src/lib/palette/commands.ts`:
   - Add `'selectAll' | 'unselectAll' | 'invertSelection' | 'selectPattern' | 'unselectPattern' | 'measureFolders'` to `CommandId`.
   - Add `COMMANDS` entries: "Select all", "Unselect all", "Invert selection", "Select by pattern…", "Unselect by pattern…", "Calculate folder sizes".
-- [ ] **A2** New `ui/src/lib/panes/marking.ts` (or extend `ui/src/lib/shell/actions.ts`):
+- [x] **A2** New `ui/src/lib/panes/marking.ts` (or extend `ui/src/lib/shell/actions.ts`):
   - `type PaneCommand` (the six ids above) and `isPaneCommand(id)`.
   - `runPaneCommand(id, view)`, mapping to `selectAll()`, `select([])`, `invert()`, `beginMask('select' | 'deselect')` and `measureFolders(view)`.
   - `measureFolders(view)`: the row loop described under Constraints.
-- [ ] **A3** `ui/src/App.svelte`:
+- [x] **A3** `ui/src/App.svelte`:
   - Split the command part of `takePicked` (from `toggleHidden` onward) into `runCommand(id)`, with an `isPaneCommand → runPaneCommand(id, panes[active].view)` branch before the `isAction` and `chooseFile` fallbacks.
   - On `<TopBar>`, replace `onCheckForUpdates`, `onDialog`, `onEditSettings`, `onQuit` and `onToggleHidden` with `onCommand={runCommand}`.
   - Keep `onFiles`, `onFind`, `onCompare` and `onSync`: `⇆ Compare` calls `comparison.quick()`, which is not `run('compare')`.
 
 ### B. Menu components
 
-- [ ] **B1** New `ui/src/lib/shell/topMenus.ts`:
+- [x] **B1** New `ui/src/lib/shell/topMenus.ts`:
   - `MARK_ITEMS`, `COMMANDS_ITEMS` and `NET_ITEMS`, each of type `readonly { id; label; keys? }[]`.
   - Mark's keys are fixed: `Ctrl+A`, `*`, `+`, `-`. For `+`, show only the `kbd` text, not `aria-keyshortcuts`, because "+" is the separator in that attribute.
   - Mark's Compare folders uses id `'compare'`.
   - Commands: `terminal`, `palette`, `hotlist`, `transfers`, `flatView`, `find`, `measureFolders`.
     - `'palette'` is excluded from `CommandId`, so widen the item type or handle it with `runAction('palette', actions)`.
   - Net: `connectSftp`, `disconnectSftp`, `devices`, `sendClipboard`.
-- [ ] **B2** New `ui/src/lib/shell/CommandMenu.svelte`:
+- [x] **B2** New `ui/src/lib/shell/CommandMenu.svelte`:
   - A generic version of the FilesMenu markup: props `label`, `items`, `onChoose(id)`.
   - `role="menu"`; each item's keys are `item.keys ?? keysFor(item.id)`.
   - Reuse `.popup` / `.popup-item`. Don't copy FilesMenu, or jscpd (`bun run dup`) will flag it.
-- [ ] **B3** `ui/src/lib/shell/TopBar.svelte`:
+- [x] **B3** `ui/src/lib/shell/TopBar.svelte`:
   - Extend `Popup` with `'mark' | 'commands' | 'net'`.
   - Delete `MENUS` and the placeholder `{#each}`, and render the three popups between Files and View, with the `.wide-only` class.
   - Add an `onCommand` prop and a `choose(id)` that closes the menu first.
@@ -101,22 +101,22 @@ All frontend. Do them in order (A → B → C); they share the TopBar/App interf
 
 ### C. Tests (vitest, in the style of `FilesMenu.test.ts` and `App.tools.test.ts`)
 
-- [ ] **C1** `ui/src/lib/shell/CommandMenu.test.ts`:
+- [x] **C1** `ui/src/lib/shell/CommandMenu.test.ts`:
   - Renders the three item lists.
   - Checks the menu names, items and `aria-keyshortcuts`: Find files… `Alt+F7`, Flat view `Ctrl+B`, Send clipboard `Ctrl+Shift+Y`, Select all `Ctrl+A`.
   - Clicking every item reports the ids in order.
-- [ ] **C2** `ui/src/lib/panes/marking.test.ts`, set up like `view.test.ts`:
+- [x] **C2** `ui/src/lib/panes/marking.test.ts`, set up like `view.test.ts`:
   - `measureFolders` queues only folders, in display order, never `..`, and nothing on a remote pane.
   - Unselect all also clears a selection the filter hides.
   - The pattern commands set `maskMode`.
-- [ ] **C3** `ui/src/App.menus.test.ts`, using `appShown`, `listbox` and `key` from `ui/tests/app.ts`. The left pane has `a.pdf`, `b.txt` and `sub`. Cases:
+- [x] **C3** `ui/src/App.menus.test.ts`, using `appShown`, `listbox` and `key` from `ui/tests/app.ts`. The left pane has `a.pdf`, `b.txt` and `sub`. Cases:
   - Mark ▸ Select all selects every option and Unselect all clears them; the menu closes.
   - Mark ▸ Select by pattern… shows the "Select:" input focused; typing `*.txt` and pressing Enter selects only `b.txt`.
   - Palette ▸ Select by pattern… keeps the prompt open (see Risk 1).
   - Σ Sizes and Commands ▸ Calculate folder sizes send `pane_folder_size` with `{ pane: 'left', path: '/left', name: 'sub' }`.
   - Net ▸ Disconnect on a local pane shows the notice, and Net ▸ Connect to server… opens the connect dialog.
   - Commands ▸ Transfers toggles the panel.
-- [ ] **C4** Run the existing Settings-menu and Hidden tests (`ui/src/App.settings.test.ts` and others) unchanged, to confirm the `onCommand` change kept their behaviour.
+- [x] **C4** Run the existing Settings-menu and Hidden tests (`ui/src/App.settings.test.ts` and others) unchanged, to confirm the `onCommand` change kept their behaviour.
 
 ### D. Dropdown row alignment (drive menu, hotlist)
 
@@ -217,19 +217,19 @@ Current design, `ui/src/lib/shell/Toast.svelte`, shown from `App.svelte` in `.fl
 - There is no icon or kind marker, and nothing shows that the card closes by itself after 8s.
 
 Target design (default; can be mocked up first, see G5):
-- [ ] **G1** Compact single row:
+- [x] **G1** Compact single row:
   - a small kind icon on the left (info ⓘ / success ✓ / error !)
   - the message (normal text colour, wrapping up to ~3 lines)
   - an icon-only close button `×` (`aria-label="Close"`, 24px) on the right
   - Undo as a text-style accent button next to the message, not a boxed `.btn`.
   - Padding about 10px 12px; width `min(360px, calc(100vw - 24px))`.
-- [ ] **G2** Kinds, not a red text:
+- [x] **G2** Kinds, not a red text:
   - Replace `error: boolean` with `kind: 'info' | 'success' | 'error'`, or keep `error` and add `info`.
   - Error: a red icon and a thin left accent (`border-left: 3px solid var(--danger)`), text stays `--text`.
   - Info: an accent-coloured icon.
   - Update `files.say(...)` call sites that pass `error = true` for hints, starting with the compare "same folder" message (`compare/controller.svelte.ts`), which becomes info.
-- [ ] **G3** A thin time bar along the bottom edge for the 8s lifetime. It pauses with the clock on hover or focus (CSS animation with `animation-play-state: paused`), and is hidden under `prefers-reduced-motion`.
-- [ ] **G4** Keep behaviour and accessibility:
+- [x] **G3** A thin time bar along the bottom edge for the 8s lifetime. It pauses with the clock on hover or focus (CSS animation with `animation-play-state: paused`), and is hidden under `prefers-reduced-motion`.
+- [x] **G4** Keep behaviour and accessibility:
   - `aria-live="polite"`, `aria-label="Notice"`.
   - Undo never takes focus.
   - Names written out by `displayName`.
@@ -240,20 +240,60 @@ Target design (default; can be mocked up first, see G5):
 
 G does not depend on A–F.
 
-### H. Enter on a file does nothing
+### H. Enter opens a file, with a program chosen per file type
 
-Enter (and double click) only opens `..`, folders and archives. On any other file it is a no-op: see `PaneView.opens` and `open` in `ui/src/lib/panes/view.svelte.ts` and `keys.ts`. Users expect Enter to open the file.
+Enter (and double click) only opens `..`, folders and archives. On any other file it does nothing (`PaneView.opens` / `open` in `ui/src/lib/panes/view.svelte.ts`, `keys.ts`).
 
-- [ ] **H1** Enter on a plain file opens it with the system's default app for its type, via the AppImage-safe helper from F1. Programs and scripts are never run: reuse the check `ops_mkfile` makes before opening.
-- [ ] **H2** Shift+Enter (or a setting) opens it in the configured editor instead, as F4 does.
-- [ ] **H3** Show a notice when nothing can open it.
-- [ ] **H4** Tests:
-  - Enter on a file calls the open command.
-  - Enter on an executable does not run it.
-  - Enter on a folder or archive is unchanged.
-- [ ] **H5** Update `docs/settings.md` and the keymap dialog text.
+**Requirement (user, 2026-12-07):** the user must be able to say which program opens which kind of file: `.json` in Zed, `.pdf` in a PDF editor they have, and so on. The system default applies only where they set nothing.
 
-Depends on F1 (the helper).
+The settings today:
+- `crates/pairpane_core/src/settings.rs` has one `editor: { program, args }`, the program F4 starts for every file.
+- `Settings` is `#[serde(deny_unknown_fields)]`, so a new key makes **older** versions of Pairpane call the file "not valid". Bump `version` and keep the reader tolerant of the old form, as the saved-sites file does with `"version": 2`.
+
+Proposed settings (defaults; to confirm before H starts):
+
+```json
+{
+  "version": 2,
+  "editor": { "program": "zeditor", "args": ["{file}"] },
+  "open": [
+    { "types": ["json", "md", "toml"], "program": "zeditor", "args": ["{file}"] },
+    { "types": ["pdf"], "program": "okular", "args": ["--", "{file}"] }
+  ]
+}
+```
+
+- `open` is a list of rules, matched by extension, case-insensitive, without the dot. The first rule that matches wins. `"*"` may be used as a catch-all.
+- With no matching rule, Enter uses the system's default program for the type: the AppImage-safe `open_path` from F1, `xdg-open` on Linux.
+- `editor` (F4) stays as it is. **Open question:** should F4 also follow `open` per type, or stay "the one editor"? Default: F4 stays one editor, Enter follows `open`.
+
+Tasks:
+- [ ] **H1** Settings:
+  - `open: Vec<OpenRule { types, program, args }>` in `settings.rs`, reusing `argv` (`{file}` substitution) and the program checks of `ExternalEditor`.
+  - `version` 2, still reading version 1 files.
+  - Tests in `settings/tests.rs`: matching order, case, catch-all, a bad rule refused with a clear message.
+- [ ] **H2** Launch: one backend command, e.g. `file_open(pane, name)`.
+  - It picks the rule and starts the program like the external editor: `apply_appimage_env`, stdio null, reaped.
+  - Each program+args is approved once per run. Reuse `edit/approval.rs`, so a settings file changed behind the user's back cannot start something silently.
+  - Without a rule it calls `open::open_path`.
+  - Programs and scripts are never run by Enter: reuse the check `ops_mkfile` makes, and offer F3/F4 instead.
+  - Remote, device and archive panes: download to a temp copy first, as F3 does, or refuse with a notice. Decide in the plan step.
+- [ ] **H3** UI:
+  - Enter or double click on a plain file calls `file_open`.
+  - Shift+Enter opens in the F4 editor.
+  - A notice when nothing could open it.
+  - Folders and archives are unchanged.
+- [ ] **H4** Optional "Open with…" (a file's context or Files menu): list the programs the system offers for the type (`.desktop` entries for the MIME type on Linux), plus "Always use for .ext", which writes a rule to `open`.
+  - Pairpane never writes `settings.json` today (`docs/settings.md`), so this needs a decision; without it, H ships with settings-file rules only.
+- [ ] **H5** `docs/settings.md`: the `open` rules, with examples (Zed for JSON, a PDF program, a catch-all) and the approval prompt. Keymap dialog text for Enter / Shift+Enter.
+- [ ] **H6** Tests:
+  - Enter on a file sends `file_open`.
+  - An executable is not run.
+  - A rule beats the system default.
+  - Folder and archive behaviour unchanged.
+  - The AppImage env is cleaned for rule programs too (unit test like `xdg_open_is_given_the_path_as_its_only_argument`).
+
+Depends on F1 (done). Before coding, settle: F4 per type or not, H4 in or out, and how remote panes behave.
 
 ## Verification
 
