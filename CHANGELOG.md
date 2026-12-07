@@ -1,3 +1,11 @@
+## [0.52.1](https://github.com/MSpiechowicz/pairpane/compare/v0.52.0...v0.52.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update wasmtime to 48.0.11 for 14 security advisories (#115) ([eab3cf1](https://github.com/MSpiechowicz/pairpane/commit/eab3cf14bcdfbf17434d57e96cc925718329f396))
+* **linux:** start opened files and the external editor without the AppImage's environment (#114) ([9b6cc77](https://github.com/MSpiechowicz/pairpane/commit/9b6cc77df54281c38a38d316a5dcedf06b6d075c))
+
 # [0.52.0](https://github.com/MSpiechowicz/pairpane/compare/v0.51.0...v0.52.0) (2026-12-04)
 
 
