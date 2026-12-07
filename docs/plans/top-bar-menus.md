@@ -155,14 +155,14 @@ Current code, in `ui/src/lib/shell/CommandOutput.svelte` and rendered inside `Do
 - The panel spans the whole window width over both panes. It is not aligned with the command-line field it belongs to.
 
 - [ ] **E1** Reproduce first in `bun run dev`. Run a short command, a long-output command and a refused one, at a few window sizes and with the Transfers panel open. Note where the panel lands each time, and confirm which of the causes above (or another) makes it jump.
-- [ ] **E2** Anchor the panel to the dock itself: `bottom: calc(100% + 4px)` instead of `48px`.
-- [ ] **E3** Give it a stable size:
+- [x] **E2** Anchor the panel to the dock itself: `bottom: calc(100% + 4px)` instead of `48px`.
+- [x] **E3** Give it a stable size:
   - a fixed height (e.g. `min(320px, 45vh)`) rather than one that grows, so the top edge doesn't move while output arrives
   - or, if a growing panel is preferred, keep growing but never shrink while a command is shown.
-- [ ] **E4** Leave out the empty `<pre>` when there is no output and the status is `failed`, so a refused command shows just its header and note.
-- [ ] **E5** Decide the horizontal extent: full width (as now) or aligned to the command-line field (`.shell` in `Dock.svelte`). Default: keep full width.
-- [ ] **E6** Check stacking against the other floating layers: `.floats` in `App.svelte`, the Transfers panel and toasts. The panel uses `z-index: 20`; top-bar popups use 30.
-- [ ] **E7** Tests in `ui/src/lib/shell/Dock.test.ts`:
+- [x] **E4** Leave out the empty `<pre>` when there is no output and the status is `failed`, so a refused command shows just its header and note.
+- [x] **E5** Decide the horizontal extent: full width (as now) or aligned to the command-line field (`.shell` in `Dock.svelte`). Default: keep full width.
+- [x] **E6** Check stacking against the other floating layers: `.floats` in `App.svelte`, the Transfers panel and toasts. The panel uses `z-index: 20`; top-bar popups use 30.
+- [x] **E7** Tests in `ui/src/lib/shell/Dock.test.ts`:
   - a failed command renders no `.text` block
   - the panel is still found by `aria-label="Command output"`.
   - Then `bun run check`.
