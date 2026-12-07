@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ShellEvent } from '$lib/ipc/bindings/ShellEvent';
-import type { Transport } from '$lib/ipc/transport';
+import { IpcFailure, type Transport } from '$lib/ipc/transport';
 
 import { CommandLine } from './command-line.svelte';
 import Dock from './Dock.svelte';
@@ -109,6 +109,33 @@ describe('the command line of the dock', () => {
 
     await fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.queryByRole('region', { name: 'Command output' })).not.toBeInTheDocument();
+  });
+
+  it('a command that was not run shows its header and why, with no empty output area', async () => {
+    const invoke = vi.fn(() => Promise.reject(new IpcFailure({ code: 'invalidInput', message: 'the command line was not allowed' })));
+    const commandLine = new CommandLine({ invoke } as unknown as Transport, () => ({ folder: '/home/ann' }), vi.fn());
+    render(Dock, { commandLine });
+    const input = screen.getByRole('textbox', { name: 'Shell command' });
+
+    await fireEvent.input(input, { target: { value: 'ls -l' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+
+    const output = await screen.findByRole('region', { name: 'Command output' });
+    await vi.waitFor(() => expect(output).toHaveTextContent('Not run'));
+    expect(output).toHaveTextContent('the command line was not allowed');
+    expect(output.querySelector('pre')).toBeNull();
+    expect(output).not.toHaveClass('sized');
+  });
+
+  it('a command with output keeps one height while it comes in', async () => {
+    const { sinks, input } = withLine();
+    await fireEvent.input(input, { target: { value: 'ls' } });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await vi.waitFor(() => expect(sinks).toHaveLength(1));
+
+    const output = await screen.findByRole('region', { name: 'Command output' });
+    expect(output).toHaveClass('sized');
+    expect(output.querySelector('pre')).not.toBeNull();
   });
 
   it('brings back the lines run with the arrow keys', async () => {
