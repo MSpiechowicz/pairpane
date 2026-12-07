@@ -35,6 +35,41 @@ describe('FilesMenu', () => {
     expect(onChoose).toHaveBeenCalledWith('editBuiltin');
   });
 
+  it('groups the items, a line between groups, in the order of the work', () => {
+    render(FilesMenu, { onChoose: vi.fn() });
+    const menu = screen.getByRole('menu', { name: 'Files' });
+    const rows = [...menu.children].map((row) =>
+      row.getAttribute('role') === 'separator' ? '—' : row.textContent?.replace(/\s+/g, ' ').trim(),
+    );
+
+    expect(rows).toEqual([
+      'New folder F7',
+      'New file Shift+F4',
+      'Create symbolic link…',
+      'Create hard link…',
+      '—',
+      'Rename F2',
+      'Multi-rename… Ctrl+M',
+      'Edit in built-in editor',
+      'Change attributes…',
+      'Properties Alt+Enter',
+      'Delete F8',
+      '—',
+      'Pack… Alt+F5',
+      'Extract… Alt+F9',
+      'Split file…',
+      'Combine files…',
+      '—',
+      'Create checksum file…',
+      'Verify checksum file',
+      '—',
+      'Find files… Alt+F7',
+      'Compare files… Shift+F2',
+      'Compare folders',
+      'Synchronize folders…',
+    ]);
+  });
+
   it('reports the action of the item that was clicked', async () => {
     const onChoose = vi.fn();
     render(FilesMenu, { onChoose });
