@@ -82,6 +82,25 @@ export class Editor {
     }
   }
 
+  /**
+   * Settings ▸ Edit Settings…: the settings file in this editor, which opens at once (the system's editor, which
+   * `settings_open` starts, is slow to come up). `null` from the backend is no config folder to keep settings in.
+   */
+  async openSettings() {
+    try {
+      const file = await this.#ipc.invoke('settings_file', undefined);
+      if (file === null) {
+        this.#hooks.say('There is no place to keep settings on this system.', true);
+        return;
+      }
+
+      const at = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'));
+      await this.open({ path: file.slice(0, at), name: file.slice(at + 1) }, { builtin: true });
+    } catch (error) {
+      this.#hooks.say(IpcFailure.from(error).message, true);
+    }
+  }
+
   /** Opens `target`: in the external editor unless `builtin` (or none is set up), else in the overlay. */
   async open(target: Target, { builtin }: { builtin: boolean }) {
     if (this.busy || this.#hooks.blocked?.() === true) {

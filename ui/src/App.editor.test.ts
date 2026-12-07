@@ -153,30 +153,44 @@ describe('Settings', () => {
     await fireEvent.click(screen.getByRole('menuitem', { name: 'Edit Settings…' }));
   };
 
-  it('Edit Settings asks the backend to open the settings file', async () => {
-    const backend = await shown();
+  it('Edit Settings opens the settings file in the built-in editor', async () => {
+    const backend = await shown({ settings_file: () => '/cfg/settings.json' });
 
     await choose();
 
-    expect(backend.sent('settings_open')).toHaveLength(1);
+    expect(await screen.findByRole('textbox', { name: 'Text of settings.json' })).toBeInTheDocument();
+    expect(backend.sent('settings_file')).toEqual([undefined]);
+    expect(backend.sent('edit_open')).toEqual([{ path: '/cfg', name: 'settings.json', encoding: null }]);
+    expect(backend.sent('settings_open')).toEqual([]);
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('is there on macOS too, without the update check the native menu has', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)');
-    const backend = await shown();
+    const backend = await shown({ settings_file: () => '/cfg/settings.json' });
 
     await choose();
 
-    expect(backend.sent('settings_open')).toHaveLength(1);
+    expect(await screen.findByRole('textbox', { name: 'Text of settings.json' })).toBeInTheDocument();
+    expect(backend.sent('edit_open')).toEqual([{ path: '/cfg', name: 'settings.json', encoding: null }]);
   });
 
-  it('shows why the file could not be opened', async () => {
-    await shown({ settings_open: refuse('process', 'the settings file could not be opened') });
+  it('shows why the settings file could not be read', async () => {
+    await shown({ settings_file: refuse('io', 'the settings file cannot be created') });
 
     await choose();
 
-    expect(await screen.findByText('the settings file could not be opened')).toBeInTheDocument();
+    expect(await screen.findByText('the settings file cannot be created')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Text of settings.json' })).not.toBeInTheDocument();
+  });
+
+  it('says when there is no place for settings on this system', async () => {
+    await shown({ settings_file: () => null });
+
+    await choose();
+
+    expect(await screen.findByText('There is no place to keep settings on this system.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Text of settings.json' })).not.toBeInTheDocument();
   });
 });
 

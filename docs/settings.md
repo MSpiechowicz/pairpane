@@ -3,8 +3,9 @@
 Pairpane reads a few settings from `settings.json` in its configuration folder (on Linux
 `~/.config/com.mspiechowicz.pairpane/`, on macOS `~/Library/Application Support/com.mspiechowicz.pairpane/`, on Windows
 `%APPDATA%\com.mspiechowicz.pairpane\`). **Settings > Edit Settings…**
-creates the file with the defaults if it is not there and opens it in your system's editor for JSON files. Pairpane
-writes it only when you choose **Open with…** and keep the choice (see below); it is read again every time it is needed, so a change applies at once.
+creates the file with the defaults if it is not there and opens it in Pairpane's built-in editor (saved there as UTF-8,
+and only when it is still valid settings). Pairpane also writes it when you choose **Open with…** and keep the choice
+(see below); it is read again every time it is needed, so a change applies at once.
 
 ```json
 {

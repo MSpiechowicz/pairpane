@@ -258,12 +258,33 @@ pub fn load_with_revision(path: &Path) -> io::Result<(Settings, u64)> {
     // Never 0, which is the revision of a missing file.
     let revision = hasher.finish() | 1;
 
-    let settings: Settings = serde_json::from_slice(&bytes).map_err(|error| {
+    // A byte order mark is not JSON, but an editor may have added one; it is not part of the settings.
+    let without_bom = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let settings: Settings = serde_json::from_slice(without_bom).map_err(|error| {
         tracing::debug!(%error, "the settings file cannot be read");
 
         invalid()
     })?;
 
+    Ok((validate(settings)?, revision))
+}
+
+/// Parses and checks settings text — what the built-in editor's save of the settings file goes through, so a buffer
+/// can never leave the file unreadable: the same rules and the same fixed texts as [`load_with_revision`], and never
+/// the parser's own words (they hold no path, but they are not ours).
+pub fn parse(text: &str) -> io::Result<Settings> {
+    let settings: Settings = serde_json::from_str(text).map_err(|error| {
+        tracing::debug!(%error, "the settings text cannot be read");
+
+        invalid()
+    })?;
+
+    validate(settings)
+}
+
+/// The checks every settings goes through, read from the file or typed in the editor: the version, the editor
+/// program, the open rules.
+fn validate(settings: Settings) -> io::Result<Settings> {
     if settings.version.is_some_and(|version| !matches!(version, 1 | 2)) {
         tracing::debug!("the settings file has another version");
 
@@ -281,7 +302,7 @@ pub fn load_with_revision(path: &Path) -> io::Result<(Settings, u64)> {
         return Err(refusal(io::ErrorKind::InvalidInput, problem));
     }
 
-    Ok((settings, revision))
+    Ok(settings)
 }
 
 /// The bytes of the settings file, or `None` when it is missing. A file of more than [`MAX_SETTINGS`], and one that is

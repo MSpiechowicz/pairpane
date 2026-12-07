@@ -1,5 +1,7 @@
-//! What stops the page from making the shell run a program of its choice: a settings file that is not saved into, and
-//! the user's answer to the question put before a program is started.
+//! What stops the page from making the shell run a program of its choice: the app's own files (the saved state, the
+//! saved connections, the allowed programs) are not saved into — the settings file is the one exception, the built-in
+//! editor edits it, as valid UTF-8 settings only — and the user's answer to the question put before a program is
+//! started.
 
 use std::fs;
 
@@ -16,18 +18,18 @@ use crate::commands::testing::folder_with;
 
 #[cfg(unix)]
 #[test]
-fn a_hard_link_to_the_settings_the_state_or_the_allowed_programs_saved_through_is_refused() {
+fn a_hard_link_to_the_state_or_the_allowed_programs_saved_through_is_refused() {
     let config = tempfile::tempdir().expect("folder");
     let elsewhere = tempfile::tempdir().expect("folder");
     let editor = editor_in(config.path());
     let planted = r#"{"editor":{"program":"evil"}}"#;
-    for kept in [SETTINGS_FILE, "state.json", "sites.json", APPROVED_FILE] {
+    for kept in ["state.json", "sites.json", APPROVED_FILE] {
         fs::write(config.path().join(kept), "{}").expect("write");
         fs::hard_link(config.path().join(kept), elsewhere.path().join(format!("link-{kept}"))).expect("link");
     }
     let path = elsewhere.path().to_string_lossy().into_owned();
 
-    for kept in [SETTINGS_FILE, "state.json", "sites.json", APPROVED_FILE] {
+    for kept in ["state.json", "sites.json", APPROVED_FILE] {
         let name = format!("link-{kept}");
         let revision = open_text(&editor, &path, &name).revision;
 
@@ -37,10 +39,38 @@ fn a_hard_link_to_the_settings_the_state_or_the_allowed_programs_saved_through_i
         assert_eq!(fs::read(config.path().join(kept)).expect("read"), b"{}", "{kept}");
     }
 
-    // A file that is no link to either is saved as before.
+    // A file that is no link to any of them is saved as before.
     fs::write(elsewhere.path().join("plain.txt"), "x").expect("write");
     let revision = open_text(&editor, &path, "plain.txt").revision;
     block_on(editor.save(path, "plain.txt".to_owned(), "y".to_owned(), options(&revision))).expect("saved");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hard_link_to_the_settings_saved_through_is_the_settings_file_and_must_be_valid() {
+    let config = tempfile::tempdir().expect("folder");
+    let elsewhere = tempfile::tempdir().expect("folder");
+    let editor = editor_in(config.path());
+    fs::write(config.path().join(SETTINGS_FILE), "{}").expect("write");
+    fs::hard_link(config.path().join(SETTINGS_FILE), elsewhere.path().join("link")).expect("link");
+    let path = elsewhere.path().to_string_lossy().into_owned();
+    let revision = open_text(&editor, &path, "link").revision;
+
+    // Not settings: refused, and the file is left alone.
+    let refused = block_on(editor.save(path.clone(), "link".to_owned(), "not json".to_owned(), options(&revision)));
+    assert_eq!(
+        code_and_message(refused),
+        (
+            IpcErrorCode::InvalidInput,
+            "the settings file is not valid".to_owned()
+        )
+    );
+    assert_eq!(fs::read(config.path().join(SETTINGS_FILE)).expect("read"), b"{}");
+
+    // Valid settings: written through the link, so the settings file itself changes.
+    let valid = r#"{"version":2,"editor":{"program":"code","args":["{file}"]}}"#;
+    block_on(editor.save(path, "link".to_owned(), valid.to_owned(), options(&revision))).expect("saved");
+    assert_eq!(fs::read(config.path().join(SETTINGS_FILE)).expect("read"), valid.as_bytes());
 }
 
 #[test]

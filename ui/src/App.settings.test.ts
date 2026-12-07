@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('$lib/ipc/client', () => ({ ipc: { invoke } }));
+vi.mock('$lib/editor/cm', () => import('../tests/editor'));
 
 import type { MenuCommand } from '$lib/ipc/bindings/MenuCommand';
 import type { Preferences } from '$lib/ipc/bindings/Preferences';
@@ -13,6 +14,7 @@ import { DEFAULT_PREFERENCES, preferences } from '$lib/shell/preferences.svelte'
 
 import App from './App.svelte';
 import { type Answers, appShown, appWorld, key, listbox, pane, withArchiveOnRight } from '../tests/app';
+import { editAnswers } from '../tests/editor';
 import { job } from '../tests/ops';
 import { entry } from '../tests/panes';
 
@@ -75,14 +77,17 @@ describe('opening the settings', () => {
     await vi.waitFor(() => expect(listbox('Left')).toHaveFocus());
   });
 
-  it('opens the settings file from its button, and closes', async () => {
-    const backend = await shown();
+  it('opens the settings file in the built-in editor from its button, and closes', async () => {
+    const backend = await shown({ ...editAnswers(), settings_file: () => '/cfg/settings.json' });
     await openFromMenu();
 
     await fireEvent.click(within(settings()).getByRole('button', { name: 'Edit settings file…' }));
 
-    expect(backend.sent('settings_open')).toHaveLength(1);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'Text of settings.json' })).toBeInTheDocument();
+    expect(backend.sent('settings_file')).toEqual([undefined]);
+    expect(backend.sent('edit_open')).toEqual([{ path: '/cfg', name: 'settings.json', encoding: null }]);
+    expect(backend.sent('settings_open')).toEqual([]);
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
   });
 });
 

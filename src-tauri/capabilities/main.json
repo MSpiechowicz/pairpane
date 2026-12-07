@@ -97,6 +97,7 @@
     "allow-approvals-forget",
     "allow-settings-open",
     "allow-settings-editor",
+    "allow-settings-file",
     "allow-editor-set-dirty",
     "allow-editor-close-ack",
     "allow-app-close-confirmed",

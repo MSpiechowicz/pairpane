@@ -203,6 +203,7 @@ export const commands = {
   approvals_forget: cmd<undefined, null>(),
   settings_open: cmd<undefined, null>(),
   settings_editor: cmd<undefined, EditorSetting | null>(),
+  settings_file: cmd<undefined, string | null>(),
   editor_set_dirty: cmd<{ dirty: boolean }, null>(),
   editor_close_ack: cmd<undefined, null>(),
   app_close_confirmed: cmd<undefined, null>(),

@@ -101,6 +101,7 @@ const COMMANDS: &[&str] = &[
     "approvals_forget",
     "settings_open",
     "settings_editor",
+    "settings_file",
     "editor_set_dirty",
     "editor_close_ack",
     "app_close_confirmed",

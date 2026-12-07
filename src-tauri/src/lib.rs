@@ -262,6 +262,7 @@ pub fn run() -> ExitCode {
             commands::edit::approvals_forget,
             commands::edit::settings_open,
             commands::edit::setting::settings_editor,
+            commands::edit::setting::settings_file,
             commands::devices::devices_open,
             commands::devices::devices_pair_begin,
             commands::devices::devices_pair_cancel,

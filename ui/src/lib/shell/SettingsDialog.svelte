@@ -24,7 +24,7 @@
     ipc?: Transport;
     /** The external editor the settings file names (`null`: the built-in editor), shown as it is: never changed here. */
     loadEditor?: () => Promise<EditorSetting | null>;
-    /** "Edit settings file…": the settings file opens in the system's editor for it. */
+    /** "Edit settings file…": the settings file opens in the built-in editor. */
     onEditSettings: () => void;
     onClose: () => void;
   } = $props();

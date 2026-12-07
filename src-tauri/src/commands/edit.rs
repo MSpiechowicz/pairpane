@@ -17,11 +17,12 @@
 //! - `edit_save` writes only a file that `edit_open` gave the page as text in this run ([`opened`]; a file that was
 //!   deleted since may be made again with `force`, a file never opened may not), so it is no way to write a file the user
 //!   did not open in the editor; it refuses a target in the app's config folder and one that is the same file as
-//!   `settings.json`, `state.json`, `sites.json` or `approved-programs.json` (a hard link to one, kept anywhere, is found
-//!   by device and inode), and the page never saves into `settings.json` (it is the user's file): `settings_open` only
-//!   creates it with the defaults when it is missing and hands it to the system's own program, and only when it is a plain
-//!   `.json` file. The one change the shell makes to it is the rule `file_open_with` adds (`open_with`), after the
-//!   program has been allowed.
+//!   `state.json`, `sites.json` or `approved-programs.json` (a hard link to one, kept anywhere, is found by device and
+//!   inode). The one file of the config folder it does write is `settings.json` — the built-in editor opens it there
+//!   (`settings_file`) and saves it only as valid UTF-8 settings, so a buffer can never leave the file unreadable — while
+//!   `settings_open` still only creates the file with the defaults when it is missing and hands it to the system's own
+//!   program, and only when it is a plain `.json` file. The one other change the shell makes to it is the rule
+//!   `file_open_with` adds (`open_with`), after the program has been allowed.
 //! - The first start of a program with an argument template that was not allowed yet is put to the user in a native
 //!   dialog of the shell ([`approval`]), which the page cannot call (no dialog permission is granted); a yes is kept for
 //!   good in a file whose entries carry a tag made with a key of the system keychain ([`approval_store`]), a pair that is
@@ -40,8 +41,8 @@ use pairpane_core::edit;
 use pairpane_core::model::{EditOpened, EditSaveOptions, EditSaved, ExternalEdit, IpcErrorCode};
 use pairpane_core::open_with::{Dirs, SystemTrust, Trust};
 use pairpane_core::ops::name_fits;
-use pairpane_core::settings::{self, SETTINGS_FILE};
-use pairpane_core::view::is_refusal;
+use pairpane_core::settings;
+use pairpane_core::view::{is_refusal, refusal};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -66,6 +67,8 @@ pub mod remote;
 #[cfg(test)]
 mod remote_tests;
 pub mod setting;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod tests;
 
@@ -166,8 +169,9 @@ impl Editor {
     }
 
     /// Writes `text` over the file `name` of the folder `path` as `options` say, on a blocking thread. Only a file that
-    /// was opened as text in this run is written (nothing is touched for another), and nothing in the config folder, nor
-    /// any file that is the settings or the saved state under another name.
+    /// was opened as text in this run is written (nothing is touched for another). The settings file itself may be
+    /// written — the built-in editor opens it there — but only as valid UTF-8 settings; everything else in the
+    /// config folder, and the saved state, the saved connections or the allowed programs under any name, is off limits.
     async fn save(
         &self,
         path: String,
@@ -177,12 +181,32 @@ impl Editor {
     ) -> CommandResult<EditSaved> {
         let folder = checked(path, &name)?;
         let config = self.config_dir();
+        let settings_file = self.settings.clone();
         let permit = begin(&self.threads, EDIT_THREADS)?;
         let opened = Arc::clone(&self.opened);
 
         let outcome = in_folder(permit, folder, move |actual| {
             if !opened::key(actual, &name).is_some_and(|file| opened.contains(&file)) {
                 return Ok(Outcome::NotOpened);
+            }
+
+            // The one file the page may save into the config folder is the settings file, by device and inode (so a
+            // hard link to it kept anywhere is the same file), and only as settings that still parse, in UTF-8: a
+            // buffer can never leave the file unreadable.
+            if settings_file
+                .as_deref()
+                .is_some_and(|file| edit::is_same_file(&actual.join(&name), file))
+            {
+                if !options.encoding.eq_ignore_ascii_case("utf-8") {
+                    return Err(refusal(
+                        io::ErrorKind::InvalidInput,
+                        "the settings file is saved as UTF-8",
+                    ));
+                }
+
+                settings::parse(&text)?;
+
+                return edit::save(actual, &name, &text, &options).map(Outcome::Saved);
             }
 
             if config.as_deref().is_some_and(|config| protected(actual, &name, config)) {
@@ -202,7 +226,7 @@ impl Editor {
             )),
             Outcome::Protected => Err(CommandError::new(
                 IpcErrorCode::Forbidden,
-                "the settings and the saved state are not saved into",
+                "the app's own files are not saved into",
             )),
         }
     }
@@ -337,8 +361,9 @@ fn inside(folder: &Path, config: &Path) -> bool {
     real(folder).starts_with(real(config))
 }
 
-/// Whether the file `name` of `folder` is off limits to a save: it is in the config folder, or it is the very file of
-/// the settings, the saved state, the saved connections or the allowed programs (by device and inode, so a hard link made elsewhere is found).
+/// Whether the file `name` of `folder` is off limits to a save: it is in the config folder (the settings file is
+/// allowed before this is asked), or it is the very file of the saved state, the saved connections or the allowed
+/// programs (by device and inode, so a hard link made elsewhere is found).
 fn protected(folder: &Path, name: &str, config: &Path) -> bool {
     if inside(folder, config) {
         return true;
@@ -346,7 +371,7 @@ fn protected(folder: &Path, name: &str, config: &Path) -> bool {
 
     let target = folder.join(name);
 
-    [SETTINGS_FILE, STATE_FILE, pairpane_remote::SITES_FILE, APPROVED_FILE]
+    [STATE_FILE, pairpane_remote::SITES_FILE, APPROVED_FILE]
         .iter()
         .any(|kept| edit::is_same_file(&target, &config.join(kept)))
 }

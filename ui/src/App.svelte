@@ -325,8 +325,9 @@
     }
   }
 
+  /** Settings ▸ Edit Settings…: the settings file in the built-in editor, which opens at once. */
   function editSettings() {
-    ipc.invoke('settings_open', undefined).catch((error) => files.say(IpcFailure.from(error).message, true));
+    void editor.openSettings();
   }
 
   onMount(async () => {
