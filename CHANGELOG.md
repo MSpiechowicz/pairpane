@@ -1,3 +1,10 @@
+## [0.55.1](https://github.com/MSpiechowicz/pairpane/compare/v0.55.0...v0.55.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ui:** drop the separator above Change attributes in the Files menu ([ef0bcbd](https://github.com/MSpiechowicz/pairpane/commit/ef0bcbd93b802684d7357166fb401b646be85e98))
+
 # [0.55.0](https://github.com/MSpiechowicz/pairpane/compare/v0.54.0...v0.55.0) (2026-12-07)
 
 
