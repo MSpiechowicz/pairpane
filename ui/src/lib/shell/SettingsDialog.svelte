@@ -187,6 +187,7 @@
   }
 
   .editor {
+    flex-basis: 100%;
     margin: 4px 0 8px;
     font: 12px var(--font-mono);
     overflow-wrap: anywhere;

@@ -94,6 +94,7 @@
 
   .buttons {
     display: flex;
+    flex-basis: 100%;
     gap: 8px;
   }
 </style>
