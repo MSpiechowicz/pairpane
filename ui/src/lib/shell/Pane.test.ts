@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PaneDragDrop } from '$lib/panes/dragdrop.svelte';
 import { Hotlist } from '$lib/panes/hotlist.svelte';
 import { PaneTabs } from '$lib/panes/tabs.svelte';
 import { Volumes } from '$lib/panes/volumes.svelte';
@@ -29,7 +30,17 @@ async function huge(active = true, menu?: Menu) {
   const volumes = new Volumes(backend.ipc);
   const hotlist = new Hotlist();
   const onMenu = vi.fn();
-  render(Pane, { label: 'Left pane', tabs, volumes, hotlist, menu, active, onActivate, onMenu });
+  render(Pane, {
+    label: 'Left pane',
+    dnd: new PaneDragDrop(() => view, vi.fn()),
+    tabs,
+    volumes,
+    hotlist,
+    menu,
+    active,
+    onActivate,
+    onMenu,
+  });
   return { backend, tabs, view, onActivate, onMenu };
 }
 

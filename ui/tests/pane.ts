@@ -3,6 +3,7 @@ import { render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { vi } from 'vitest';
 
+import { PaneDragDrop } from '$lib/panes/dragdrop.svelte';
 import { Hotlist } from '$lib/panes/hotlist.svelte';
 import type { PaneTabs } from '$lib/panes/tabs.svelte';
 import { Volumes } from '$lib/panes/volumes.svelte';
@@ -14,6 +15,7 @@ import type { fakeBackend } from './panes';
 export async function mountPane(backend: ReturnType<typeof fakeBackend>, tabs: PaneTabs) {
   render(Pane, {
     label: 'Left pane',
+    dnd: new PaneDragDrop(() => tabs.view, vi.fn()),
     tabs,
     volumes: new Volumes(backend.ipc),
     hotlist: new Hotlist(),

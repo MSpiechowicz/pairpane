@@ -97,6 +97,11 @@ export class Listing {
   /** Whether the latest open has delivered its `start`. */
   #started = false;
 
+  /** Which of the two panes this listing is for. */
+  get pane(): PaneId {
+    return this.#pane;
+  }
+
   /** Where on a server the pane is (set while it shows a folder there); a path of it is the server's, not a local one. */
   get remote(): RemotePlace | undefined {
     return remoteOf(this.place);

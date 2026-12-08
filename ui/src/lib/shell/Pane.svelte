@@ -3,6 +3,7 @@
 
   import ColumnHeader from '$lib/panes/ColumnHeader.svelte';
   import { columnTracks, shows } from '$lib/panes/columns';
+  import { PaneDragDrop } from '$lib/panes/dragdrop.svelte';
   import { extraTargetOf, gitPlaceOf, NOTHING, wantedExtras } from '$lib/panes/extras';
   import { displayName } from '$lib/panes/format';
   import type { FlatSide } from '$lib/panes/flat.svelte';
@@ -39,6 +40,7 @@
     onMenu,
     rename,
     flat,
+    dnd,
   }: {
     /** Accessible name of the pane ("Left pane"). */
     label: string;
@@ -56,6 +58,8 @@
     rename?: InlineRename;
     /** This pane's flat view (every file below the folder), if the app has one. */
     flat?: FlatSide;
+    /** The drag & drop between the two panes: this pane's rows start it, its list accepts the other pane's. */
+    dnd: PaneDragDrop;
   } = $props();
 
   const tracks = $derived(columnTracks(preferences.value, pluginCatalog.columns));
@@ -75,6 +79,10 @@
     plugins,
   });
   const listing = $derived(view.listing);
+  /** Which of the two panes this is: a drag of its rows starts in it. */
+  const pane = $derived(listing.pane);
+  /** The drag of the other pane that is over this pane's list right now, if any. */
+  const dropOver = $derived(dnd.over?.pane === pane ? dnd.over : undefined);
   const uid = $props.id();
   let list = $state<HTMLElement>();
   let pageSize = $state(1);
@@ -178,6 +186,14 @@
     }
   }
 
+  /** `dragstart` on a row: the drag carries this pane, for the other pane's list to accept. */
+  function ondragstart(event: DragEvent) {
+    const row = rowOf(event);
+    if (row !== undefined && !inField(event)) {
+      dnd.start(event, pane, view, row);
+    }
+  }
+
   // Clicking anywhere in a pane makes it the active one and, unless it hit a control or a menu, focuses its list.
   function activateOnClick(node: HTMLElement) {
     const onclick = (event: MouseEvent) => {
@@ -196,6 +212,7 @@
   class="pane"
   data-pane
   class:active
+  class:drop-over={dnd.over?.pane === pane}
   aria-label={label}
   aria-current={active ? 'true' : undefined}
   aria-busy={listing.status === 'loading'}
@@ -237,6 +254,11 @@
         {onkeydown}
         {onclick}
         {ondblclick}
+        {ondragstart}
+        ondragover={(event) => dnd.enter(event, pane)}
+        ondragleave={(event) => dnd.leave(event, pane)}
+        ondrop={(event) => dnd.drop(event, pane)}
+        ondragend={() => dnd.end()}
       >
         {#snippet row(index: number)}
           {@const entry = view.entryAt(index)}
@@ -281,6 +303,11 @@
         <p class="message">This folder is empty.</p>
       {/if}
     {/if}
+    {#if dropOver}
+      <div class="drop-hint" role="status">
+        {dropOver.action === 'copy' ? 'Copy' : 'Move'} to {displayName(listing.crumbs.at(-1)?.name ?? '')}
+      </div>
+    {/if}
   </div>
 
   <PaneFooter {view} onclosemask={() => list?.focus()} />
@@ -309,6 +336,26 @@
     --cursor-line: var(--accent);
     --cursor-bg: color-mix(in srgb, var(--accent) 16%, transparent);
     border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  }
+
+  /* The other pane's drag is over this one: it accepts the drop. */
+  .pane.drop-over {
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  .drop-hint {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    z-index: 5;
+    transform: translate(-50%, -50%);
+    padding: 8px 14px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--panel-2);
+    font-size: 13px;
+    pointer-events: none;
   }
 
   .rows {

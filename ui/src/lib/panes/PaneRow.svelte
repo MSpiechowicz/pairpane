@@ -88,6 +88,7 @@
   role="option"
   data-row={index}
   aria-selected={selected}
+  draggable={!up && entry !== undefined && edit === undefined}
 >
   {#if mark}
     <span id="{id}-mark" class="sr-only" aria-hidden="true">{MARK_TEXT[mark]}</span>

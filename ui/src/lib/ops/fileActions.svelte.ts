@@ -119,12 +119,13 @@ export class FileActions {
 
   /**
    * Does what the key or menu item asks, for the active pane; nothing when there is nothing to act on. An action
-   * that would change an archive, or write into a pane that shows one, is refused in a card instead.
+   * that would change an archive, or write into a pane that shows one, is refused in a card instead. A drag & drop
+   * between the panes names the two panes itself: `source` into `other`, whichever of them is active.
    */
-  run(action: FileAction) {
+  run(action: FileAction, source?: PaneView, other?: PaneView) {
     const active = this.#active();
-    const source = this.#panes[active].view;
-    const other = this.#panes[active === 'left' ? 'right' : 'left'].view;
+    source ??= this.#panes[active].view;
+    other ??= this.#panes[active === 'left' ? 'right' : 'left'].view;
     const refused = refusal(action, source, other);
 
     if (refused !== undefined) {

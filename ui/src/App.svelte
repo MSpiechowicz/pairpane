@@ -28,6 +28,7 @@
   import TransfersPanel from '$lib/ops/TransfersPanel.svelte';
   import { focusActiveList } from '$lib/panes/focus';
   import { reloadShowing } from '$lib/panes/archive';
+  import { PaneDragDrop } from '$lib/panes/dragdrop.svelte';
   import { FlatView } from '$lib/panes/flat.svelte';
   import { followPreferences } from '$lib/panes/hidden.svelte';
   import { Hotlist } from '$lib/panes/hotlist.svelte';
@@ -124,6 +125,8 @@
   });
   let panelOpen = $state(false);
   const files = new FileActions(ipc, panes, () => active);
+  // A row dragged onto the other pane copies (Ctrl/Cmd) or moves (plain) into its folder.
+  const dnd = new PaneDragDrop((side) => panes[side].view, (action, source, target) => files.run(action, source, target));
   // Connecting to a server opens its home folder in the active pane.
   const remote = new Remote(ipc, panes, () => active, (text, error) => files.say(text, error));
   // The shortcut asks which device in the palette when it finds several.
@@ -282,7 +285,7 @@
     } else if (id === 'disconnectSftp') {
       void remote.disconnect(panes[active]);
     } else if (id === 'editSettings') {
-      editSettings();
+      void editor.openSettings();
     } else if (opensDialog(id)) {
       dialog = DIALOG_OF[id];
     } else if (id === 'quit') {
@@ -323,11 +326,6 @@
     } else {
       files.run(choice);
     }
-  }
-
-  /** Settings ▸ Edit Settings…: the settings file in the built-in editor, which opens at once. */
-  function editSettings() {
-    void editor.openSettings();
   }
 
   onMount(async () => {
@@ -389,6 +387,7 @@
       {:else}
         <Pane
           label={side === 'left' ? 'Left pane' : 'Right pane'}
+          {dnd}
           tabs={panes[side]}
           {volumes}
           {hotlist}
@@ -439,7 +438,7 @@
   <Palette {palette} onTake={takePicked} />
 {/if}
 
-<ShellDialogs open={dialog} {ipc} {quit} {remote} onEditSettings={editSettings} onClose={() => (dialog = undefined)} />
+<ShellDialogs open={dialog} {ipc} {quit} {remote} onEditSettings={() => void editor.openSettings()} onClose={() => (dialog = undefined)} />
 
 <FileDialogs {ipc} {files} {transfers} {passwords} {renames} />
 
