@@ -1,3 +1,10 @@
+## [0.57.1](https://github.com/MSpiechowicz/pairpane/compare/v0.57.0...v0.57.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ui:** put the Editor and Devices buttons under the text in Settings ([3c9a87b](https://github.com/MSpiechowicz/pairpane/commit/3c9a87b23598eab8c68c9d972af324a19ee11d3e))
+
 # [0.57.0](https://github.com/MSpiechowicz/pairpane/compare/v0.56.0...v0.57.0) (2026-12-08)
 
 
