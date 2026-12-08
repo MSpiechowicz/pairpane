@@ -255,9 +255,9 @@
         {onclick}
         {ondblclick}
         {ondragstart}
-        ondragover={(event) => dnd.enter(event, pane)}
+        ondragover={(event) => dnd.enter(event, pane, view, rowOf(event))}
         ondragleave={(event) => dnd.leave(event, pane)}
-        ondrop={(event) => dnd.drop(event, pane)}
+        ondrop={(event) => dnd.drop(event, pane, view, rowOf(event))}
         ondragend={() => dnd.end()}
       >
         {#snippet row(index: number)}
@@ -305,7 +305,7 @@
     {/if}
     {#if dropOver}
       <div class="drop-hint" role="status">
-        {dropOver.action === 'copy' ? 'Copy' : 'Move'} to {displayName(listing.crumbs.at(-1)?.name ?? '')}
+        {dropOver.action === 'copy' ? 'Copy' : 'Move'} to {displayName(dropOver.into ?? listing.crumbs.at(-1)?.name ?? '')}
       </div>
     {/if}
   </div>

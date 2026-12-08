@@ -120,9 +120,10 @@ export class FileActions {
   /**
    * Does what the key or menu item asks, for the active pane; nothing when there is nothing to act on. An action
    * that would change an archive, or write into a pane that shows one, is refused in a card instead. A drag & drop
-   * between the panes names the two panes itself: `source` into `other`, whichever of them is active.
+   * between the panes names the two panes itself: `source` into `other`, whichever of them is active, and `into`
+   * is the folder row of `other` it was dropped on, when it was one.
    */
-  run(action: FileAction, source?: PaneView, other?: PaneView) {
+  run(action: FileAction, source?: PaneView, other?: PaneView, into?: string) {
     const active = this.#active();
     source ??= this.#panes[active].view;
     other ??= this.#panes[active === 'left' ? 'right' : 'left'].view;
@@ -138,7 +139,7 @@ export class FileActions {
     } else if (isTool(action)) {
       this.tools.run(action, source, other);
     } else {
-      this.#open(DIALOGS[action] as DialogKind, source, other);
+      this.#open(DIALOGS[action] as DialogKind, source, other, into);
     }
 
     this.#settle();
@@ -169,8 +170,8 @@ export class FileActions {
     return false;
   }
 
-  #open(kind: DialogKind, source: PaneView, other: PaneView) {
-    const request = requestFor(kind, source, other);
+  #open(kind: DialogKind, source: PaneView, other: PaneView, into?: string) {
+    const request = requestFor(kind, source, other, into);
     if (request !== undefined && this.#skipsPrompt(kind, request)) {
       void this.#goStraight({ request, source, other });
     } else if (request !== undefined) {

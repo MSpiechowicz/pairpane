@@ -10,20 +10,24 @@ export const DRAG_MIME = 'application/x-pairpane-pane';
 
 /**
  * A drag of entries from one pane onto the other: started on a row of the source pane's list, accepted while the
- * pointer is over the other pane's list (`over`, so that pane can show it accepts the drop and which action the
- * modifiers ask for), and run on the drop as the copy or move between the two. A drag over its own pane is not
- * accepted, and neither is anything that did not start in a pane's row.
+ * pointer is over the other pane's list (`over`, so that pane can show it accepts the drop, which action the
+ * modifiers ask for and which folder row it is over), and run on the drop as the copy or move between the two.
+ * A drop on a folder row goes into that folder; anywhere else in the list, into the pane's own folder. A drag
+ * over its own pane is not accepted, and neither is anything that did not start in a pane's row.
  */
 export class PaneDragDrop {
   /** The pane the drag started in; `undefined` while no drag is on. */
   source = $state<PaneId | undefined>();
-  /** The pane the pointer is over, and the action its modifiers ask for. */
-  over = $state<{ pane: PaneId; action: DropAction } | undefined>();
+  /** The pane the pointer is over, the action its modifiers ask for, and the folder row it is over, if any. */
+  over = $state<{ pane: PaneId; action: DropAction; into: string | undefined } | undefined>();
 
   readonly #viewOf: (pane: PaneId) => PaneView;
-  readonly #onDrop: (action: DropAction, source: PaneView, target: PaneView) => void;
+  readonly #onDrop: (action: DropAction, source: PaneView, target: PaneView, into: string | undefined) => void;
 
-  constructor(viewOf: (pane: PaneId) => PaneView, onDrop: (action: DropAction, source: PaneView, target: PaneView) => void) {
+  constructor(
+    viewOf: (pane: PaneId) => PaneView,
+    onDrop: (action: DropAction, source: PaneView, target: PaneView, into: string | undefined) => void,
+  ) {
     this.#viewOf = viewOf;
     this.#onDrop = onDrop;
   }
@@ -31,6 +35,16 @@ export class PaneDragDrop {
   /** What the drop does: Ctrl or Cmd copies, a plain drag moves. */
   static actionOf(event: DragEvent): DropAction {
     return event.ctrlKey || event.metaKey ? 'copy' : 'move';
+  }
+
+  /** The folder a drop on `row` goes into: the row's entry when it is a folder (`..` and files are no target), else `undefined` — the pane's own folder. */
+  static folderAt(view: PaneView, row: number | undefined): string | undefined {
+    if (row === undefined) {
+      return undefined;
+    }
+
+    const entry = view.entryAt(row);
+    return entry?.kind === 'dir' ? entry.name : undefined;
   }
 
   /**
@@ -56,10 +70,10 @@ export class PaneDragDrop {
   }
 
   /**
-   * `dragover` on `pane`'s list: a drag from the other pane is accepted, with the action the modifiers ask for as
-   * the drop effect (so the cursor says what would happen).
+   * `dragover` on `pane`'s list (row `row` under the pointer): a drag from the other pane is accepted, with the
+   * action the modifiers ask for as the drop effect (so the cursor says what would happen).
    */
-  enter(event: DragEvent, pane: PaneId) {
+  enter(event: DragEvent, pane: PaneId, view: PaneView, row: number | undefined) {
     if (this.source === undefined || this.source === pane || event.dataTransfer === null || !event.dataTransfer.types.includes(DRAG_MIME)) {
       return;
     }
@@ -67,7 +81,7 @@ export class PaneDragDrop {
     event.preventDefault();
     const action = PaneDragDrop.actionOf(event);
     event.dataTransfer.dropEffect = action;
-    this.over = { pane, action };
+    this.over = { pane, action, into: PaneDragDrop.folderAt(view, row) };
   }
 
   /** `dragleave` of `pane`'s list: the pointer left the list altogether, not just moved to another row. */
@@ -78,9 +92,10 @@ export class PaneDragDrop {
     }
   }
 
-  /** `drop` on `pane`'s list: runs the copy or move from the drag's pane into this one, and ends the drag. */
-  drop(event: DragEvent, pane: PaneId) {
+  /** `drop` on `pane`'s list (row `row` under the pointer): runs the copy or move from the drag's pane into this one — into `row`'s folder when it is one — and ends the drag. */
+  drop(event: DragEvent, pane: PaneId, view: PaneView, row: number | undefined) {
     const source = this.source;
+    const into = PaneDragDrop.folderAt(view, row);
     this.end();
 
     if (source === undefined || source === pane || event.dataTransfer === null) {
@@ -88,7 +103,7 @@ export class PaneDragDrop {
     }
 
     event.preventDefault();
-    this.#onDrop(PaneDragDrop.actionOf(event), this.#viewOf(source), this.#viewOf(pane));
+    this.#onDrop(PaneDragDrop.actionOf(event), this.#viewOf(source), this.#viewOf(pane), into);
   }
 
   /** `dragend` on the source's list: the drag is over, however it ended (a drop ended it already). */

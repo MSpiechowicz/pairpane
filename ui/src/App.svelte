@@ -126,7 +126,7 @@
   let panelOpen = $state(false);
   const files = new FileActions(ipc, panes, () => active);
   // A row dragged onto the other pane copies (Ctrl/Cmd) or moves (plain) into its folder.
-  const dnd = new PaneDragDrop((side) => panes[side].view, (action, source, target) => files.run(action, source, target));
+  const dnd = new PaneDragDrop((side) => panes[side].view, (action, source, target, into) => files.run(action, source, target, into));
   // Connecting to a server opens its home folder in the active pane.
   const remote = new Remote(ipc, panes, () => active, (text, error) => files.say(text, error));
   // The shortcut asks which device in the palette when it finds several.

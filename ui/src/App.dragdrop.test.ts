@@ -1,10 +1,13 @@
-import { fireEvent, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('$lib/ipc/client', () => ({ ipc: { invoke } }));
 
-import { type Answers, appShown, key, listbox, pane, withArchiveOnRight } from '../tests/app';
+import App from './App.svelte';
+import { type Answers, appShown, appWorld, key, listbox, pane, withArchiveOnRight } from '../tests/app';
+import { entry } from '../tests/panes';
 import { DRAG_MIME } from './lib/panes/dragdrop.svelte';
 import { preferences } from './lib/shell/preferences.svelte';
 
@@ -52,6 +55,18 @@ async function dragLeftToRight(name: RegExp, init: { ctrlKey?: boolean; metaKey?
   await drag(listbox('Right'), 'dragover', dt, init);
   await drag(listbox('Right'), 'drop', dt, init);
   return dt;
+}
+
+/** Both panes listed, the right one with the folder `docs` besides `c.md`; the left cursor on `a.pdf`. */
+async function shownWithFolderOnRight() {
+  const backend = appWorld(invoke, { ops_start: () => null });
+  render(App);
+  await backend.ready();
+  backend.list('left', '/left', [entry('a.pdf'), entry('b.txt'), entry('sub', 'dir')]);
+  backend.list('right', '/right', [entry('c.md'), entry('docs', 'dir')]);
+  await tick();
+  await key(listbox('Left'), 'ArrowDown');
+  return backend;
 }
 
 describe('drag & drop between the panes', () => {
@@ -113,6 +128,38 @@ describe('drag & drop between the panes', () => {
     await vi.waitFor(() => expect(backend.sent('ops_start')).toHaveLength(1));
     expect(backend.sent('ops_start')[0]).toMatchObject({ kind: 'move', names: ['b.txt', 'sub'] });
     expect(dialog).not.toBeInTheDocument();
+  });
+
+  it('a drop on a folder row of the other pane goes into that folder; on a file row, into the pane`s folder', async () => {
+    const backend = await shownWithFolderOnRight();
+
+    const dt = dataTransfer();
+    await drag(left().getByRole('option', { name: /a pdf/ }), 'dragstart', dt);
+    const docs = right().getByRole('option', { name: /docs/ });
+    await drag(docs, 'dragover', dt);
+    expect(screen.getByText('Move to docs')).toBeInTheDocument();
+    await drag(docs, 'drop', dt);
+
+    let field = screen.getByRole('textbox', { name: 'Target folder' });
+    expect(screen.getByRole('dialog', { name: 'Move “a.pdf” to' })).toBeInTheDocument();
+    expect(field).toHaveValue('/right/docs');
+    await key(field, 'Enter');
+    await vi.waitFor(() => expect(backend.sent('ops_start')).toHaveLength(1));
+    expect(backend.sent('ops_start')[0]).toMatchObject({ kind: 'move', from: '/left', names: ['a.pdf'], to: '/right/docs' });
+
+    // a file row is no target: the drop goes to the pane's folder
+    const dt2 = dataTransfer();
+    await drag(left().getByRole('option', { name: /b txt/ }), 'dragstart', dt2);
+    const cMd = right().getByRole('option', { name: /c md/ });
+    await drag(cMd, 'dragover', dt2);
+    expect(screen.getByText('Move to right')).toBeInTheDocument();
+    await drag(cMd, 'drop', dt2);
+
+    field = screen.getByRole('textbox', { name: 'Target folder' });
+    expect(field).toHaveValue('/right');
+    await key(field, 'Enter');
+    await vi.waitFor(() => expect(backend.sent('ops_start')).toHaveLength(2));
+    expect(backend.sent('ops_start')[1]).toMatchObject({ kind: 'move', names: ['b.txt'], to: '/right' });
   });
 
   it('a drop on its own pane does nothing', async () => {

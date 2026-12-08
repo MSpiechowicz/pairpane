@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PaneView } from '$lib/panes/view.svelte';
 
-import { archiveStart, deliver, entry, fakeBackend } from '../../../tests/panes';
+import { archiveStart, deliver, deliverRemote, entry, fakeBackend } from '../../../tests/panes';
 import {
   CANT_ADD_NOTICE,
   chosen,
@@ -304,6 +304,42 @@ describe('requestFor add', () => {
 
   it('is nothing with nothing to add', async () => {
     expect(requestFor('copy', await shown('/work'), await insideZip())).toBeUndefined();
+  });
+});
+
+describe('requestFor a drop on a folder row', () => {
+  it('copy and move go into that folder of the other pane; without one, into its own folder as before', async () => {
+    const source = await shown('/work');
+    source.setCursor(2); // a.txt
+    const other = await shown('/backup');
+
+    expect(requestFor('copy', source, other, 'docs')).toEqual({ kind: 'copy', from: '/work', names: ['a.txt'], to: '/backup/docs' });
+    expect(requestFor('move', source, other, 'docs')).toEqual({ kind: 'move', from: '/work', names: ['a.txt'], to: '/backup/docs' });
+    expect(requestFor('copy', source, other)).toEqual({ kind: 'copy', from: '/work', names: ['a.txt'], to: '/backup' });
+  });
+
+  it('into a folder of the archive a pane shows, the add goes into that folder of the archive', async () => {
+    const source = await shown('/work');
+    source.setCursor(2); // a.txt
+    const other = await insideZip('/backup/a.tar.zst', 'docs/img');
+
+    expect(requestFor('copy', source, other, 'docs')).toMatchObject({ kind: 'add', archive: '/backup/a.tar.zst', dir: 'docs/img/docs' });
+  });
+
+  it('into a folder of a server pane, the transfer goes into that folder on the server', async () => {
+    const source = await shown('/work');
+    source.setCursor(2); // a.txt
+    const backend = fakeBackend();
+    const other = new PaneView(backend.ipc, 'right');
+    await deliverRemote(backend, other.listing, '/home/ann', [entry('docs', 'dir')], 3, 'ann@work');
+
+    expect(requestFor('copy', source, other, 'docs')).toMatchObject({
+      kind: 'remote',
+      move: false,
+      to: { kind: 'remote', site: 3, dir: '/home/ann/docs' },
+      shown: 'ann@work: /home/ann/docs',
+    });
+    expect(requestFor('copy', source, other)).toMatchObject({ to: { kind: 'remote', site: 3, dir: '/home/ann' } });
   });
 });
 

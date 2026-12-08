@@ -2,7 +2,7 @@ import { withoutNested } from '$lib/find/results';
 import type { Entry } from '$lib/ipc/bindings/Entry';
 import type { SiteId } from '$lib/ipc/bindings/SiteId';
 import type { TransferPlace } from '$lib/ipc/bindings/TransferPlace';
-import { type ArchiveSpot, archiveFile, archiveName, isWritableArchive } from '$lib/panes/archive';
+import { type ArchiveSpot, archiveFile, archiveName, isWritableArchive, joinInner, joinPath } from '$lib/panes/archive';
 import type { RemotePlace } from '$lib/panes/remote';
 import type { PaneView } from '$lib/panes/view.svelte';
 import { remoteRequest, uploadRequest } from '$lib/remote/transfer';
@@ -161,27 +161,29 @@ export const isFirstPart = (name: string) => name.endsWith('.001');
  * folder; so does combining, which acts on a first part (`.001`) only; a new folder or file is made in the pane's
  * folder. In an archive pane copying is extracting the selection, as it is for Extract in any pane (which takes the
  * archives that are selected in a folder). Copying into a pane that shows an archive adds the items to it.
+ * `into` is the folder row of the other pane a drag & drop was dropped on: what goes there lands inside it, not in
+ * the pane's own folder.
  */
-export function requestFor(kind: DialogKind, source: PaneView, other: PaneView): OpRequest | undefined {
+export function requestFor(kind: DialogKind, source: PaneView, other: PaneView, into?: string): OpRequest | undefined {
   // Before the archive and results branches: a listing on a server is read-only, which is no sign of an archive.
   const server = source.listing.remote;
   if (server !== undefined) {
-    return requestOnServer(kind, server, source, other);
+    return requestOnServer(kind, server, source, other, into);
   }
 
-  const into = other.listing.remote;
-  if (into !== undefined && (kind === 'copy' || kind === 'move')) {
+  const onServer = other.listing.remote;
+  if (onServer !== undefined && (kind === 'copy' || kind === 'move')) {
     const from = source.listing.path;
     const names = targets(source);
-    return from !== undefined && names.length > 0 ? uploadRequest(kind, from, names, into) : undefined;
+    return from !== undefined && names.length > 0 ? uploadRequest(kind, from, names, placeOnServer(onServer, into)) : undefined;
   }
 
   if (kind === 'copy' && source.listing.results !== undefined) {
-    return resultsRequest(source, other.listing.path ?? '');
+    return resultsRequest(source, folderOf(other, into));
   }
 
   if (kind === 'extract' || (kind === 'copy' && source.listing.readonly)) {
-    return extractRequest(source, other.listing.path ?? '');
+    return extractRequest(source, folderOf(other, into));
   }
 
   const path = source.listing.path;
@@ -195,19 +197,19 @@ export function requestFor(kind: DialogKind, source: PaneView, other: PaneView):
 
   if (kind === 'combine') {
     const part = source.entryAt(source.cursor);
-    const to = other.listing.path ?? '';
+    const to = folderOf(other, into);
     return part !== undefined && part.kind === 'file' && isFirstPart(part.name) ? { kind, from: path, name: part.name, to } : undefined;
   }
 
   if (kind === 'rename' || kind === 'symlink' || kind === 'hardlink') {
     const under = source.entryAt(source.cursor);
-    const to = other.listing.path;
-    if (under === undefined || (kind !== 'rename' && to === undefined)) {
+    const to = folderOf(other, into);
+    if (under === undefined || (kind !== 'rename' && to === '')) {
       return undefined;
     }
 
     const dir = under.kind === 'dir';
-    return kind === 'rename' ? { kind, path, name: under.name, dir } : { kind, path, name: under.name, dir, to: to! };
+    return kind === 'rename' ? { kind, path, name: under.name, dir } : { kind, path, name: under.name, dir, to };
   }
 
   const names = targets(source);
@@ -217,14 +219,30 @@ export function requestFor(kind: DialogKind, source: PaneView, other: PaneView):
 
   const archive = other.listing.archive;
   if (kind === 'copy' && archive !== undefined) {
-    return { kind: 'add', archive: archive.archive, dir: archive.dir, from: path, names };
+    return { kind: 'add', archive: archive.archive, dir: into !== undefined ? joinInner(archive.dir, into) : archive.dir, from: path, names };
   }
 
-  return { kind, from: path, names, to: other.listing.path ?? '' };
+  return { kind, from: path, names, to: folderOf(other, into) };
+}
+
+/** The folder of the pane `other` that a drop names: the folder row `into` when it is one, else the pane's own folder (`''` when it has none). */
+function folderOf(other: PaneView, into: string | undefined): string {
+  const path = other.listing.path;
+  return into !== undefined && path !== undefined ? joinPath(path, into) : (path ?? '');
+}
+
+/** The place on a server that a drop names: the folder row `into` below the pane's folder when it is one (paths on a server are always `/`-separated). */
+function placeOnServer(place: RemotePlace, into: string | undefined): RemotePlace {
+  if (into === undefined) {
+    return place;
+  }
+
+  const dir = place.dir.endsWith('/') ? place.dir + into : `${place.dir}/${into}`;
+  return { ...place, dir };
 }
 
 /** The dialog for a key in a pane that shows the folder `server`: copying or moving to a folder here, a rename of the item under the cursor, a new folder. */
-function requestOnServer(kind: DialogKind, server: RemotePlace, source: PaneView, other: PaneView): OpRequest | undefined {
+function requestOnServer(kind: DialogKind, server: RemotePlace, source: PaneView, other: PaneView, into?: string): OpRequest | undefined {
   const { site, dir: path } = server;
 
   if (kind === 'mkdir') {
@@ -237,8 +255,8 @@ function requestOnServer(kind: DialogKind, server: RemotePlace, source: PaneView
   }
 
   const names = targets(source);
-  const to = other.listing.path;
-  return (kind === 'copy' || kind === 'move') && to !== undefined && names.length > 0 ? remoteRequest(kind, server, names, to) : undefined;
+  const to = folderOf(other, into);
+  return (kind === 'copy' || kind === 'move') && to !== '' && names.length > 0 ? remoteRequest(kind, server, names, to) : undefined;
 }
 
 /** The names of the chosen results, as paths below the folder searched; those inside another chosen one are left out. */
