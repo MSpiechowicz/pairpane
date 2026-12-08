@@ -1,3 +1,10 @@
+# [0.57.0](https://github.com/MSpiechowicz/pairpane/compare/v0.56.0...v0.57.0) (2026-12-08)
+
+
+### Features
+
+* **ui:** a drop on a folder row of the other pane goes into that folder ([94197c1](https://github.com/MSpiechowicz/pairpane/commit/94197c12a4c21701bbdccd337577b20ad00691b0))
+
 # [0.56.0](https://github.com/MSpiechowicz/pairpane/compare/v0.55.1...v0.56.0) (2026-12-08)
 
 
