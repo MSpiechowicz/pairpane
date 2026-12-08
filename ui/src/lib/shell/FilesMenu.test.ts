@@ -38,7 +38,7 @@ describe('FilesMenu', () => {
     expect(onChoose).toHaveBeenCalledWith('editBuiltin');
   });
 
-  it('groups the items by what they do, a line between groups, alphabetical within a group', () => {
+  it('groups the items by what they do, a line at each separator, alphabetical within a group', () => {
     render(FilesMenu, { onChoose: vi.fn() });
     const menu = screen.getByRole('menu', { name: 'Files' });
     const rows = [...menu.children].map((row) =>
@@ -51,7 +51,6 @@ describe('FilesMenu', () => {
       '—',
       'Create hard link…',
       'Create symbolic link…',
-      '—',
       'Change attributes…',
       'Delete F8',
       'Edit in built-in editor',
