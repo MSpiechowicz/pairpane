@@ -1,3 +1,10 @@
+# [0.56.0](https://github.com/MSpiechowicz/pairpane/compare/v0.55.1...v0.56.0) (2026-12-08)
+
+
+### Features
+
+* **ui:** drag & drop between the panes ([65ce8d5](https://github.com/MSpiechowicz/pairpane/commit/65ce8d5a9fb29bda73b355cead6e0962b0d84412))
+
 ## [0.55.1](https://github.com/MSpiechowicz/pairpane/compare/v0.55.0...v0.55.1) (2026-12-08)
 
 
